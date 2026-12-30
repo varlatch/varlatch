@@ -56,6 +56,11 @@ fixes.
   container image of this release: redeploy that image first if you are stuck on
   this. During that first upgrade the Release tab may say after 15 minutes that
   the launcher did not answer. Let it finish; don't restart the container.
+- **After an undone upgrade, the Release tab says how to try again.** On a managed
+  container several releases behind, it suggested skipping the undone release with
+  `VARLATCH_RELEASES_ACCEPT`, which can't be gone back from without a restore. It
+  now stays on that release and names `launcher clear-undone` first. Once cleared,
+  the tab offers the upgrade again; before, its button stayed away.
 - **A container upgrade no longer waits for a second, hosted backup destination.** The
   backup made before the stop waited for that delivery too, for up to 10 minutes, so
   a hosted service that was slow or away could end the upgrade. As with the backup

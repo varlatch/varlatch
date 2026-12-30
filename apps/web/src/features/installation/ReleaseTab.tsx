@@ -210,8 +210,8 @@ export function ReleaseReport({
 
       {isManagedContainer(release) && release.launcher && release.launcher.undone.length > 0 && (
         <Callout tone="warn" icon={<TriangleAlert size={17} />} title="Undone releases" data-testid="release-undone-versions">
-          The launcher previously undid: <span className="font-mono">{release.launcher.undone.join(", ")}</span>. Those versions are not offered again;
-          wait for a newer release or clear an entry with{" "}
+          The launcher previously undid: <span className="font-mono">{release.launcher.undone.join(", ")}</span>. They are not offered again
+          until cleared, once what went wrong is put right:{" "}
           <code className="font-mono text-xs">docker exec &lt;container&gt; launcher clear-undone &lt;version&gt;</code>.
         </Callout>
       )}

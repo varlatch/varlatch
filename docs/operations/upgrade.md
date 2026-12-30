@@ -806,12 +806,16 @@ allow prereleases, set `VARLATCH_RELEASES_PRERELEASE=1` on the container.
      starts; inspect `docker exec <container> launcher status`, fix the cause,
      and restart the container to retry recovery.
 
-To retry a version that was previously undone after fixing the cause, clear it
-(or wait for a newer release):
+To retry a version that was previously undone after fixing the cause, clear it:
 
 ```sh
 docker exec <container> launcher clear-undone <version>
 ```
+
+Waiting for a newer release doesn't help: the releases after the undone one go
+through it. If that release itself keeps failing, `VARLATCH_RELEASES_ACCEPT`
+with a newer version skips it, as an
+[irreversible upgrade](#approving-an-irreversible-upgrade).
 
 **Expected downtime:** Varlatch is unavailable from `stopping` until the new
 release passes its held checks and opens. Because the trusted offline snapshot,

@@ -2337,7 +2337,7 @@ func (m *opMachine) validateUpgradePreStop(ctx context.Context, rec *Record, tar
 		return err
 	}
 	if hasUndone(rec, target.version) {
-		return fmt.Errorf("target %s was previously undone; clear it with `launcher clear-undone %s` or upgrade to a newer release", target.version, target.version)
+		return fmt.Errorf("target %s was previously undone; clear it with `launcher clear-undone %s` once what went wrong is put right", target.version, target.version)
 	}
 	return nil
 }

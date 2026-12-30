@@ -81,7 +81,7 @@ export function WebUpgrade({ release }: { release: InstallationRelease }) {
     wasEnded.current = ended;
   }, [ended, qc]);
   if (!supported || !st) return null;
-  const again = offeredAfter(offered, st);
+  const again = offeredAfter(offered, st, managed ? release.launcher?.undone : undefined);
   const irreversible = managed && offeredRelease(release)?.rollbackSafe === false;
   const offsite = offsiteWarning(release);
   const recent = st.request && Date.now() - Date.parse(st.updatedAt ?? st.request.requestedAt) < SHOW_ENDED_MS;

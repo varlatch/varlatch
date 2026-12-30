@@ -520,7 +520,7 @@ func (s *Service) stage(ctx context.Context, ls *launcherchan.Status, version st
 		AllowUnsigned:     allowUnsigned,
 		AllowIrreversible: allowIrreversible,
 		AcceptUsedOpID:    acceptUsedOpID,
-		NextRelease:       s.nextRelease(ls, version),
+		NextRelease:       s.nextRelease(version),
 		SumsSHA256:        o.sumsSHA256,
 		Source:            s.ReleaseSource,
 		TUFSource:         s.TUFSource,
@@ -714,7 +714,7 @@ func (s *Service) checkContainerUpgradeOffered(ctx context.Context, ls *launcher
 // checkNotUndone refuses a version the launcher undid here before.
 func checkNotUndone(ls *launcherchan.Status, version string) error {
 	if ls.Record != nil && slices.Contains(ls.Record.Undone, version) {
-		return stateChanged("undone", fmt.Sprintf("The launcher previously undid an upgrade to %s; clear it with `docker exec <container> launcher clear-undone %s` or upgrade to a newer release", version, version))
+		return stateChanged("undone", fmt.Sprintf("The launcher previously undid an upgrade to %s; clear it with `docker exec <container> launcher clear-undone %s` once what went wrong is put right", version, version))
 	}
 	return nil
 }

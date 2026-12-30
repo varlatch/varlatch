@@ -380,15 +380,15 @@ type Step struct {
 }
 
 // pathTo is the releases to go through to newer; nil when newer is the next
-// one, when the recorded way does not lead there, when the next one was
-// undone here before (it is not offered then), or when the operator accepted
-// the jump on the container.
+// one, when the recorded way does not lead there, or when the operator
+// accepted the jump on the container. One undone here before stays on it: it is
+// not offered (inTheWayLine), and nothing is offered in its place.
 func pathTo(in Input, newer string) []Step {
 	between := in.Path.Between(in.Running, newer)
 	if len(between) < 2 {
 		return nil
 	}
-	if la := in.Host.Launcher; in.Host.IsManagedContainer() && (la.Accepts(newer) || slices.Contains(la.Undone, between[0].Version)) {
+	if la := in.Host.Launcher; in.Host.IsManagedContainer() && la.Accepts(newer) {
 		return nil
 	}
 	path := make([]Step, len(between))
@@ -911,8 +911,13 @@ func inTheWayLine(in Input, newer string, target *release.Target) Line {
 			}
 		}
 		if newer != "" && slices.Contains(la.Undone, newer) {
-			details = append(details, "The launcher undid an upgrade to "+newer+": an undone version is not offered again until cleared or a newer release is out.")
-			remedies = append(remedies, "Inspect why (`docker exec <container> launcher status`); once put right, run `docker exec <container> launcher clear-undone "+newer+"`, or wait for a newer release")
+			details = append(details, "The launcher undid an upgrade to "+newer+": it is not offered again until cleared.")
+			remedy := "Inspect why (`docker exec <container> launcher status`); once put right, run `docker exec <container> launcher clear-undone " + newer + "`"
+			if newest := Newer(in.Check, in.Running); newest != "" && newest != newer {
+				// A step on the way: the releases after it go through it.
+				remedy += ". If " + newer + " itself keeps failing, VARLATCH_RELEASES_ACCEPT=" + newest + " on the container skips it; going back then means restoring a backup"
+			}
+			remedies = append(remedies, remedy)
 		}
 		if newer != "" && la.Floor != "" {
 			if cmp, ok := release.CompareVersions(newer, la.Floor); ok && cmp < 0 {

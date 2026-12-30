@@ -113,7 +113,7 @@ func (r *Run) afterPlan(rel any, n int, opts remoteUpgradeOptions) string {
 	}
 	launcher, _ := jsval.Get(rel, "launcher")
 	if slices.Contains(releaseList(launcher, "undone"), version) {
-		return "An upgrade to " + version + " was undone here before: read why, then wait for a newer release or run launcher clear-undone " + version + " in the container."
+		return "An upgrade to " + version + " was undone here before: read why, and once it is put right, run launcher clear-undone " + version + " in the container."
 	}
 	return "To go on to " + version + ", run this again after it."
 }
