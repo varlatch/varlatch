@@ -101,7 +101,7 @@ func (e *env) stage(t *testing.T, identityID string) (*machine, auth.RenewalEnro
 	m.token, m.id = e.cliToken(identityID, 2*time.Hour)
 	m.key, m.pub = machineKey(t)
 	op := newOperationID(t)
-	en, created, err := e.svc.CreateEnrollment(e.ctx, e.signed(m.key, m.token, auth.ProofEnrollmentCreate, "POST", "/v1/auth/renewal-enrollments", op, enrollBody(op, m.pub), 0), auth.MachineKey{Ed25519: m.pub})
+	en, created, err := e.svc.CreateEnrollment(e.ctx, e.signed(m.key, m.token, auth.ProofEnrollmentCreate, "POST", "/v1/auth/renewal-enrollments", op, enrollBody(op, m.pub), 0), auth.MachineKey{Ed25519: m.pub}, "")
 	if err != nil || !created || en.Status != auth.EnrollmentPending {
 		t.Fatalf("enrollment %+v %v %v", en, created, err)
 	}
@@ -116,7 +116,7 @@ func (e *env) enrollMachine(t *testing.T, me signedIn, k *softKey) *machine {
 	if err != nil {
 		t.Fatal(err)
 	}
-	confirmed, err := e.svc.ConfirmEnrollment(e.ctx, en.ID, me.identityID, me.session.ID, k.Assert(t, o, origin), "req_confirm")
+	confirmed, err := e.svc.ConfirmEnrollment(e.ctx, en.ID, me.identityID, me.session.ID, k.Assert(t, o, origin), nil, "req_confirm")
 	if err != nil || confirmed.Status != auth.EnrollmentConfirmed || confirmed.ChainID == nil {
 		t.Fatalf("confirm %+v %v", confirmed, err)
 	}
@@ -352,13 +352,27 @@ func TestRenewalAdmissionRules(t *testing.T) {
 			}
 		}, auth.RuleCooldown, "RATE_LIMITED"},
 		{"pending quota", func(t *testing.T, e *env, me signedIn, k *softKey, m *machine) {
-			for range 3 {
+			for range 20 {
 				if _, _, _, err := e.ask(t, e.enrollMachine(t, me, k)); err != nil {
 					t.Fatal(err)
 				}
 			}
 		}, auth.RulePendingQuota, "RATE_LIMITED"},
-		{"daily quota", func(t *testing.T, e *env, me signedIn, k *softKey, m *machine) {
+		{"daily quota of all machines", func(t *testing.T, e *env, me signedIn, k *softKey, m *machine) {
+			for range 10 {
+				other := e.enrollMachine(t, me, k)
+				for range 10 {
+					st, _, _, err := e.ask(t, other)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := e.cancel(other, other.token, st.RequestID); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+		}, auth.RuleDailyQuota, "RATE_LIMITED"},
+		{"daily quota of the machine", func(t *testing.T, e *env, me signedIn, k *softKey, m *machine) {
 			for range 10 {
 				st, _, _, err := e.ask(t, m)
 				if err != nil {
@@ -535,12 +549,12 @@ func TestRenewalMLDSA65Key(t *testing.T) {
 	op := newOperationID(t)
 	proposed := auth.MachineKey{Ed25519: m.pub, MLDSA65: base64.RawURLEncoding.EncodeToString(pq.PublicKey().Bytes())}
 	create := e.signed(m.key, m.token, auth.ProofEnrollmentCreate, "POST", "/v1/auth/renewal-enrollments", op, enrollBody(op, m.pub), 0)
-	_, _, err := e.svc.CreateEnrollment(e.ctx, create, proposed)
+	_, _, err := e.svc.CreateEnrollment(e.ctx, create, proposed, "")
 	refused("enrolling without the ML-DSA-65 signature", err)
-	if _, _, err := e.svc.CreateEnrollment(e.ctx, create, auth.MachineKey{Ed25519: m.pub, MLDSA65: "AAAA"}); codeOf(err) != "VALIDATION_FAILED" {
+	if _, _, err := e.svc.CreateEnrollment(e.ctx, create, auth.MachineKey{Ed25519: m.pub, MLDSA65: "AAAA"}, ""); codeOf(err) != "VALIDATION_FAILED" {
 		t.Fatalf("a short ML-DSA-65 key: %v", err)
 	}
-	en, _, err := e.svc.CreateEnrollment(e.ctx, both(pq, auth.ProofMLDSAContext, create), proposed)
+	en, _, err := e.svc.CreateEnrollment(e.ctx, both(pq, auth.ProofMLDSAContext, create), proposed, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -551,7 +565,7 @@ func TestRenewalMLDSA65Key(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.ConfirmEnrollment(e.ctx, en.ID, me.identityID, me.session.ID, k.Assert(t, o, origin), "req_confirm"); err != nil {
+	if _, err := e.svc.ConfirmEnrollment(e.ctx, en.ID, me.identityID, me.session.ID, k.Assert(t, o, origin), nil, "req_confirm"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -622,18 +636,18 @@ func TestRenewalRetries(t *testing.T) {
 	key, pub := machineKey(t)
 	eop := newOperationID(t)
 	call := e.signed(key, token, auth.ProofEnrollmentCreate, "POST", "/v1/auth/renewal-enrollments", eop, enrollBody(eop, pub), 0)
-	en, created, err := e.svc.CreateEnrollment(e.ctx, call, auth.MachineKey{Ed25519: pub})
+	en, created, err := e.svc.CreateEnrollment(e.ctx, call, auth.MachineKey{Ed25519: pub}, "")
 	if err != nil || !created {
 		t.Fatal(err)
 	}
 	e.clock.add(time.Minute)
 	call = e.signed(key, token, auth.ProofEnrollmentCreate, "POST", "/v1/auth/renewal-enrollments", eop, enrollBody(eop, pub), 0)
-	if en2, created, err := e.svc.CreateEnrollment(e.ctx, call, auth.MachineKey{Ed25519: pub}); err != nil || created || en2.ID != en.ID {
+	if en2, created, err := e.svc.CreateEnrollment(e.ctx, call, auth.MachineKey{Ed25519: pub}, ""); err != nil || created || en2.ID != en.ID {
 		t.Fatalf("enrollment retry %+v %v %v", en2, created, err)
 	}
 	key2, pub2 := machineKey(t)
 	call = e.signed(key2, token, auth.ProofEnrollmentCreate, "POST", "/v1/auth/renewal-enrollments", eop, enrollBody(eop, pub2), 0)
-	if _, _, err := e.svc.CreateEnrollment(e.ctx, call, auth.MachineKey{Ed25519: pub2}); codeOf(err) != "IDEMPOTENCY_CONFLICT" {
+	if _, _, err := e.svc.CreateEnrollment(e.ctx, call, auth.MachineKey{Ed25519: pub2}, ""); codeOf(err) != "IDEMPOTENCY_CONFLICT" {
 		t.Fatalf("enrollment with another key: %v", err)
 	}
 	// Its status and cancel, signed with the staged key.
@@ -991,7 +1005,7 @@ func TestRenewalOwnership(t *testing.T) {
 	isOther("enrollment page", err)
 	_, err = e.svc.EnrollmentChallenge(e.ctx, staged.ID, other.identityID, other.session.ID)
 	isOther("enrollment challenge", err)
-	_, err = e.svc.ConfirmEnrollment(e.ctx, staged.ID, other.identityID, other.session.ID, []byte(`{}`), "req")
+	_, err = e.svc.ConfirmEnrollment(e.ctx, staged.ID, other.identityID, other.session.ID, []byte(`{}`), nil, "req")
 	isOther("enrollment confirm", err)
 	if err := e.svc.DisableRemoteRenewal(e.ctx, other.principal, m.id, "req"); codeOf(err) != "RESOURCE_NOT_FOUND" {
 		t.Errorf("disable: %v", err)

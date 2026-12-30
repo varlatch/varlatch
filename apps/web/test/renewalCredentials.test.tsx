@@ -10,7 +10,7 @@ import { formatDateTime } from "../src/lib/time";
 /**
  * Remote renewal on the account page (ADR-0074, the Go server): the
  * credential list's remote renewal column and off switch, revoking a chain
- * member in the ADR's words, the pending requests list, and the banner
+ * member in the ADR's words, and the banner
  * every page in the shell shows while a request is pending.
  */
 
@@ -83,12 +83,12 @@ afterEach(async () => {
   if (root) await act(async () => root.unmount());
 });
 
-async function mount(element: React.ReactElement) {
+async function mount(element: React.ReactElement, path = "/") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () => {
     root = create(
       <QueryClientProvider client={client}>
-        <MemoryRouter>{element}</MemoryRouter>
+        <MemoryRouter initialEntries={[path]}>{element}</MemoryRouter>
       </QueryClientProvider>,
     );
   });
@@ -175,11 +175,14 @@ it("revokes a CLI login without remote renewal as before, without the chain word
   expect(fake.toast.success).not.toHaveBeenCalled();
 });
 
-it("lists pending renewal requests, each linking to its page", async () => {
-  await mount(<SessionsPage />);
-  const link = one("renewal-request-rnw_1");
-  expect(link.props.href).toBe("/me/renewals/rnw_1");
-  expect(text(link)).toContain("build-box asks for more time");
+it("sends several requests to Your machines, where the banner stays away", async () => {
+  fake.api.listMyRenewals = vi.fn(async () => ({ items: [PENDING, { ...PENDING, id: "rnw_2", machine: "attic" }] }));
+  await mount(<RenewalBanner />);
+  expect(text(one("renewal-banner"))).toContain("2 machines ask for more time");
+  expect(one("renewal-banner-review").props.href).toBe("/account/machines");
+  await act(async () => root.unmount());
+  await mount(<RenewalBanner />, "/account/machines");
+  expect(byTestId("renewal-banner")).toHaveLength(0);
 });
 
 it("shows the banner while a request is pending, and not otherwise", async () => {

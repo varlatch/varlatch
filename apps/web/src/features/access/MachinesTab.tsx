@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronRight,
@@ -39,6 +40,7 @@ import {
 } from "../../components/ui";
 import { CodeBlock, CopyButton } from "../../components/CodeBlock";
 import { Dialog, useConfirm, usePrompt } from "../../components/Dialog";
+import { remoteRenewalAvailable } from "../renewal/renewal";
 import { approvalOutcomeMessage } from "../security-controls/approval";
 import { FilterInput, Highlight, matchesFilter } from "../../components/FilterInput";
 import { Tabs } from "../../components/PageHeader";
@@ -173,7 +175,22 @@ export function MachinesTab({ org, onGrant }: { org: string; onGrant: (identityI
 
       <SectionCard
         title="Machines"
-        description="CI jobs, servers, brokers and AI agents. New machines start with zero access: add a grant before they can read anything."
+        description={
+          <>
+            CI jobs, servers, brokers and AI agents that work unattended. New machines start with zero access: add a grant before they can read
+            anything.
+            {remoteRenewalAvailable() && (
+              <>
+                {" "}
+                The machines you sign in at yourself are under{" "}
+                <Link to="/account/machines" className="link" data-testid="your-machines-link">
+                  Your machines
+                </Link>
+                .
+              </>
+            )}
+          </>
+        }
         data-testid="machines-section"
         bodyClassName={table.wrap}
       >

@@ -34,6 +34,8 @@ type Machine struct {
 	API    Server
 	// Now is the clock (time.Now when nil).
 	Now func() time.Time
+	// Hostname is the machine's host name (os.Hostname when nil).
+	Hostname func() (string, error)
 	// Random is the random source (crypto/rand when nil).
 	Random io.Reader
 	// Crash, when set, is called at each named crash point between two

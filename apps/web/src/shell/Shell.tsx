@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useMatches, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -8,6 +8,7 @@ import {
   ChevronsUpDown,
   FolderClosed,
   LogOut,
+  Menu as MenuIcon,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -77,15 +78,17 @@ const NAV = [
   { to: "settings", label: "Settings", icon: Settings, key: "s" },
 ] as const;
 
-function useNarrow(): boolean {
-  const query = "(max-width: 1023px)";
+const NARROW = "(max-width: 1023px)";
+const PHONE = "(max-width: 639px)";
+
+function useMedia(query: string): boolean {
   const [narrow, setNarrow] = useState(() => matchMedia(query).matches);
   useEffect(() => {
     const mq = matchMedia(query);
     const on = () => setNarrow(mq.matches);
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);
-  }, []);
+  }, [query]);
   return narrow;
 }
 
@@ -101,9 +104,14 @@ export function Shell() {
   const navigate = useNavigate();
   const location = useLocation();
   const notFound = isNotFound(useMatches());
-  const narrow = useNarrow();
+  const narrow = useMedia(NARROW);
+  // A phone has no room for the sidebar: a bar on top opens it over the page.
+  const phone = useMedia(PHONE);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const drawer = phone && menuOpen;
   const [pinnedCollapsed, setPinnedCollapsed] = useState(() => localStorage.getItem(SIDEBAR_KEY) === "collapsed");
-  const collapsed = narrow || pinnedCollapsed;
+  const collapsed = phone ? false : narrow || pinnedCollapsed;
   // Installation Admins only (ADR-0049): members never ask for the release.
   const update = useAdminRelease().release;
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -131,14 +139,56 @@ export function Shell() {
   // Keep scroll position sane between pages.
   useEffect(() => {
     window.scrollTo({ top: 0 });
+    setMenuOpen(false);
   }, [location.pathname]);
 
+  // The open menu takes the focus, and gives it back when it closes.
+  const sidebar = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!drawer) return;
+    sidebar.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      menuButton.current?.focus({ preventScroll: true });
+    };
+  }, [drawer]);
+
   return (
-    <div className="flex min-h-screen">
+    <div className={cn("min-h-screen", phone ? "block" : "flex")}>
+      {phone && (
+        <div className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-bd bg-raised pl-4 pr-2" data-testid="phone-bar" inert={drawer}>
+          <Link to={org ? `/o/${org}/projects` : "/"} className="flex h-11 items-center gap-2.5" aria-label="Varlatch home">
+            <BrandMark size={28} />
+            <span className="text-[17px] font-semibold tracking-[-0.01em]">Varlatch</span>
+          </Link>
+          <button
+            ref={menuButton}
+            type="button"
+            aria-label="Open menu"
+            aria-expanded={drawer}
+            data-testid="phone-menu"
+            onClick={() => setMenuOpen(true)}
+            className="flex size-11 cursor-pointer items-center justify-center rounded-lg text-muted hover:bg-hover hover:text-fg"
+          >
+            <MenuIcon size={20} />
+          </button>
+        </div>
+      )}
+      {drawer && <div className="fixed inset-0 z-40 animate-fade-in bg-overlay" aria-hidden="true" onClick={() => setMenuOpen(false)} />}
       <aside
+        ref={sidebar}
+        tabIndex={-1}
+        // A link to the page already open changes no path, and closes it too.
+        onClick={(e) => drawer && (e.target as Element).closest("a") && setMenuOpen(false)}
+        {...(drawer ? { role: "dialog", "aria-modal": true, "aria-label": "Menu" } : {})}
         className={cn(
-          "sticky top-0 flex h-screen shrink-0 flex-col border-r border-bd bg-raised transition-[width] duration-150",
-          collapsed ? "w-16" : "w-[248px]",
+          "flex shrink-0 flex-col border-r border-bd bg-raised focus:outline-none",
+          phone ? "fixed inset-y-0 left-0 z-50 w-[272px] shadow-pop" : "sticky top-0 h-screen transition-[width] duration-150",
+          phone ? !menuOpen && "hidden" : collapsed ? "w-16" : "w-[248px]",
         )}
       >
         <div className={cn("flex items-center pt-4", collapsed ? "justify-center px-2" : "justify-between px-4")}>
@@ -204,7 +254,7 @@ export function Shell() {
                 title={collapsed ? label : undefined}
                 className={({ isActive }) =>
                   cn(
-                    "group relative flex h-9 items-center gap-3 rounded-lg text-[14px] font-medium transition-colors",
+                    "group relative flex h-9 items-center gap-3 rounded-lg text-[14px] max-sm:h-11 font-medium transition-colors",
                     collapsed ? "justify-center" : "px-3",
                     isActive ? "bg-accent-dim text-fg" : "text-muted hover:bg-hover hover:text-fg",
                   )
@@ -238,8 +288,8 @@ export function Shell() {
         <UserFooter collapsed={collapsed} />
       </aside>
 
-      <main className="min-w-0 flex-1">
-        <div className="mx-auto w-full max-w-[1480px] px-8 pb-24 pt-3.5">
+      <main className="min-w-0 flex-1" inert={drawer}>
+        <div className="mx-auto w-full max-w-[1480px] px-4 pb-24 pt-3.5 sm:px-8">
           <RenewalBanner />
           <DeletionBanner org={orgParam} />
           <FreezeGate org={orgParam} notFound={notFound}>

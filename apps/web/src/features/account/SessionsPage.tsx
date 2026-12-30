@@ -10,8 +10,7 @@ import { Badge, Button, SectionCard, Spinner, cn } from "../../components/ui";
 import { useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
-import { remoteRenewalAvailable, renewalsKey } from "../renewal/renewal";
-import { RenewalRequestsCard } from "../renewal/RenewalRequests";
+import { machinesKey, remoteRenewalAvailable, renewalsKey } from "../renewal/renewal";
 import { NotificationUrlCard } from "../renewal/NotificationUrlCard";
 
 /**
@@ -56,7 +55,10 @@ export function SessionsPage() {
   const creds = useQuery({ queryKey: ["me-credentials"], queryFn: () => api.listMyCredentials() });
   const [showBrowsers, setShowBrowsers] = useState(false);
   const [showEnded, setShowEnded] = useState(false);
-  const invalidate = () => void qc.invalidateQueries({ queryKey: ["me-credentials"] });
+  const invalidate = () => {
+    void qc.invalidateQueries({ queryKey: ["me-credentials"] });
+    void qc.invalidateQueries({ queryKey: machinesKey });
+  };
   const revoke = useMutation({
     mutationFn: async (ids: string[]) => {
       for (const id of ids) await api.revokeMyCredential(id);
@@ -165,7 +167,6 @@ export function SessionsPage() {
 
   return (
     <div className="space-y-6">
-      <RenewalRequestsCard />
       <SectionCard
         title="Active sessions"
         description="Revocation is immediate and per credential. Your passkeys are separate and stay valid."

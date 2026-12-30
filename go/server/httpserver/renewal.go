@@ -33,6 +33,8 @@ const (
 	renewalStatusPattern              = "GET /v1/auth/renewals"
 	cancelRenewalPattern              = "DELETE /v1/auth/renewals/{renewal}"
 	endRenewalChainsPattern           = "POST /v1/auth/renewal-chains/end"
+	listMyMachinesPattern             = "GET /v1/me/machines"
+	renameMyMachinePattern            = "PATCH /v1/me/machines/{machine}"
 	listMyRenewalsPattern             = "GET /v1/me/renewals"
 	getMyRenewalPattern               = "GET /v1/me/renewals/{renewal}"
 	startRenewalApprovalPattern       = "POST /v1/me/renewals/{renewal}/options"
@@ -50,6 +52,7 @@ const (
 var renewalOperations = []string{
 	createRenewalEnrollmentPattern, renewalEnrollmentStatusPattern, cancelRenewalEnrollmentPattern,
 	createRenewalPattern, renewalStatusPattern, cancelRenewalPattern, endRenewalChainsPattern,
+	listMyMachinesPattern, renameMyMachinePattern,
 	listMyRenewalsPattern, getMyRenewalPattern, startRenewalApprovalPattern, approveRenewalPattern, denyRenewalPattern,
 	getMyRenewalEnrollmentPattern, startEnrollmentConfirmPattern, confirmRenewalEnrollmentPattern,
 	disableRemoteRenewalPattern, getRemoteRenewalSettingsPattern, changeRemoteRenewalSettingPattern,
@@ -97,6 +100,8 @@ func (r reply) VisitCreateRenewalResponse(w http.ResponseWriter) error          
 func (r reply) VisitGetRenewalStatusResponse(w http.ResponseWriter) error        { return r.visit(w) }
 func (r reply) VisitCancelRenewalResponse(w http.ResponseWriter) error           { return r.visit(w) }
 func (r reply) VisitEndRenewalChainsResponse(w http.ResponseWriter) error        { return r.visit(w) }
+func (r reply) VisitListMyMachinesResponse(w http.ResponseWriter) error          { return r.visit(w) }
+func (r reply) VisitRenameMyMachineResponse(w http.ResponseWriter) error         { return r.visit(w) }
 func (r reply) VisitListMyRenewalsResponse(w http.ResponseWriter) error          { return r.visit(w) }
 func (r reply) VisitGetMyRenewalResponse(w http.ResponseWriter) error            { return r.visit(w) }
 func (r reply) VisitStartRenewalApprovalResponse(w http.ResponseWriter) error    { return r.visit(w) }
@@ -298,6 +303,7 @@ func (o *operations) CreateRenewalEnrollment(ctx context.Context, _ api.CreateRe
 		OperationID      string `json:"operation_id"`
 		PublicKey        string `json:"public_key"`
 		PublicKeyMLDSA65 string `json:"public_key_mldsa65"`
+		MachineName      string `json:"machine_name"`
 	}
 	if err := machineBody(call.Proof.Body, &body); err != nil {
 		return nil, err
@@ -308,7 +314,7 @@ func (o *operations) CreateRenewalEnrollment(ctx context.Context, _ api.CreateRe
 	if err := operationIDMatches(call, body.OperationID); err != nil {
 		return nil, err
 	}
-	e, created, err := o.s.opts.Auth.CreateEnrollment(ctx, call, auth.MachineKey{Ed25519: body.PublicKey, MLDSA65: body.PublicKeyMLDSA65})
+	e, created, err := o.s.opts.Auth.CreateEnrollment(ctx, call, auth.MachineKey{Ed25519: body.PublicKey, MLDSA65: body.PublicKeyMLDSA65}, body.MachineName)
 	if err != nil {
 		return nil, err
 	}
@@ -477,6 +483,72 @@ func (o *operations) EndRenewalChains(ctx context.Context, _ api.EndRenewalChain
 
 const renewalApproverRefusal = "Only the person signed in to the dashboard may decide this machine's renewal"
 
+func pendingRenewalJS(r auth.PendingRenewal) any {
+	return jsvalue.Object{
+		{Key: "id", Value: r.ID}, {Key: "credentialId", Value: r.SourceCredentialID}, {Key: "machine", Value: r.Machine},
+		{Key: "requestedAt", Value: iso(r.CreatedAt)}, {Key: "expiresAt", Value: iso(r.ExpiresAt)},
+		{Key: "estimateExpiresAt", Value: iso(r.EstimateExpiresAt)}, {Key: "requesterIp", Value: orNull(r.RequesterIP, id[string])},
+		{Key: "requesterUserAgent", Value: orNull(r.RequesterUserAgent, id[string])},
+	}
+}
+
+const machinesRefusal = "Only the person signed in to the dashboard may see and rename their machines"
+
+// ListMyMachines is GET /v1/me/machines.
+func (o *operations) ListMyMachines(ctx context.Context, _ api.ListMyMachinesRequestObject) (api.ListMyMachinesResponseObject, error) {
+	identityID, _, err := dashboardSession(ctx, machinesRefusal)
+	if err != nil {
+		return nil, err
+	}
+	machines, sessions, err := o.s.opts.Auth.ListMachines(ctx, identityID)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]any, 0, len(machines))
+	for _, m := range machines {
+		var rule, askUntil any = m.Rule, iso(m.AskUntil)
+		if m.Rule == "" {
+			rule = nil
+		} else {
+			askUntil = nil
+		}
+		items = append(items, jsvalue.Object{
+			{Key: "id", Value: m.ChainID}, {Key: "credentialId", Value: m.CredentialID}, {Key: "name", Value: m.Name},
+			{Key: "named", Value: m.Named}, {Key: "system", Value: orNull(m.System, id[string])}, {Key: "state", Value: m.State},
+			{Key: "enrolledAt", Value: iso(m.EnrolledAt)}, {Key: "lastUsedAt", Value: orNull(m.LastUsedAt, iso)},
+			{Key: "sessionExpiresAt", Value: iso(m.SessionExpiresAt)}, {Key: "pickedUp", Value: m.PickedUp},
+			{Key: "rule", Value: rule}, {Key: "askUntil", Value: askUntil}, {Key: "request", Value: orNull(m.Request, pendingRenewalJS)},
+		})
+	}
+	others := make([]any, 0, len(sessions))
+	for _, c := range sessions {
+		others = append(others, jsvalue.Object{
+			{Key: "credentialId", Value: c.CredentialID}, {Key: "name", Value: c.Name}, {Key: "system", Value: orNull(c.System, id[string])},
+			{Key: "createdAt", Value: iso(c.CreatedAt)}, {Key: "lastUsedAt", Value: orNull(c.LastUsedAt, iso)},
+			{Key: "expiresAt", Value: orNull(c.ExpiresAt, iso)},
+		})
+	}
+	return ok(jsvalue.Object{{Key: "machines", Value: items}, {Key: "sessions", Value: others}}), nil
+}
+
+// RenameMyMachine is PATCH /v1/me/machines/{machine}.
+func (o *operations) RenameMyMachine(ctx context.Context, req api.RenameMyMachineRequestObject) (api.RenameMyMachineResponseObject, error) {
+	identityID, _, err := dashboardSession(ctx, machinesRefusal)
+	if err != nil {
+		return nil, err
+	}
+	if err := bodyError(ctx); err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, validation("name: Invalid input: expected string, received undefined")
+	}
+	if err := o.s.opts.Auth.RenameMachine(ctx, identityID, req.Machine, req.Body.Name, requestIDOf(httpRequestOf(ctx))); err != nil {
+		return nil, err
+	}
+	return reply{status: http.StatusNoContent}, nil
+}
+
 // ListMyRenewals is GET /v1/me/renewals.
 func (o *operations) ListMyRenewals(ctx context.Context, _ api.ListMyRenewalsRequestObject) (api.ListMyRenewalsResponseObject, error) {
 	identityID, _, err := dashboardSession(ctx, renewalApproverRefusal)
@@ -489,12 +561,7 @@ func (o *operations) ListMyRenewals(ctx context.Context, _ api.ListMyRenewalsReq
 	}
 	items := make([]any, 0, len(list))
 	for _, r := range list {
-		items = append(items, jsvalue.Object{
-			{Key: "id", Value: r.ID}, {Key: "credentialId", Value: r.SourceCredentialID}, {Key: "machine", Value: r.Machine},
-			{Key: "requestedAt", Value: iso(r.CreatedAt)}, {Key: "expiresAt", Value: iso(r.ExpiresAt)},
-			{Key: "estimateExpiresAt", Value: iso(r.EstimateExpiresAt)}, {Key: "requesterIp", Value: orNull(r.RequesterIP, id[string])},
-			{Key: "requesterUserAgent", Value: orNull(r.RequesterUserAgent, id[string])},
-		})
+		items = append(items, pendingRenewalJS(r))
 	}
 	return ok(jsvalue.Object{{Key: "items", Value: items}}), nil
 }
@@ -580,6 +647,7 @@ func (o *operations) GetMyRenewalEnrollment(ctx context.Context, req api.GetMyRe
 	}
 	return ok(jsvalue.Object{
 		{Key: "enrollment", Value: o.s.enrollmentJS(page.Enrollment)}, {Key: "machine", Value: page.Machine},
+		{Key: "nameTaken", Value: page.NameTaken}, {Key: "suggestedName", Value: page.SuggestedName},
 		{Key: "client", Value: orNull(page.Client, id[string])}, {Key: "email", Value: orNull(page.Email, id[string])},
 		{Key: "chainMaxAgeSeconds", Value: page.ChainMaxAgeSeconds}, {Key: "blocked", Value: page.Blocked},
 	}), nil
@@ -616,7 +684,7 @@ func (o *operations) ConfirmRenewalEnrollment(ctx context.Context, req api.Confi
 	if req.Body == nil || req.Body.Assertion == nil {
 		return nil, validation("assertion: Invalid input: expected record, received undefined")
 	}
-	e, err := o.s.opts.Auth.ConfirmEnrollment(ctx, req.Enrollment, identityID, sessionID, rawAssertion(req.Body.Assertion), requestIDOf(httpRequestOf(ctx)))
+	e, err := o.s.opts.Auth.ConfirmEnrollment(ctx, req.Enrollment, identityID, sessionID, rawAssertion(req.Body.Assertion), req.Body.Name, requestIDOf(httpRequestOf(ctx)))
 	if err != nil {
 		return nil, err
 	}

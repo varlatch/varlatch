@@ -95,11 +95,12 @@ func enrollable(c query.RenewalCredentialRow, settings RenewalSettings, now int6
 }
 
 // CreateEnrollment is POST /v1/auth/renewal-enrollments: the machine's
-// proposal of key for the credential it presents, proved with that key. A resend with the same operation id and body returns the same
-// enrollment (created false); with another body it is refused. Only a new
+// proposal of key for the credential it presents, proved with that key, and
+// of a name for itself ("" for none), which its person may change. A
+// resend with the same operation id and body returns the same enrollment (created false); with another body it is refused. Only a new
 // one is checked against the credential, in the write job that inserts it,
 // so it cannot commit after a chain end revoked the credential.
-func (s *Service) CreateEnrollment(ctx context.Context, call MachineCall, key MachineKey) (RenewalEnrollment, bool, error) {
+func (s *Service) CreateEnrollment(ctx context.Context, call MachineCall, key MachineKey, name string) (RenewalEnrollment, bool, error) {
 	pr, err := s.lookupProved(ctx, call)
 	if err != nil {
 		return RenewalEnrollment{}, false, err
@@ -152,7 +153,7 @@ func (s *Service) CreateEnrollment(ctx context.Context, call MachineCall, key Ma
 		id := ids.New(ids.RenewalEnrollment)
 		if err := q.InsertRenewalEnrollment(ctx, query.InsertRenewalEnrollmentParams{
 			ID: id, CredentialID: c.ID, IdentityID: c.IdentityID, OperationID: call.Proof.OperationID, BodyHash: hash,
-			PublicKey: key.Ed25519, PublicKeyMldsa65: sql.NullString{String: key.MLDSA65, Valid: key.MLDSA65 != ""}, CreatedAt: now, ExpiresAt: now + micro(renewalEnrollmentLife),
+			PublicKey: key.Ed25519, PublicKeyMldsa65: sql.NullString{String: key.MLDSA65, Valid: key.MLDSA65 != ""}, MachineName: proposedMachineName(name), CreatedAt: now, ExpiresAt: now + micro(renewalEnrollmentLife),
 		}); err != nil {
 			return err
 		}
@@ -246,8 +247,13 @@ func (s *Service) CancelEnrollment(ctx context.Context, call MachineCall) (Renew
 // EnrollmentPage is what the confirmation page shows: the enrollment, the
 // machine, the account and the installation, and the chain's maximum age.
 type EnrollmentPage struct {
-	Enrollment         RenewalEnrollment
+	Enrollment RenewalEnrollment
+	// Machine is the name it proposed or, once confirmed, has; NameTaken is
+	// whether another machine of the person holds it, and SuggestedName
+	// then a free one.
 	Machine            string
+	NameTaken          bool
+	SuggestedName      string
 	Client             *string
 	Email              *string
 	ChainMaxAgeSeconds int64
@@ -280,9 +286,14 @@ func (s *Service) GetEnrollmentPage(ctx context.Context, enrollmentID, identityI
 		return EnrollmentPage{}, err
 	}
 	out := EnrollmentPage{
-		Enrollment: enrollmentOf(row, s.micros()), Machine: machineName(c.Name, c.Client), Client: ptrStr(c.Client),
+		Enrollment: enrollmentOf(row, s.micros()), Machine: suggestedMachineName(row.MachineName, c.Name, c.Client), Client: ptrStr(c.Client),
 		ChainMaxAgeSeconds: settings.ChainMaxAgeSeconds, Blocked: settings.blocked(),
 	}
+	taken, err := takenNames(ctx, db, identityID, row.ChainID.String, s.micros())
+	if err != nil {
+		return EnrollmentPage{}, err
+	}
+	out.NameTaken, out.SuggestedName = taken[nameKey(out.Machine)], freeName(out.Machine, taken)
 	if p, err := query.New(db).ProfileOfIdentity(ctx, identityID); err == nil {
 		out.Email = &p.Email
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -410,11 +421,20 @@ func passkeyRefusal(reason string) error {
 // the challenge, re-check the credential (valid, unrevoked, not enrolled)
 // and the installation switch, verify the assertion with a trusted passkey
 // and user verification, and start the chain: renewal_key, chain_id and
-// chain_started_at on the credential. A refused challenge or assertion
+// chain_started_at on the credential, under the name the person chose (nil
+// takes the suggested one). A name another machine holds is refused before
+// the challenge is spent. A refused challenge or assertion
 // stays consumed and is audited.
-func (s *Service) ConfirmEnrollment(ctx context.Context, enrollmentID, identityID, sessionID string, response json.RawMessage, requestID string) (RenewalEnrollment, error) {
+func (s *Service) ConfirmEnrollment(ctx context.Context, enrollmentID, identityID, sessionID string, response json.RawMessage, chosen *string, requestID string) (RenewalEnrollment, error) {
 	if s.rp == nil {
 		return RenewalEnrollment{}, errNoPublicURL
+	}
+	name := ""
+	if chosen != nil {
+		var err error
+		if name, err = chosenMachineName(*chosen); err != nil {
+			return RenewalEnrollment{}, err
+		}
 	}
 	var out RenewalEnrollment
 	refusal := ""
@@ -432,6 +452,13 @@ func (s *Service) ConfirmEnrollment(ctx context.Context, enrollmentID, identityI
 		}
 		if row.Status != EnrollmentPending {
 			return enrollmentNotPending(row.Status)
+		}
+		taken, err := takenNames(ctx, tx, identityID, "", now)
+		if err != nil {
+			return err
+		}
+		if chosen != nil && taken[nameKey(name)] {
+			return machineNameTaken(name)
 		}
 		bound, err := s.consumeRenewalChallenge(ctx, tx, "enrollment", enrollmentID, identityID, sessionID, response)
 		if err != nil {
@@ -469,6 +496,9 @@ func (s *Service) ConfirmEnrollment(ctx context.Context, enrollmentID, identityI
 				Metadata: jsvalue.Object{{Key: "method", Value: "renewal-enrollment"}, {Key: "reason", Value: reason}},
 			})
 		}
+		if chosen == nil {
+			name = freeName(suggestedMachineName(row.MachineName, c.Name, c.Client), taken)
+		}
 		chainID := ids.New(ids.RenewalChain)
 		n, err := q.EnrollCredential(ctx, query.EnrollCredentialParams{
 			RenewalKey: sql.NullString{String: row.PublicKey, Valid: true}, ChainID: sql.NullString{String: chainID, Valid: true},
@@ -483,13 +513,14 @@ func (s *Service) ConfirmEnrollment(ctx context.Context, enrollmentID, identityI
 		}
 		if n, err := q.ConfirmRenewalEnrollment(ctx, query.ConfirmRenewalEnrollmentParams{
 			Now: nullTime(now), ChainID: sql.NullString{String: chainID, Valid: true},
-			PasskeyID: sql.NullString{String: evidence.PasskeyID, Valid: true}, UserVerified: sql.NullInt64{Int64: 1, Valid: true}, ID: row.ID,
+			PasskeyID: sql.NullString{String: evidence.PasskeyID, Valid: true}, UserVerified: sql.NullInt64{Int64: 1, Valid: true},
+			MachineName: sql.NullString{String: name, Valid: true}, ID: row.ID,
 		}); err != nil || n == 0 {
 			return errors.Join(err, ensure(n > 0, "renewal: enrollment %s left pending", row.ID))
 		}
 		if err := renewalEvent(ctx, tx, "authentication.renewal_enrollment_confirmed", identityID, c.ID, chainID, "", &requestID,
 			jsvalue.Object{{Key: "enrollmentId", Value: row.ID}, {Key: "passkeyId", Value: evidence.PasskeyID},
-				{Key: "userVerified", Value: evidence.UserVerified}, {Key: "keyFingerprint", Value: KeyFingerprint(row.PublicKey)}}); err != nil {
+				{Key: "userVerified", Value: evidence.UserVerified}, {Key: "keyFingerprint", Value: KeyFingerprint(row.PublicKey)}, {Key: "name", Value: name}}); err != nil {
 			return err
 		}
 		after, err := q.RenewalEnrollment(ctx, row.ID)

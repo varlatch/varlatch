@@ -749,6 +749,7 @@ type RenewalEnrollment struct {
 	PasskeyID        sql.NullString
 	UserVerified     sql.NullInt64
 	PublicKeyMldsa65 sql.NullString
+	MachineName      sql.NullString
 }
 
 type RenewalRequest struct {

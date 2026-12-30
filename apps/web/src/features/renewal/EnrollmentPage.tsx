@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import { Ban, Fingerprint, ShieldAlert, ShieldCheck, Smartphone, TimerOff } from "lucide-react";
 import { VarlatchApiError, type RenewalEnrollmentPage } from "@varlatch/sdk";
+import { displayEmail } from "../../lib/identity";
 import { useSession } from "../../lib/session";
 import { countdown, useNow } from "../../lib/time";
-import { Button, Callout, Spinner } from "../../components/ui";
+import { Button, Callout, Field, Input, Spinner } from "../../components/ui";
 import { errorMessage } from "../../shell/Shell";
 import { Frame, OtherAccount } from "./RenewalRequestPage";
-import { duration, passkeyRefusal, promptFailed, secureOrigin } from "./renewal";
+import { duration, nameRefusal, passkeyRefusal, promptFailed, secureOrigin } from "./renewal";
 
 /**
  * Confirming a machine's enrollment for remote renewal (ADR-0074 Decision
@@ -32,6 +33,9 @@ export function EnrollmentPage() {
   });
   const [busy, setBusy] = useState<"confirm" | "test" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // What the person typed; null: the server's suggestion.
+  const [typed, setTyped] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<string | null>(null);
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
 
   if (!secureOrigin()) {
@@ -65,12 +69,14 @@ export function EnrollmentPage() {
   }
   const page = loaded.data;
   const { enrollment } = page;
+  const name = typed ?? page.suggestedName;
 
   const options = async () => (await api.startRenewalEnrollmentConfirmation(id)).publicKey as unknown as PublicKeyCredentialRequestOptionsJSON;
 
   const confirm = async () => {
     setBusy("confirm");
     setError(null);
+    setNameError(null);
     try {
       const optionsJSON = await options();
       let assertion: unknown;
@@ -80,11 +86,16 @@ export function EnrollmentPage() {
         setError(`${promptFailed(err)} Nothing was confirmed.`);
         return;
       }
-      await api.confirmRenewalEnrollment(id, assertion);
+      await api.confirmRenewalEnrollment(id, assertion, name);
       await loaded.refetch();
     } catch (err) {
       if (err instanceof VarlatchApiError && err.code === "STATE_CHANGED") {
         await loaded.refetch();
+        return;
+      }
+      const refusal = nameRefusal(err);
+      if (refusal) {
+        setNameError(`${refusal} Nothing was confirmed.`);
         return;
       }
       setError(`${passkeyRefusal(err) ?? `${errorMessage(err)}.`} Nothing was confirmed.`);
@@ -121,12 +132,42 @@ export function EnrollmentPage() {
       <div data-testid="enrollment-page" data-status={enrollment.status}>
         <div className="mb-4 rounded-lg border border-bd bg-inset px-4 py-2.5 text-[13px]" data-testid="enrollment-account">
           <span className="block text-muted">For</span>
-          <span className="block [overflow-wrap:anywhere] font-medium">{page.email ?? "your account"}</span>
+          <span className="block [overflow-wrap:anywhere] font-medium">{displayEmail(page.email) ?? "your account"}</span>
           <span className="block [overflow-wrap:anywhere] font-mono text-[12.5px] text-muted">on {location.origin}</span>
         </div>
         <Body page={page} now={now} />
         {enrollment.status === "pending" && !page.blocked && (
           <>
+            <Field
+              className="mt-4"
+              label="Name this machine"
+              htmlFor="machine-name"
+              helpId="machine-name-help"
+              error={nameError}
+              hint={
+                page.nameTaken && typed === null
+                  ? `Another machine of yours is already called ${page.machine}.`
+                  : "You see this name when it asks for more time. You can change it later."
+              }
+            >
+              <Input
+                id="machine-name"
+                className="h-11 w-full text-base sm:h-10 sm:text-sm"
+                value={name}
+                maxLength={64}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                invalid={nameError !== null}
+                aria-describedby="machine-name-help"
+                data-testid="enrollment-name"
+                disabled={busy !== null}
+                onChange={(e) => {
+                  setTyped(e.target.value);
+                  setNameError(null);
+                }}
+              />
+            </Field>
             <p className="mt-4 text-[13px] text-muted">
               Make sure you can sign in on your phone: approving a renewal there takes a trusted passkey that asks for your PIN, fingerprint or
               face.
@@ -142,7 +183,8 @@ export function EnrollmentPage() {
                 size="lg"
                 icon={<Fingerprint size={18} />}
                 loading={busy === "confirm"}
-                disabled={busy !== null}
+                disabled={busy !== null || name.trim() === ""}
+                className="max-sm:h-12"
                 data-testid="enrollment-confirm"
                 onClick={() => void confirm()}
               >
@@ -154,6 +196,7 @@ export function EnrollmentPage() {
                 icon={<Smartphone size={18} />}
                 loading={busy === "test"}
                 disabled={busy !== null}
+                className="max-sm:h-12"
                 data-testid="enrollment-test"
                 onClick={() => void tryPasskey()}
               >
@@ -182,7 +225,11 @@ function Body({ page, now }: { page: RenewalEnrollmentPage; now: number }) {
           <ShieldCheck size={36} className="mx-auto text-accent" aria-hidden="true" />
           <h1 className="mt-4 text-[20px] font-semibold">Remote renewal is on</h1>
           <p className="mt-2 text-[13px] text-muted">
-            {machine} can ask you for more time from your phone, for up to {maxAge}. Turn it off under Account, Sessions.
+            {machine} can ask you for more time from your phone, for up to {maxAge}. Turn it off under{" "}
+            <Link to="/account/machines" className="link">
+              Your machines
+            </Link>
+            .
           </p>
         </div>
       );

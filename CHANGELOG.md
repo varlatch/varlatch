@@ -7,6 +7,35 @@ fixes.
 
 ## Unreleased
 
+### Upgrading
+
+- **Database schema version 22, rollback-safe** (compatible from 18). It adds a
+  machine's name to its remote renewal enrollment.
+
+### Added
+
+- **Your machines.** A new page under Account lists the machines that can ask you
+  for more time: their names, whether each is signed in, waits for you, can ask or
+  needs a sign-in, and until when. Approve or deny a waiting machine right there,
+  rename it, turn it off or revoke it. CLI sessions that cannot ask yet are listed
+  with the command that turns remote renewal on. The page and Access, Machines link
+  to each other. In the API it is `GET /v1/me/machines` and
+  `PATCH /v1/me/machines/{machine}`, for the dashboard's session only.
+- **Machines have names.** The CLI proposes its host name when you turn remote
+  renewal on, and you can change it on the confirmation page and later. Renewal
+  requests and notifications use the name. Capability
+  `auth.remote-renewal.machine-name`.
+- **A menu on phones.** On a narrow screen the dashboard's sidebar is now behind a
+  menu button, so pages use the full width.
+
+### Changed
+
+- **Remote renewal limits fit several machines.** One waiting request and 10
+  requests in 24 hours per machine; 20 waiting and 100 in 24 hours for all your
+  machines. Before, it was 3 waiting and 10 in 24 hours for all of them. A machine
+  still waits an hour after a denial.
+- Renewal requests moved from Account, Sessions to Account, Your machines.
+
 ## 0.71.0 (2026-12-30)
 
 An installation that is several releases behind can go to the newest one with one

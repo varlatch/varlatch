@@ -101,7 +101,7 @@ func (s *Service) renewalPage(ctx context.Context, db query.DBTX, r query.Renewa
 	}
 	quote := quoteAt(now, settings, c.ChainStartedAt.Int64)
 	out := RenewalPage{
-		State: state, Machine: machineName(c.Name, c.Client), Client: optStr(c.Client), DashboardURL: s.dashboardURL(),
+		State: state, Machine: machineName(c.MachineName, c.Name, c.Client), Client: optStr(c.Client), DashboardURL: s.dashboardURL(),
 		SourceExpiresAt: c.ExpiresAt.Int64, RequesterIP: optStr(r.RequesterIp), RequesterUserAgent: optStr(r.RequesterUserAgent),
 		QuotedExpiresAt: quote, SettingsVersion: settings.Version, ChainEndsAt: settings.chainCap(c.ChainStartedAt.Int64),
 		ShortensSource: c.ExpiresAt.Int64 > quote, Capped: quote < now+micro(renewalMinQuote),
@@ -136,7 +136,7 @@ func (s *Service) ListPendingRenewals(ctx context.Context, identityID string) ([
 	out := make([]PendingRenewal, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, PendingRenewal{
-			ID: r.ID, SourceCredentialID: r.SourceCredentialID, Machine: machineName(r.Name, r.Client), CreatedAt: r.CreatedAt,
+			ID: r.ID, SourceCredentialID: r.SourceCredentialID, Machine: machineName(r.MachineName, r.Name, r.Client), CreatedAt: r.CreatedAt,
 			ExpiresAt: r.ExpiresAt, EstimateExpiresAt: r.EstimateExpiresAt, RequesterIP: optStr(r.RequesterIp), RequesterUserAgent: optStr(r.RequesterUserAgent),
 		})
 	}

@@ -51,9 +51,12 @@ const (
 	renewalChainMinLeft = 30 * time.Minute
 	// renewalDenyCooldown is how long after a denial its source may not ask.
 	renewalDenyCooldown = time.Hour
-	// renewalPendingPerPerson and renewalPerDay are a person's quotas.
-	renewalPendingPerPerson = 3
-	renewalPerDay           = 10
+	// The quotas (ADR-0082 Decision 3), next to one waiting request per
+	// machine: a day's requests of one machine, and a person's waiting
+	// requests and a day's over all their machines.
+	renewalPerMachinePerDay = 10
+	renewalPendingPerPerson = 20
+	renewalPerPersonPerDay  = 100
 	renewalQuotaWindow      = 24 * time.Hour
 	// renewalMinQuote is how far ahead an approved expiry must be, and
 	// renewalQuoteSlack how much later than now plus the renewal length a
@@ -529,9 +532,13 @@ func renewalEvent(ctx context.Context, tx query.DBTX, typ, actor, credentialID, 
 	return record(ctx, tx, e)
 }
 
-func machineName(name, client sql.NullString) string {
+// machineName is what a machine is called: the name its person gave it,
+// else its session's.
+func machineName(given, name, client sql.NullString) string {
 	switch {
-	case name.Valid && name.String != "":
+	case given.Valid:
+		return given.String
+	case name.Valid && name.String != "" && (!genericSessionName(name.String) || client.String == ""):
 		return name.String
 	case client.Valid && client.String != "":
 		return client.String

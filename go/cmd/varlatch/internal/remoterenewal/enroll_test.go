@@ -239,3 +239,31 @@ func TestLogoutWithStagedEnrollment(t *testing.T) {
 		t.Fatal("the staged key stayed")
 	}
 }
+
+// The host name is proposed only to a server that takes it, and only when
+// it tells the machine apart.
+func TestEnableProposesTheHostName(t *testing.T) {
+	for _, tc := range []struct {
+		takes      bool
+		host, want string
+	}{
+		{true, "thinkpad", "thinkpad"},
+		{true, "thinkpad.corp.example", "thinkpad"},
+		{true, "localhost.localdomain", ""},
+		{true, "", ""},
+		{false, "thinkpad", ""},
+	} {
+		h, e := newUnenrolled(t, SignInBrowser)
+		h.f.takesMachineName = tc.takes
+		h.m.Hostname = func() (string, error) { return tc.host, nil }
+		must[EnrollResult](t)(h.m.Enable(ctx()))
+		var body map[string]any
+		if err := json.Unmarshal([]byte(e.body), &body); err != nil {
+			t.Fatal(err)
+		}
+		got, sent := body["machine_name"]
+		if sent != (tc.want != "") || (sent && got != tc.want) {
+			t.Errorf("%+v: body %s", tc, e.body)
+		}
+	}
+}

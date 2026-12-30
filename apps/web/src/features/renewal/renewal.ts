@@ -16,6 +16,12 @@ export function remoteRenewalAvailable(): boolean {
 export const renewalsKey = ["me-renewals"] as const;
 export const renewalKey = (id: string) => ["me-renewal", id] as const;
 
+/** The person's machines (ADR-0082 Decision 1). */
+export const machinesKey = ["me-machines"] as const;
+
+/** What turns remote renewal on, at the machine. */
+export const enableCommand = () => `varlatch session remote-renewal enable --server ${location.origin}`;
+
 /** "2 hours", "30 minutes", "1 hour 30 minutes", "7 days". */
 export function duration(seconds: number): string {
   const unit = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -126,6 +132,13 @@ export function passkeyRefusal(err: unknown): string | null {
     return "You have no trusted passkey. Confirm one under Account, Security, with a passkey that asks for your PIN, fingerprint or face.";
   }
   return `${err.message}.`;
+}
+
+/** The server's words for a name another machine holds, or null. */
+export function nameRefusal(err: unknown): string | null {
+  if (!(err instanceof VarlatchApiError) || err.code !== "VALIDATION_FAILED") return null;
+  if (reasonOf(err) === "name-taken") return "Another machine of yours has this name. Choose a different one.";
+  return /^name: /.test(err.message) ? "Use 1 to 64 visible characters." : null;
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "[::1]", "localhost"]);

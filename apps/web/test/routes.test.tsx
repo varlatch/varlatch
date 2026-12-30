@@ -200,7 +200,7 @@ describe("a page that fails", () => {
 describe("the route table", () => {
   it("has every page it had", () => {
     for (const path of [
-      "/", "/credentials", "/profile", "/device", "/connect", "/approve/apr_1", "/account", "/account/security", "/account/sessions", "/installation/settings",
+      "/", "/credentials", "/profile", "/device", "/connect", "/approve/apr_1", "/account", "/account/security", "/account/machines", "/account/sessions", "/installation/settings",
       "/o/acme", "/o/acme/projects", "/o/acme/p/api", "/o/acme/p/api/contract", "/o/acme/p/api/integrations", "/o/acme/p/api/activity",
       "/o/acme/p/api/e/production", "/o/acme/p/api/e/production/integrations", "/o/acme/p/api/e/production/activity",
       "/o/acme/access", "/o/acme/connections", "/o/acme/connections/github-app", "/o/acme/audit", "/o/acme/security", "/o/acme/settings",

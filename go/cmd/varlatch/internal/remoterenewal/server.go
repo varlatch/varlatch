@@ -14,6 +14,9 @@ type Server interface {
 	// TakesMLDSA65 is whether an enrollment may propose an ML-DSA-65 key
 	// too (an older server takes the Ed25519 key alone).
 	TakesMLDSA65(ctx context.Context) (bool, error)
+	// TakesMachineName is whether an enrollment may propose the machine's
+	// name (an older server refuses it).
+	TakesMachineName(ctx context.Context) (bool, error)
 	CreateEnrollment(ctx context.Context, bearer string, key Signer, operationID string, body []byte) (*Enrollment, error)
 	EnrollmentStatus(ctx context.Context, bearer string, key Signer, operationID string) (*Enrollment, error)
 	CreateRenewal(ctx context.Context, bearer string, key Signer, operationID string, body []byte) (*State, error)

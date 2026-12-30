@@ -125,7 +125,7 @@ func TestRemoteRenewalOverHTTP(t *testing.T) {
 
 	// Enroll: the machine proposes its key; the person confirms.
 	eop := randomOperationID(t)
-	ebody := fmt.Appendf(nil, `{"operation_id":%q,"public_key":%q,"public_key_mldsa65":%q}`, eop, m.pub, base64.RawURLEncoding.EncodeToString(second.PublicKey().Bytes()))
+	ebody := fmt.Appendf(nil, `{"operation_id":%q,"public_key":%q,"public_key_mldsa65":%q,"machine_name":"thinkpad"}`, eop, m.pub, base64.RawURLEncoding.EncodeToString(second.PublicKey().Bytes()))
 	w := m.send("POST", "/v1/auth/renewal-enrollments", "", ebody, auth.ProofEnrollmentCreate, eop, m.token)
 	en := jsonOf(t, w, 201)
 	if w.Header().Get("Cache-Control") != "no-store" || en["status"] != "pending" || !strings.HasPrefix(en["confirmUrl"].(string), browserOrigin+"/me/renewal-enrollments/") {
@@ -136,7 +136,7 @@ func TestRemoteRenewalOverHTTP(t *testing.T) {
 		t.Fatalf("resend %v", again)
 	}
 	page := jsonOf(t, do(s, "GET", "/v1/me/renewal-enrollments/"+enrollment, "", dash), 200)
-	if page["machine"] == nil || page["blocked"] != false {
+	if page["machine"] != "thinkpad" || page["nameTaken"] != false || page["suggestedName"] != "thinkpad" || page["blocked"] != false {
 		t.Fatalf("enrollment page %v", page)
 	}
 	confirmed := jsonOf(t, do(s, "POST", "/v1/me/renewal-enrollments/"+enrollment+"/confirm", assert("/v1/me/renewal-enrollments/"+enrollment+"/options", ""), dash), 200)
@@ -145,6 +145,31 @@ func TestRemoteRenewalOverHTTP(t *testing.T) {
 	}
 	if st := jsonOf(t, m.send("GET", "/v1/auth/renewal-enrollments", "operation_id="+eop, nil, auth.ProofEnrollmentStatus, eop, m.token), 200); st["status"] != "confirmed" {
 		t.Fatalf("enrollment status %v", st)
+	}
+
+	// It is one of the person's machines, seen and renamed by the dashboard only.
+	w = do(s, "GET", "/v1/me/machines", "", dash)
+	machines := jsonOf(t, w, 200)["machines"].([]any)
+	if w.Header().Get("Cache-Control") != "no-store" || len(machines) != 1 {
+		t.Fatalf("machines %v", machines)
+	}
+	mine := machines[0].(map[string]any)
+	if mine["name"] != "thinkpad" || mine["state"] != "signed-in" || mine["id"] != confirmed["chainId"] || mine["request"] != nil || mine["rule"] != nil || mine["askUntil"] == nil {
+		t.Fatalf("machine %v", mine)
+	}
+	machinePath := "/v1/me/machines/" + mine["id"].(string)
+	asCLI := map[string]string{"Authorization": "Bearer " + m.token, "Content-Type": "application/json"}
+	if w := do(s, "GET", "/v1/me/machines", "", asCLI); w.Code != 403 {
+		t.Fatalf("a CLI bearer read the machines: %d", w.Code)
+	}
+	if w := do(s, "PATCH", machinePath, `{"name":"mine"}`, asCLI); w.Code != 403 {
+		t.Fatalf("a CLI bearer renamed a machine: %d", w.Code)
+	}
+	if w := do(s, "PATCH", machinePath, `{}`, dash); w.Code != 422 {
+		t.Fatalf("no name: %d", w.Code)
+	}
+	if w := do(s, "PATCH", machinePath, `{"name":"attic"}`, dash); w.Code != 204 {
+		t.Fatalf("rename: %d %s", w.Code, w.Body)
 	}
 
 	// Renew: the machine asks with a candidate it made.

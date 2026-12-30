@@ -9,6 +9,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
+	"strings"
 
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
 	"github.com/varlatch/varlatch/go/lib/jsjson"
@@ -69,6 +71,9 @@ func (m *Machine) Enable(ctx context.Context) (EnrollResult, error) {
 	// takesMLDSA65 is whether the server takes an ML-DSA-65 key too, asked
 	// once a new key is to be made, outside the lock; nil before that.
 	var takesMLDSA65 *bool
+	// name is what the machine proposes to be called, "" for a server that
+	// takes none.
+	name := ""
 	propose := func(s *step) (bool, error) {
 		entry, err := s.entry()
 		if err != nil {
@@ -150,7 +155,8 @@ func (m *Machine) Enable(ctx context.Context) (EnrollResult, error) {
 			OperationID      string `json:"operation_id"`
 			PublicKey        string `json:"public_key"`
 			PublicKeyMLDSA65 string `json:"public_key_mldsa65,omitempty"`
-		}{op, public, publicMLDSA65})
+			MachineName      string `json:"machine_name,omitempty"`
+		}{op, public, publicMLDSA65, name})
 		if err != nil {
 			return false, err
 		}
@@ -170,6 +176,11 @@ func (m *Machine) Enable(ctx context.Context) (EnrollResult, error) {
 			return enrollFailed(cerr), nil
 		}
 		takesMLDSA65 = &takes
+		if named, nerr := m.API.TakesMachineName(ctx); nerr != nil {
+			return enrollFailed(nerr), nil
+		} else if named {
+			name = m.proposedName()
+		}
 		err = m.locked(propose)
 	}
 	if err != nil {
@@ -212,6 +223,24 @@ func (m *Machine) Enable(ctx context.Context) (EnrollResult, error) {
 	res, err := m.settle(staged, e)
 	res.Resumed = resumed
 	return res, err
+}
+
+// proposedName is the host name without its domain; "" when the machine
+// has none that tells it apart. The person can change it when confirming.
+func (m *Machine) proposedName() string {
+	hostname := m.Hostname
+	if hostname == nil {
+		hostname = os.Hostname
+	}
+	h, err := hostname()
+	if err != nil {
+		return ""
+	}
+	h, _, _ = strings.Cut(strings.TrimSpace(h), ".")
+	if strings.EqualFold(h, "localhost") {
+		return ""
+	}
+	return h
 }
 
 func enrollFailed(err error) EnrollResult {

@@ -44,6 +44,8 @@ type fake struct {
 	chainKey ed25519.PublicKey
 	// takesMLDSA65: the server takes an ML-DSA-65 key too.
 	takesMLDSA65 bool
+	// takesMachineName: the server takes a machine's name.
+	takesMachineName bool
 
 	// The request (model.Req) and the candidate's hash.
 	req           model.Req
@@ -127,6 +129,8 @@ func (f *fake) state() *State {
 }
 
 func (f *fake) TakesMLDSA65(context.Context) (bool, error) { return f.takesMLDSA65, nil }
+
+func (f *fake) TakesMachineName(context.Context) (bool, error) { return f.takesMachineName, nil }
 
 func (f *fake) CreateEnrollment(context.Context, string, Signer, string, []byte) (*Enrollment, error) {
 	panic("not in the model")

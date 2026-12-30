@@ -2507,6 +2507,30 @@ func (e MemberReviewSyncTargetsState) Valid() bool {
 	}
 }
 
+// Defines values for MyMachineState.
+const (
+	MyMachineStateCanAsk   MyMachineState = "can-ask"
+	MyMachineStateSignIn   MyMachineState = "sign-in"
+	MyMachineStateSignedIn MyMachineState = "signed-in"
+	MyMachineStateWaiting  MyMachineState = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the MyMachineState enum.
+func (e MyMachineState) Valid() bool {
+	switch e {
+	case MyMachineStateCanAsk:
+		return true
+	case MyMachineStateSignIn:
+		return true
+	case MyMachineStateSignedIn:
+		return true
+	case MyMachineStateWaiting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OAuthAuthMethod.
 const (
 	OAuthAuthMethodClientSecretBasic OAuthAuthMethod = "client_secret_basic"
@@ -7056,6 +7080,57 @@ type Meta struct {
 	SyncAdapters *[]SyncPlatform `json:"syncAdapters,omitempty"`
 }
 
+// MyMachine One of the caller's machines (ADR-0082 Decision 1), a remote renewal chain.
+type MyMachine struct {
+	// AskUntil Until when it can ask; null when it cannot.
+	AskUntil nullable.Nullable[time.Time] `json:"askUntil"`
+
+	// CredentialId The chain's newest credential
+	CredentialId string    `json:"credentialId"`
+	EnrolledAt   time.Time `json:"enrolledAt"`
+
+	// Id The chain's id.
+	Id         string                       `json:"id"`
+	LastUsedAt nullable.Nullable[time.Time] `json:"lastUsedAt"`
+
+	// Name Untrusted text.
+	Name string `json:"name"`
+
+	// Named False for a machine enrolled before machines had names: name is then its session's.
+	Named bool `json:"named"`
+
+	// PickedUp False for an approved session the machine has not used yet.
+	PickedUp bool                              `json:"pickedUp"`
+	Request  nullable.Nullable[PendingRenewal] `json:"request"`
+
+	// Rule Why it cannot ask, one of createRenewal's rules; null when it can.
+	Rule nullable.Nullable[string] `json:"rule"`
+
+	// SessionExpiresAt When its newest session ends or ended.
+	SessionExpiresAt time.Time `json:"sessionExpiresAt"`
+
+	// State waiting: a request waits for the caller. signed-in: its session is valid. can-ask: its session ended and it may ask for a new one. sign-in: only a sign-in at the machine helps.
+	State MyMachineState `json:"state"`
+
+	// System Such as Linux or macOS, as its client said.
+	System nullable.Nullable[string] `json:"system"`
+}
+
+// MyMachineState waiting: a request waits for the caller. signed-in: its session is valid. can-ask: its session ended and it may ask for a new one. sign-in: only a sign-in at the machine helps.
+type MyMachineState string
+
+// MyMachineSession A valid CLI session of the caller without remote renewal.
+type MyMachineSession struct {
+	CreatedAt    time.Time                    `json:"createdAt"`
+	CredentialId string                       `json:"credentialId"`
+	ExpiresAt    nullable.Nullable[time.Time] `json:"expiresAt"`
+	LastUsedAt   nullable.Nullable[time.Time] `json:"lastUsedAt"`
+
+	// Name Untrusted text.
+	Name   string                    `json:"name"`
+	System nullable.Nullable[string] `json:"system"`
+}
+
 // NextCursor Opaque; null when no further pages exist.
 type NextCursor = string
 
@@ -7811,8 +7886,14 @@ type RenewalEnrollmentPage struct {
 	// Enrollment A machine's enrollment for remote renewal (ADR-0074 Decision 1). status unknown (only from getRenewalEnrollmentStatus) has no other member but status.
 	Enrollment RenewalEnrollment `json:"enrollment"`
 
-	// Machine The credential's name
+	// Machine The name the machine proposed, or has once confirmed; untrusted text.
 	Machine string `json:"machine"`
+
+	// NameTaken Another machine of the caller holds that name.
+	NameTaken bool `json:"nameTaken"`
+
+	// SuggestedName machine, with a number when another machine holds it.
+	SuggestedName string `json:"suggestedName"`
 }
 
 // RenewalOperationId A random id the machine made and saved before sending; a retry resends it.
@@ -8905,6 +8986,9 @@ type GetRenewalEnrollmentStatusParams struct {
 
 // CreateRenewalEnrollmentJSONBody defines parameters for CreateRenewalEnrollment.
 type CreateRenewalEnrollmentJSONBody struct {
+	// MachineName What the machine proposes to be called, its host name (capability auth.remote-renewal.machine-name; an older server refuses it). Optional, cleaned and cut to 64 characters; its person can change it.
+	MachineName *string `json:"machine_name,omitempty"`
+
 	// OperationId A random id the machine made and saved before sending; a retry resends it.
 	OperationId RenewalOperationId `json:"operation_id"`
 
@@ -9095,6 +9179,11 @@ type ExchangeCliCredentialJSONBody struct {
 	TtlSeconds *int    `json:"ttlSeconds,omitempty"`
 }
 
+// RenameMyMachineJSONBody defines parameters for RenameMyMachine.
+type RenameMyMachineJSONBody struct {
+	Name string `json:"name"`
+}
+
 // SetMyNotificationUrlJSONBody defines parameters for SetMyNotificationUrl.
 type SetMyNotificationUrlJSONBody struct {
 	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
@@ -9132,6 +9221,9 @@ type UpdateMyProfileJSONBody struct {
 type ConfirmRenewalEnrollmentJSONBody struct {
 	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
 	Assertion map[string]interface{} `json:"assertion"`
+
+	// Name What to call the machine; without it, the page's suggestedName. One another machine of the caller holds is VALIDATION_FAILED with details.reason name-taken, and nothing is confirmed.
+	Name *string `json:"name,omitempty"`
 }
 
 // ApproveRenewalJSONBody defines parameters for ApproveRenewal.
@@ -10320,6 +10412,9 @@ type ApproveApprovalJSONRequestBody ApproveApprovalJSONBody
 
 // ExchangeCliCredentialJSONRequestBody defines body for ExchangeCliCredential for application/json ContentType.
 type ExchangeCliCredentialJSONRequestBody ExchangeCliCredentialJSONBody
+
+// RenameMyMachineJSONRequestBody defines body for RenameMyMachine for application/json ContentType.
+type RenameMyMachineJSONRequestBody RenameMyMachineJSONBody
 
 // SetMyNotificationUrlJSONRequestBody defines body for SetMyNotificationUrl for application/json ContentType.
 type SetMyNotificationUrlJSONRequestBody SetMyNotificationUrlJSONBody
@@ -11523,6 +11618,12 @@ type ServerInterface interface {
 	// DisableMyCredentialRemoteRenewal Turn remote renewal off for one of the caller's machines
 	// (POST /me/credentials/{credential}/remote-renewal/disable)
 	DisableMyCredentialRemoteRenewal(w http.ResponseWriter, r *http.Request, credential string)
+	// ListMyMachines The caller's machines, and their CLI sessions without remote renewal
+	// (GET /me/machines)
+	ListMyMachines(w http.ResponseWriter, r *http.Request)
+	// RenameMyMachine Rename one of the caller's machines
+	// (PATCH /me/machines/{machine})
+	RenameMyMachine(w http.ResponseWriter, r *http.Request, machine string)
 	// ClearMyNotificationUrl Clear the caller's notification URL (capability account.notification-url); no passkey is needed. Alerts queued for it are dropped. identity.notification_url_cleared is recorded with the previous host when there was a URL; clearing none is not an error. Requires a human's dashboard session bearer.
 	// (DELETE /me/notification-url)
 	ClearMyNotificationUrl(w http.ResponseWriter, r *http.Request)
@@ -13309,6 +13410,46 @@ func (siw *ServerInterfaceWrapper) DisableMyCredentialRemoteRenewal(w http.Respo
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DisableMyCredentialRemoteRenewal(w, r, credential)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListMyMachines operation middleware
+func (siw *ServerInterfaceWrapper) ListMyMachines(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMyMachines(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RenameMyMachine operation middleware
+func (siw *ServerInterfaceWrapper) RenameMyMachine(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RenameMyMachine(w, r, machine)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -21760,6 +21901,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/approvals/{approval}/options", wrapper.StartApproval)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/approvals/{approval}/approve", wrapper.ApproveApproval)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/approvals/{approval}/cancel", wrapper.CancelApproval)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/machines", wrapper.ListMyMachines)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/me/machines/{machine}", wrapper.RenameMyMachine)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/renewals", wrapper.ListMyRenewals)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/renewals/{renewal}", wrapper.GetMyRenewal)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/renewals/{renewal}/options", wrapper.StartRenewalApproval)
@@ -24493,6 +24636,115 @@ type DisableMyCredentialRemoteRenewaldefaultJSONResponse struct {
 }
 
 func (response DisableMyCredentialRemoteRenewaldefaultJSONResponse) VisitDisableMyCredentialRemoteRenewalResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyMachinesRequestObject struct {
+}
+
+type ListMyMachinesResponseObject interface {
+	VisitListMyMachinesResponse(w http.ResponseWriter) error
+}
+
+type ListMyMachines200JSONResponse struct {
+	Machines []MyMachine        `json:"machines"`
+	Sessions []MyMachineSession `json:"sessions"`
+}
+
+func (response ListMyMachines200JSONResponse) VisitListMyMachinesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyMachines429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response ListMyMachines429JSONResponse) VisitListMyMachinesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyMachinesdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response ListMyMachinesdefaultJSONResponse) VisitListMyMachinesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameMyMachineRequestObject struct {
+	Machine string `json:"machine"`
+	Body    *RenameMyMachineJSONRequestBody
+}
+
+type RenameMyMachineResponseObject interface {
+	VisitRenameMyMachineResponse(w http.ResponseWriter) error
+}
+
+type RenameMyMachine204Response struct {
+}
+
+func (response RenameMyMachine204Response) VisitRenameMyMachineResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RenameMyMachine429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response RenameMyMachine429JSONResponse) VisitRenameMyMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameMyMachinedefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response RenameMyMachinedefaultJSONResponse) VisitRenameMyMachineResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -36131,6 +36383,12 @@ type StrictServerInterface interface {
 	// DisableMyCredentialRemoteRenewal Turn remote renewal off for one of the caller's machines
 	// (POST /me/credentials/{credential}/remote-renewal/disable)
 	DisableMyCredentialRemoteRenewal(ctx context.Context, request DisableMyCredentialRemoteRenewalRequestObject) (DisableMyCredentialRemoteRenewalResponseObject, error)
+	// ListMyMachines The caller's machines, and their CLI sessions without remote renewal
+	// (GET /me/machines)
+	ListMyMachines(ctx context.Context, request ListMyMachinesRequestObject) (ListMyMachinesResponseObject, error)
+	// RenameMyMachine Rename one of the caller's machines
+	// (PATCH /me/machines/{machine})
+	RenameMyMachine(ctx context.Context, request RenameMyMachineRequestObject) (RenameMyMachineResponseObject, error)
 	// ClearMyNotificationUrl Clear the caller's notification URL (capability account.notification-url); no passkey is needed. Alerts queued for it are dropped. identity.notification_url_cleared is recorded with the previous host when there was a URL; clearing none is not an error. Requires a human's dashboard session bearer.
 	// (DELETE /me/notification-url)
 	ClearMyNotificationUrl(ctx context.Context, request ClearMyNotificationUrlRequestObject) (ClearMyNotificationUrlResponseObject, error)
@@ -37909,6 +38167,63 @@ func (sh *strictHandler) DisableMyCredentialRemoteRenewal(w http.ResponseWriter,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(DisableMyCredentialRemoteRenewalResponseObject); ok {
 		if err := validResponse.VisitDisableMyCredentialRemoteRenewalResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListMyMachines operation middleware
+func (sh *strictHandler) ListMyMachines(w http.ResponseWriter, r *http.Request) {
+	var request ListMyMachinesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListMyMachines(ctx, request.(ListMyMachinesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMyMachines")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMyMachinesResponseObject); ok {
+		if err := validResponse.VisitListMyMachinesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RenameMyMachine operation middleware
+func (sh *strictHandler) RenameMyMachine(w http.ResponseWriter, r *http.Request, machine string) {
+	var request RenameMyMachineRequestObject
+
+	request.Machine = machine
+
+	var body RenameMyMachineJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RenameMyMachine(ctx, request.(RenameMyMachineRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RenameMyMachine")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RenameMyMachineResponseObject); ok {
+		if err := validResponse.VisitRenameMyMachineResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

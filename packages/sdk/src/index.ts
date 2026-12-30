@@ -72,6 +72,8 @@ import type {
   OwnCredential,
   OwnPasskey,
   NotificationUrlState,
+  MyMachine,
+  MyMachineSession,
   PendingRenewal,
   RemoteRenewalSettings,
   RenewalEnrollment,
@@ -389,7 +391,7 @@ export type { Approval, ApprovalChange, ApprovalOptions, CredentialLifetimeConfi
 export type { SecurityControlCounts, SecurityControlReport, SecurityReportEntry, SecurityReportReason } from "@varlatch/protocol";
 export type { AuditCredential, AuditEventFilters, DeviceSignInLookup, DeviceSignInStarted, ExposureConfirmation, ExposureReport, Invitation, InvitationGroup, MachineReach, OrgRole, ReachAction, MemberRemoval, MemberReview, OrganizationDeletion, IncidentFreeze, IncidentFreezeLift, IncidentFreezeState, ResumingTarget, OwnCredential, OwnPasskey, PasskeyConfirmationOptions, IssuedCliCredential, Profile, TailnetDevice, TailnetEndpoint, WhoAmI } from "@varlatch/protocol";
 /** Remote renewal (ADR-0074) and the notification URL its requests are announced at. */
-export type { NotificationUrlState, PendingRenewal, RemoteRenewalSettings, RenewalEnrollment, RenewalEnrollmentPage, RenewalPage, RenewalState } from "@varlatch/protocol";
+export type { MyMachine, MyMachineSession, NotificationUrlState, PendingRenewal, RemoteRenewalSettings, RenewalEnrollment, RenewalEnrollmentPage, RenewalPage, RenewalState } from "@varlatch/protocol";
 
 const AUDIT_FILTERS = [
   "decision",
@@ -2355,6 +2357,16 @@ export class VarlatchClient {
     return this.request("POST", `/v1/me/passkeys/${encodeURIComponent(passkeyId)}/confirmation`, { assertion });
   }
 
+  /** The caller's machines and their CLI sessions without remote renewal (ADR-0082 Decision 1; varlatchd only). */
+  listMyMachines(): Promise<{ machines: MyMachine[]; sessions: MyMachineSession[] }> {
+    return this.request("GET", "/v1/me/machines");
+  }
+
+  /** Rename one of the caller's machines; a name another holds is VALIDATION_FAILED, reason name-taken. */
+  renameMyMachine(machineId: string, name: string): Promise<void> {
+    return this.request("PATCH", `/v1/me/machines/${encodeURIComponent(machineId)}`, { name });
+  }
+
   /** The caller's pending remote renewal requests, newest first (ADR-0074 Decision 3; varlatchd only). */
   listMyRenewals(): Promise<{ items: PendingRenewal[] }> {
     return this.request("GET", "/v1/me/renewals");
@@ -2395,8 +2407,8 @@ export class VarlatchClient {
   }
 
   /** Confirm a machine enrollment with an assertion over the started challenge. */
-  confirmRenewalEnrollment(enrollmentId: string, assertion: unknown): Promise<RenewalEnrollment> {
-    return this.request("POST", `/v1/me/renewal-enrollments/${encodeURIComponent(enrollmentId)}/confirm`, { assertion });
+  confirmRenewalEnrollment(enrollmentId: string, assertion: unknown, name?: string): Promise<RenewalEnrollment> {
+    return this.request("POST", `/v1/me/renewal-enrollments/${encodeURIComponent(enrollmentId)}/confirm`, { assertion, ...(name === undefined ? {} : { name }) });
   }
 
   /** Turn remote renewal off for the chain of one of the caller's credentials. */

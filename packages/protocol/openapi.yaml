@@ -4858,6 +4858,65 @@ paths:
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
+  /me/machines:
+    get:
+      tags: [identities]
+      operationId: listMyMachines
+      summary: The caller's machines, and their CLI sessions without remote renewal
+      description: >
+        ADR-0082 Decision 1, varlatchd only. A machine is a remote renewal
+        chain, with its name, its state and its waiting request; those
+        waiting come first. A machine that needs a sign-in is left out once
+        another has its name, or 30 days after its session ended; one that
+        was revoked or signed out is not listed. sessions are the caller's
+        valid CLI sessions that are not enrolled. Requires the dashboard's
+        session bearer. Cache-Control no-store.
+      responses:
+        "200":
+          description: The machines and the other CLI sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [machines, sessions]
+                properties:
+                  machines:
+                    type: array
+                    items: { $ref: "#/components/schemas/MyMachine" }
+                  sessions:
+                    type: array
+                    items: { $ref: "#/components/schemas/MyMachineSession" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/machines/{machine}:
+    patch:
+      tags: [identities]
+      operationId: renameMyMachine
+      summary: Rename one of the caller's machines
+      description: >
+        ADR-0082 Decision 1, varlatchd only. White space is collapsed and
+        invisible characters are dropped. A name another machine of the
+        caller holds, one that is signed in or can still ask, is
+        VALIDATION_FAILED with details.reason name-taken; names that differ
+        only in case are the same. Another person's machine, or none, is
+        RESOURCE_NOT_FOUND. Requires the dashboard's session bearer.
+      parameters:
+        - { name: machine, in: path, required: true, description: The machine's chain id., schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        "204": { description: Renamed }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
   /me/renewals:
     get:
       tags: [identities]
@@ -5074,6 +5133,15 @@ paths:
                   type: object
                   additionalProperties: true
                   description: WebAuthn authentication response (AuthenticationResponseJSON).
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  description: >
+                    What to call the machine; without it, the page's
+                    suggestedName. One another machine of the caller holds is
+                    VALIDATION_FAILED with details.reason name-taken, and
+                    nothing is confirmed.
       responses:
         "200":
           description: The confirmed enrollment
@@ -5129,6 +5197,13 @@ paths:
                     older server refuses it). Optional. With one, every
                     machine proof of the enrollment and its chain needs the
                     Varlatch-Renewal-Proof-ML-DSA-65 header too.
+                machine_name:
+                  type: string
+                  description: >
+                    What the machine proposes to be called, its host name
+                    (capability auth.remote-renewal.machine-name; an older
+                    server refuses it). Optional, cleaned and cut to 64
+                    characters; its person can change it.
       responses:
         "200":
           description: A resend of an enrollment already made
@@ -11749,10 +11824,12 @@ components:
 
     RenewalEnrollmentPage:
       type: object
-      required: [enrollment, machine, client, email, chainMaxAgeSeconds, blocked]
+      required: [enrollment, machine, nameTaken, suggestedName, client, email, chainMaxAgeSeconds, blocked]
       properties:
         enrollment: { $ref: "#/components/schemas/RenewalEnrollment" }
-        machine: { type: string, description: The credential's name, or its client. }
+        machine: { type: string, description: "The name the machine proposed, or has once confirmed; untrusted text." }
+        nameTaken: { type: boolean, description: Another machine of the caller holds that name. }
+        suggestedName: { type: string, description: "machine, with a number when another machine holds it." }
         client: { type: [string, "null"] }
         email: { type: [string, "null"] }
         chainMaxAgeSeconds: { type: integer }
@@ -11789,6 +11866,44 @@ components:
         canAsk:
           type: boolean
           description: For unknown, whether the presented credential can still ask (so the machine may recreate the request).
+
+    MyMachine:
+      type: object
+      required: [id, credentialId, name, named, system, state, enrolledAt, lastUsedAt, sessionExpiresAt, pickedUp, rule, askUntil, request]
+      description: One of the caller's machines (ADR-0082 Decision 1), a remote renewal chain.
+      properties:
+        id: { type: string, description: The chain's id. }
+        credentialId: { type: string, description: The chain's newest credential, for turning remote renewal off and revoking. }
+        name: { type: string, description: Untrusted text. }
+        named: { type: boolean, description: "False for a machine enrolled before machines had names: name is then its session's." }
+        system: { type: [string, "null"], description: "Such as Linux or macOS, as its client said." }
+        state:
+          type: string
+          enum: [waiting, signed-in, can-ask, sign-in]
+          description: >
+            waiting: a request waits for the caller. signed-in: its session
+            is valid. can-ask: its session ended and it may ask for a new
+            one. sign-in: only a sign-in at the machine helps.
+        enrolledAt: { type: string, format: date-time }
+        lastUsedAt: { type: [string, "null"], format: date-time }
+        sessionExpiresAt: { type: string, format: date-time, description: When its newest session ends or ended. }
+        pickedUp: { type: boolean, description: False for an approved session the machine has not used yet. }
+        rule: { type: [string, "null"], description: "Why it cannot ask, one of createRenewal's rules; null when it can." }
+        askUntil: { type: [string, "null"], format: date-time, description: Until when it can ask; null when it cannot. }
+        request:
+          anyOf: [{ $ref: "#/components/schemas/PendingRenewal" }, { type: "null" }]
+
+    MyMachineSession:
+      type: object
+      required: [credentialId, name, system, createdAt, lastUsedAt, expiresAt]
+      description: A valid CLI session of the caller without remote renewal.
+      properties:
+        credentialId: { type: string }
+        name: { type: string, description: Untrusted text. }
+        system: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: [string, "null"], format: date-time }
+        expiresAt: { type: [string, "null"], format: date-time }
 
     PendingRenewal:
       type: object

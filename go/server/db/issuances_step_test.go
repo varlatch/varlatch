@@ -73,6 +73,9 @@ const (
 	// approval_intents' operation CHECK in place (approvals for Sync
 	// Targets), so schema 20 is all of schema.sql with that CHECK as it was.
 	v20Marker = "\x00v20"
+	// v21Marker starts schema version 22's section (machine names): schema
+	// 21 is everything before it.
+	v21Marker = "\n-- Machine names: Go only, schema version 22"
 )
 
 // The operation CHECK's end before schema version 8, from it, from schema
@@ -109,7 +112,15 @@ func schemaBefore(t *testing.T, marker string) string {
 	if n := strings.Count(schemaSQL, rolesV11); n != 4 {
 		t.Fatalf("schema.sql has %d role CHECKs with viewer; want 4", n)
 	}
-	schemaV20 := strings.Replace(schemaSQL, approvalOpsV21, approvalOpsV16, 1)
+	schemaV21, _, found := strings.Cut(schemaSQL, v21Marker)
+	if !found {
+		t.Fatalf("schema.sql has no section %q", v21Marker)
+	}
+	schemaV21 += "\n"
+	if marker == v21Marker {
+		return schemaV21
+	}
+	schemaV20 := strings.Replace(schemaV21, approvalOpsV21, approvalOpsV16, 1)
 	if marker == v20Marker {
 		return schemaV20
 	}
@@ -208,7 +219,7 @@ func TestV2DatabaseUpgradesToVersion3(t *testing.T) {
 // adds is a step of its own, never more of that one.
 func TestEveryEarlierVersionUpgrades(t *testing.T) {
 	ctx := context.Background()
-	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker, v12Marker, v13Marker, v14Marker, v15Marker, v16Marker, v17Marker, v18Marker, v19Marker, v20Marker}
+	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker, v12Marker, v13Marker, v14Marker, v15Marker, v16Marker, v17Marker, v18Marker, v19Marker, v20Marker, v21Marker}
 	if len(markers) != SchemaVersion-1 {
 		t.Fatalf("%d markers for schema version %d", len(markers), SchemaVersion)
 	}

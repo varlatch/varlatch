@@ -46,6 +46,10 @@ const (
 	deviceHousekeepingAge = 24 * time.Hour
 )
 
+// deviceSignInName names a session signed in with a code that asked for no
+// name: every one the same, so it says nothing about the machine.
+const deviceSignInName = "device sign-in"
+
 var wrongCodeLimits = map[string]int64{"identity": 5, "peer": 20, "global": 100}
 
 var (
@@ -267,7 +271,7 @@ func (s *Service) PollDeviceSignIn(ctx context.Context, deviceCode string, userA
 		// Approved: collect.
 		identityID := row.ApprovedByIdentityID.String
 		expiresAt := (now/1000 + row.RequestedTtl*1000) * 1000
-		name := "device sign-in"
+		name := deviceSignInName
 		if row.RequestedName.Valid {
 			name = row.RequestedName.String
 		}
