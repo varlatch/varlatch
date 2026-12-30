@@ -13,14 +13,14 @@ You set one up in two parts:
   instance. Create it once, under **Connections** or while adding an
   integration. Several integrations can share it.
 - An **integration** pushes one environment to one destination through a
-  connection. Add it on the environment's **Integrations** tab: pick the
-  connection, the destination, the items, then review what will leave
-  Varlatch.
+  connection. Press **Add integration** on the environment's or the
+  project's **Integrations** tab: pick the connection, the place, and the
+  values, then check what will leave Varlatch.
 
 Managing connections and integrations needs `config.sync.manage`. Adding an
 integration also needs the authority to disclose what it pushes:
 `secret.reveal` for Secrets and `config.value.read` for the other items
-(both, on the whole environment, for "All items"). The installation must
+(both, on the whole environment, for "Everything, now and later"). The installation must
 allow outbound sync; see [`sync`](../self-hosting/configuration.md#sync).
 
 ## Varlatch checks the credential first
@@ -30,7 +30,7 @@ works: when you create a connection, when you replace its credential (once
 for every integration that uses it), and on the review step of a new
 integration, against the destination you chose. When the check fails, the
 dialog says what is wrong and which part to fix. You can still go ahead
-(**Save anyway**, **Create anyway**), for example for a GitHub environment
+(**Save anyway**, **Add it anyway**), for example for a GitHub environment
 you have not created yet.
 
 A platform cannot show whether a credential may write without a write, so
@@ -63,8 +63,8 @@ GitHub for a token limited to that use.
 | Check a destination | the destination | Secrets (or Environments) read, Metadata read |
 | Check the connection, list repositories | the whole installation | Metadata read |
 
-**Register the App.** Under **Connections**, **GitHub App**, **Register an
-App**: choose the GitHub organization (or your personal account) and press
+**Register the App.** Under **Connections**, press **Add connection**, then
+**GitHub Actions**, **With a GitHub App** and **Continue**: choose the GitHub organization (or your personal account) and press
 **Continue to GitHub**. GitHub shows its form to create the App, filled in
 by Varlatch: secrets and environments (read and write) and metadata
 (read), no webhook, private. Press **Create GitHub App**, and GitHub sends
@@ -88,7 +88,8 @@ you back to Varlatch.
   have created one: delete that App on GitHub under **Settings**,
   **Developer settings**, **GitHub Apps**, then start again.
 
-**Or import one.** If an owner registered the App, **Import an App** takes
+**Or import one.** If an owner registered the App, **I already have an App**
+on the same dialog takes
 its App ID and a private key (the `.pem` file GitHub downloads under the
 App's **Credentials**, **Key pairs**, **New key**). Varlatch checks the
 pair with GitHub before keeping it. The App needs Secrets and
@@ -100,7 +101,7 @@ key. Give the App no more than it needs.
 **Install it, then connect the installation.** On GitHub, install the App
 on the account (**Install on GitHub** links there) and choose the
 repositories Varlatch should push to. Back in Varlatch, **Connect an
-installation** creates a connection for it. The connection's owner is the
+account** creates a connection for it. The connection's owner is the
 installation's account, and its integrations can push only to the
 repositories the installation includes. To push to another repository,
 add it to the installation on GitHub; if you are not an owner there,
@@ -219,8 +220,8 @@ service, and to any container added later; the review step lists today's.
 
 - **Names Coolify sets itself** cannot be pushed to a service:
   `SERVICE_FQDN_*`, `SERVICE_URL_*`, `SERVICE_NAME_*`, and `COOLIFY_*`.
-  An explicit list that names one is refused; with **All items**, exclude
-  them. A name the compose file binds to a Coolify value
+  An explicit list that names one is refused; with **Everything, now
+  and later**, exclude them. A name the compose file binds to a Coolify value
   (`DB_PASSWORD: ${SERVICE_PASSWORD_POSTGRES}`) is Coolify's too: the
   integration reports it and never writes or deletes it.
 - **Passwords Coolify generated** (`SERVICE_PASSWORD_*`, `SERVICE_USER_*`
@@ -271,8 +272,8 @@ values still go.
   (`${NAME:-default}`), another name's value (`OTHER: ${NAME}`), an empty
   value, or a bare `- NAME` in a list.
 
-A name that is not pushed is no failure: the integration shows **Values
-held**, with each name, its reason and its fix, and keeps pushing the
+A name that is not pushed is no failure: the integration shows **Some
+values not sent**, with each name, its reason and its fix, and keeps pushing the
 others. It does not stop, and does not retry on its own; a changed value,
 or the next periodic repair, checks it again.
 
@@ -381,8 +382,8 @@ has no key check at all: the check then reports the deployment as not
 found, so update the backend, or save anyway.
 
 If the environment also holds the deployment's own key or URL
-(`CONVEX_DEPLOY_KEY`, `CONVEX_URL`), keep them out of the push with **All
-items** except `CONVEX_*`. Convex functions read new values at once; there
+(`CONVEX_DEPLOY_KEY`, `CONVEX_URL`), keep them out: pick the values
+to send, or send **Everything, now and later** except `CONVEX_*`. Convex functions read new values at once; there
 is no redeploy.
 
 ## From the terminal: `varlatch integrations`
@@ -450,7 +451,7 @@ stays on the platform. To push there again, add the integration again.
 
 ### `exclude` and `include`
 
-An integration that pushes **All items** can leave some out, by exact name
+An integration that sends **Everything, now and later** can leave some out, by exact name
 or by a prefix ending in `*`. Quote a prefix, so that the shell leaves it
 alone. An integration with a chosen list of items has no exclusions.
 
@@ -458,7 +459,7 @@ An integration pushes every stored value, in the Contract or not, so taking
 an item out of the Contract does not stop the push. An exclusion does.
 
 - **The platform keeps its copy of an excluded item**, unless the
-  integration removes names that leave (an option chosen when it is added).
+  integration removes there what is removed here (chosen when it is added).
   Then its next push deletes what it wrote under that name. Otherwise
   Varlatch leaves the name alone: it does not update it, and does not write
   it back once you delete it on the platform. The command says which of the
@@ -494,12 +495,26 @@ each needs `--confirm`.
 | This server's clock is ahead of, or behind, GitHub's | GitHub refuses the App's signed requests when the server's clock is minutes off. Set it right (NTP), then check again. |
 | The App's installation cannot see the repository | Add the repository to the App's installation on GitHub, or check its name. |
 
+## Choosing the values
+
+An integration starts with nothing picked. On the Values step, either pick
+the values it sends (**Only the ones I pick**, each under another name there
+if you like), or send **Everything, now and later**, except the names you
+leave out. The second also sends what you add to the environment later.
+
+Change the choice at any time with **Edit** on the integration's card. A
+value you leave out stays at the destination, unless the integration removes
+there what is removed here. A value that became a secret since you picked it is
+no longer sent, and Edit asks before it sends it again. Sending more asks for the same authority as a new
+integration.
+
 ## Picking the destination
 
-On the Destination step, Varlatch lists what the connection can reach:
+On the Place step, Varlatch lists what the connection can reach:
 for GitHub, the repositories in its owner that the token can see, or that
 the App's installation includes, archived ones left out in both cases;
 for Coolify, the applications or the services of the token's team. Pick one, or type it
+(for Coolify, its UUID, under **My app isn't listed**)
 when it is not listed: a repository you have not created yet, or one a
 partial list leaves out (Varlatch stops reading at 1,000, or after 30
 pages of GitHub repositories, and says so). If the list cannot load, the
@@ -509,7 +524,7 @@ the platform, reload the list from the same step. Choosing another
 connection, or changing a new connection's owner or address, clears the
 destination and loads the new list.
 
-Seeing a destination is not permission to push to it: Review still checks
+Seeing a destination is not permission to push to it: the Check step still checks
 the one you picked or typed, and the first push confirms it.
 
 ## What a check sends

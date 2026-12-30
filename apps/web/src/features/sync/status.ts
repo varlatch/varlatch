@@ -70,12 +70,12 @@ export function heldSummary(t: SyncTarget): { detail: string; error: string } | 
   const count = named.length + more;
   if (count > 0) {
     return {
-      detail: `${count} name${count === 1 ? "" : "s"} not pushed`,
+      detail: `${count} name${count === 1 ? "" : "s"}`,
       error: named.map((n) => n.name).join(", ") + (more > 0 ? ` and ${more} more` : ""),
     };
   }
   const text = heldText(t.lastResult);
-  return text ? { detail: "some names not pushed", error: text } : undefined;
+  return text ? { detail: "", error: text } : undefined;
 }
 
 /**
@@ -132,13 +132,13 @@ export function targetStatus(t: SyncTarget): TargetStatus {
     };
   }
   if (reaffirm) {
-    return { tone: "warn", label: "Needs re-affirmation", detail: "a mapped item became a secret", fix: "reaffirm", at: t.lastAttemptAt };
+    return { tone: "warn", label: "Needs your OK", detail: "a value became a secret and is no longer sent", fix: "reaffirm", at: t.lastAttemptAt };
   }
   // Refused by this installation's outbound policy: nothing failed and
   // nothing is lost, it waits for the host operator (ADR-0057 Decision 7).
   const refused = outboundRefusal(t.lastResult);
   if (refused) {
-    return { tone: "warn", label: "Destination refused", detail: "waiting for the host operator", error: refused, at: t.lastAttemptAt };
+    return { tone: "warn", label: "Address blocked", detail: "by this server's settings", error: refused, at: t.lastAttemptAt };
   }
   // Every failed run counts in failureCount; a successful one resets it and
   // records "ok" (values written) or "converged" (nothing to change).
@@ -160,7 +160,7 @@ export function targetStatus(t: SyncTarget): TargetStatus {
   // changed value (or, on a Coolify application, for Coolify to resolve them).
   const held = heldSummary(t);
   if (held) {
-    return { tone: "warn", label: "Values held", detail: held.detail, error: held.error, at: t.lastAttemptAt };
+    return { tone: "warn", label: "Some values not sent", detail: held.detail, error: held.error, at: t.lastAttemptAt };
   }
   if (t.drained === false) return { tone: "live", label: "Pushing", at: t.runStartedAt ?? t.lastAttemptAt };
   if (!t.lastAttemptAt) return { tone: "live", label: "Waiting for first push", at: null };
@@ -203,14 +203,14 @@ export function hostOf(urlOrName: string): string {
   }
 }
 
-/** "All items", "All items except CONVEX_*", "Explicit list · 4 items". */
+/** "Everything, now and later", "Everything except CONVEX_*", "4 values you picked". */
 export function mappingSummary(t: SyncTarget): { label: string; excluded?: string[]; renames: number } {
   if (t.mapping.kind === "wildcard") {
     const ex = t.mapping.exclude ?? [];
-    return ex.length > 0 ? { label: "All items except", excluded: ex, renames: 0 } : { label: "All items", renames: 0 };
+    return ex.length > 0 ? { label: "Everything except", excluded: ex, renames: 0 } : { label: "Everything, now and later", renames: 0 };
   }
   const n = t.mapping.items.length;
-  return { label: `Explicit list · ${n} item${n === 1 ? "" : "s"}`, renames: t.mapping.items.filter((i) => i.rename).length };
+  return { label: `${n} picked value${n === 1 ? "" : "s"}`, renames: t.mapping.items.filter((i) => i.rename).length };
 }
 
 /** Behaviour flags worth a word on the card. */
@@ -225,7 +225,7 @@ export function targetOptions(t: SyncTarget): string[] {
           : "redeploys after changes",
     );
   }
-  if (t.removeOrphans) out.push("removes names that leave");
+  if (t.removeOrphans) out.push("removes there what is removed here");
   if (t.destination.buildTime === "true") out.push("build-time keys");
   if (t.destination.buildTime === "false") out.push("runtime-only keys");
   if (t.destination.platformExpands) out.push(`Coolify resolves ${t.destination.platformExpands.split(",").join(", ")}`);
@@ -260,13 +260,13 @@ export function connectionHealth(targets: SyncTarget[], current?: OutboundRefusa
   const reason = current ?? recorded;
   const refusal = reason ? outboundRefusalText(reason) : undefined;
   if (targets.length === 0) return { tone: "muted", label: "Not used yet", credentialRejected: false, refusal };
-  if (live.length === 0) return { tone: "muted", label: "All targets paused", credentialRejected: false, refusal };
+  if (live.length === 0) return { tone: "muted", label: "All paused", credentialRejected: false, refusal };
   // Refused: nothing reaches the platform, so an older credential error is not the news.
   const refusedTarget = live.find((t) => outboundRefusalOfStatus(t.lastResult));
   if (current || refusedTarget) {
     return {
       tone: "warn",
-      label: "Refused by this installation",
+      label: "Blocked by this server",
       credentialRejected: false,
       refusal,
       refusalInLabel: true,
@@ -281,7 +281,7 @@ export function connectionHealth(targets: SyncTarget[], current?: OutboundRefusa
   if (failing.length > 0) {
     return withRefusal({
       tone: "error",
-      label: `${failing.length} target${failing.length === 1 ? "" : "s"} failing`,
+      label: `${failing.length} integration${failing.length === 1 ? "" : "s"} failing`,
       credentialRejected: false,
       at: failing[0]!.lastAttemptAt,
     });
@@ -299,7 +299,7 @@ export function connectionHealth(targets: SyncTarget[], current?: OutboundRefusa
   if (holding.length > 0) {
     return withRefusal({
       tone: "warn",
-      label: `${holding.length} target${holding.length === 1 ? "" : "s"} holding values`,
+      label: `${holding.length} integration${holding.length === 1 ? "" : "s"} not sending everything`,
       credentialRejected: false,
       at: holding[0]!.lastAttemptAt,
     });
@@ -316,9 +316,9 @@ export function noteText(note: SyncTargetNote): string {
   const where = note.containers?.join(", ") ?? "";
   switch (note.code) {
     case "held":
-      return `${note.name}: not pushed. ${note.reason ?? ""}`.trim();
+      return `${note.name}: not sent. ${note.reason ?? ""}`.trim();
     case "held-more":
-      return `${note.count ?? 0} more name${note.count === 1 ? "" : "s"} not pushed`;
+      return `${note.count ?? 0} more name${note.count === 1 ? "" : "s"} not sent`;
     case "shadowed":
       return `${note.name}: the compose file sets it in ${where}, which wins over the pushed value`;
     case "not-delivered":

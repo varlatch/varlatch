@@ -92,22 +92,22 @@ const heldQuote = { code: "held" as const, name: "QUOTED", reason: "Coolify writ
 describe("held names in the status words", () => {
   it("never reads as in sync, and never as failing", () => {
     const s = targetStatus(target({ lastResult: "converged; held: GITHUB_TOKEN: Coolify replaces", lastNotes: [heldToken, heldQuote] }));
-    expect(s).toMatchObject({ tone: "warn", label: "Values held", detail: "2 names not pushed", error: "GITHUB_TOKEN, QUOTED" });
+    expect(s).toMatchObject({ tone: "warn", label: "Some values not sent", detail: "2 names", error: "GITHUB_TOKEN, QUOTED" });
     expect(targetStatus(target({ lastNotes: [heldToken, { code: "held-more", count: 3 }] })).error).toBe("GITHUB_TOKEN and 3 more");
     // Before 0.18.1's notes, the result alone still says so.
-    expect(targetStatus(target({ lastNotes: null, lastResult: "ok; held: A: why" }))).toMatchObject({ label: "Values held", error: "A: why" });
+    expect(targetStatus(target({ lastNotes: null, lastResult: "ok; held: A: why" }))).toMatchObject({ label: "Some values not sent", error: "A: why" });
     expect(targetStatus(target({ lastNotes: null, lastResult: "ok; held: A: why; redeploy failed (HTTP 500)" })).label).toBe("Redeploy failed");
   });
 
   it("keeps a connection whose targets hold names from looking healthy", () => {
-    expect(connectionHealth([target({}), target({ id: "snt_2", lastNotes: [heldToken] })])).toMatchObject({ tone: "warn", label: "1 target holding values" });
+    expect(connectionHealth([target({}), target({ id: "snt_2", lastNotes: [heldToken] })])).toMatchObject({ tone: "warn", label: "1 integration not sending everything" });
     expect(connectionHealth([target({})]).label).toBe("Healthy");
   });
 
   it("puts held notes in words, as warnings", () => {
-    expect(noteText(heldQuote)).toBe("QUOTED: not pushed. Coolify writes values in single quotes without escaping");
-    expect(noteText({ code: "held-more", count: 4 })).toBe("4 more names not pushed");
-    expect(noteText({ code: "held-more", count: 1 })).toBe("1 more name not pushed");
+    expect(noteText(heldQuote)).toBe("QUOTED: not sent. Coolify writes values in single quotes without escaping");
+    expect(noteText({ code: "held-more", count: 4 })).toBe("4 more names not sent");
+    expect(noteText({ code: "held-more", count: 1 })).toBe("1 more name not sent");
     expect(noteWarns(heldToken)).toBe(true);
   });
 
@@ -135,8 +135,8 @@ describe("Integration card: a held name", () => {
     const t = target({ destination: { applicationUuid: "app1", buildTime: "true", platformExpands: "VITE_BUILD_SHA" }, lastNotes: [heldToken, heldQuote] });
     await mount(<TargetCard org="acme" project="api" envName="production" target={t} connection={coolify} onChanged={() => {}} />);
     const notes = text(byTestId("target-notes-snt_1"));
-    expect(notes).toContain("GITHUB_TOKEN: not pushed.");
-    expect(notes).toContain("QUOTED: not pushed.");
+    expect(notes).toContain("GITHUB_TOKEN: not sent.");
+    expect(notes).toContain("QUOTED: not sent.");
     expect(all("resolve-snt_1-QUOTED")).toHaveLength(0);
     await act(async () => byTestId("resolve-snt_1-GITHUB_TOKEN").props.onClick());
     expect(updates).toEqual([
@@ -183,6 +183,7 @@ describe("Add integration: names Coolify resolves", () => {
     await act(async () => byTestId("dest-platform-expands").props.onChange({ target: { value: "GITHUB_TOKEN, VITE_BUILD_SHA GITHUB_TOKEN" } }));
     expect(byTestId("wizard-next").props.disabled).toBe(false);
     await act(async () => byTestId("wizard-next").props.onClick());
+    await act(async () => byTestId("mapping-mode-wildcard").props.onClick());
     await act(async () => byTestId("wizard-next").props.onClick());
     const review = text(byTestId("integration-review"));
     expect(review).toContain("Coolify resolves GITHUB_TOKEN, VITE_BUILD_SHA itself; every other value is stored as text.");

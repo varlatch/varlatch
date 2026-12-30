@@ -7,6 +7,13 @@ fixes.
 
 ## Unreleased
 
+### Added
+
+- **Change what an integration sends.** **Edit** on an integration's card picks
+  other values without making it anew.
+- **Add integration on the project's Integrations tab**, for any of its
+  environments. Integrations that need someone are listed first there.
+
 ### Changed
 
 - **The contract editor** shows each setting as a sentence, such as "Secret URL,
@@ -31,6 +38,20 @@ fixes.
   secrets you are waiting for from someone else, and has a switch to the project's
   other shared environments. Show, Change and Add are visible buttons; they used to appear
   only under the pointer.
+- **A new integration starts with nothing picked.** You choose the values it
+  sends, or **Everything, now and later**. Before, everything was the default.
+- Integrations speak plainer: **Stop sending** instead of Revoke, **Some values
+  not sent** instead of Values held, **Try again** when a push failed. A Coolify
+  application is picked by name; its UUID and the build options fold away.
+- **Moving a Coolify app in reads as one sentence**: how many settings move in
+  and how many stay, then what happens after. The button is **Move it in**, and
+  a plan you do not want is thrown away.
+- **An approval shows only what matters.** Empty lists are left out, something
+  new shows its value alone, and a triangle marks what gives more access.
+- **Add connection** asks how to reach GitHub: with a GitHub App (suggested) or
+  with an access token. The page shows an App only when there is one.
+- A connection whose integration fails links to what is wrong. OAuth connections
+  fold their technical details away once connected.
 
 ### Fixed
 

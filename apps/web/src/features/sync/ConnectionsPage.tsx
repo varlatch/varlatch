@@ -85,6 +85,7 @@ export function ConnectionsPage() {
   const [creating, setCreating] = useState<SyncPlatform | "pick" | null>(null);
   const [replacing, setReplacing] = useState<string | null>(null);
   const [rotatingApp, setRotatingApp] = useState(false);
+  const [addingViaApp, setAddingViaApp] = useState(false);
   // A GitHub App Connection has no credential of its own: fixing one means rotating the App's key.
   const replaceOrRotate = (connection: PlatformConnection) =>
     connection.credentialKind === "github-app" ? setRotatingApp(true) : setReplacing(connection.id);
@@ -131,6 +132,7 @@ export function ConnectionsPage() {
     // A form open when access went away closes, and nothing reopens by itself.
     setCreating(null);
     setRotatingApp(false);
+    setAddingViaApp(false);
     // Allowance lists read with that access name who could reach the
     // values: none of them stays cached to render again.
     void qc.resetQueries({ queryKey: moveKeys.all(org) });
@@ -144,11 +146,11 @@ export function ConnectionsPage() {
         breadcrumbs={[{ label: orgName, to: `/o/${org}/projects` }, { label: "Connections" }]}
         title="Connections"
         badges={list.length > 0 ? <Count className="h-6 min-w-6 text-xs">{list.length}</Count> : undefined}
-        subtitle="Credentials for the platforms your environments push to. Stored encrypted, never shown again."
+        subtitle="The accounts Varlatch may send values to. Their credentials are stored encrypted and never shown again."
         actions={
           syncEnabled && !frozen && !connectionsDenied && (
             <Button variant="primary" size="lg" data-testid="new-connection" icon={<Plus size={16} />} onClick={() => setCreating("pick")}>
-              New connection
+              Add connection
             </Button>
           )
         }
@@ -178,6 +180,8 @@ export function ConnectionsPage() {
           rotating={rotatingApp}
           onRotate={() => setRotatingApp(true)}
           onRotateDone={() => setRotatingApp(false)}
+          adding={addingViaApp}
+          onAddingDone={() => setAddingViaApp(false)}
         />
       )}
 
@@ -250,21 +254,6 @@ export function ConnectionsPage() {
               onShowAllowances={() => setAllowancesOf(c.id)}
             />
           ))}
-          {syncEnabled && !frozen && (
-            <button
-              type="button"
-              onClick={() => setCreating("pick")}
-              className="group flex min-h-48 cursor-pointer flex-col items-center justify-center gap-4 rounded-xl border border-dashed border-bd p-6 text-center transition-colors hover:border-accent/50 hover:bg-raised md:col-span-2 xl:col-span-3"
-            >
-              <span className="text-[15px] font-semibold text-fg">Connect another platform</span>
-              <span className="flex gap-3">
-                {adapters.map((a) => (
-                  <PlatformTile key={a} platform={a} size="lg" className="transition-colors group-hover:border-bd-strong" />
-                ))}
-              </span>
-              <span className="text-[13px] text-muted">More platforms coming</span>
-            </button>
-          )}
         </div>
       )}
 
@@ -274,6 +263,10 @@ export function ConnectionsPage() {
           adapters={adapters}
           initial={creating === "pick" ? null : creating}
           onClose={() => setCreating(null)}
+          onGitHubApp={() => {
+            setCreating(null);
+            setAddingViaApp(true);
+          }}
           onCreated={() => {
             setCreating(null);
             refresh();
@@ -402,6 +395,10 @@ export function ConnectionCard({
   const fixLabel = viaApp ? "Rotate the App's key" : "Replace credential";
   const health = targetsKnown ? connectionHealth(targets, refusal) : unknownHealth(refusal);
   const expiry = credentialExpiry(connection.credentialExpiresAt, now);
+  // Where the first integration that fails says why.
+  const failing = targets.find((t) => (t.state === "disabled" || t.failureCount > 0) && t.state !== "paused" && targetEnv(t, envs));
+  const failingEnv = failing && targetEnv(failing, envs);
+  const trouble = failingEnv && `/o/${org}/p/${failingEnv.project.slug}/e/${encodeURIComponent(failingEnv.environment.name)}/integrations`;
   const replaceSoon = health.credentialRejected || (expiry !== null && expiry.state !== "later");
   const revoke = useMutation({
     mutationFn: () => api.revokePlatformConnection(org, connection.id),
@@ -499,7 +496,7 @@ export function ConnectionCard({
           <div className="space-y-1" data-testid={`connection-refused-${connection.id}`}>
             {!health.refusalInLabel && (
               <Status tone="warn" className="text-sm">
-                Refused by this installation
+                Blocked by this server
               </Status>
             )}
             <p className="text-xs text-muted">{health.refusal}</p>
@@ -516,6 +513,15 @@ export function ConnectionCard({
             </Status>
           </span>
         )}
+        {health.tone === "error" && !health.credentialRejected && trouble && (
+          <Link
+            to={trouble}
+            className="inline-flex h-7 items-center rounded-md border border-deny/40 px-2.5 text-xs text-deny hover:bg-deny/10"
+            data-testid={`connection-trouble-${connection.id}`}
+          >
+            See what's wrong
+          </Link>
+        )}
         {replaceSoon && !frozen && (
           <div>
             <Button variant="danger" size="sm" onClick={onReplace} data-testid={`fix-connection-${connection.id}`}>
@@ -530,7 +536,7 @@ export function ConnectionCard({
             ? "Varlatch could not check which integrations use this connection."
             : targets.length === 0
               ? "Not used by any integration"
-              : `Used by ${targets.length} target${targets.length === 1 ? "" : "s"}`}
+              : `Used by ${targets.length} integration${targets.length === 1 ? "" : "s"}`}
         </p>
         <div className="space-y-1.5" data-testid={`connection-targets-${connection.id}`}>
           {targets.map((t) => (
@@ -554,11 +560,14 @@ export function NewConnectionDialog({
   initial,
   onClose,
   onCreated,
+  onGitHubApp,
 }: {
   org: string;
   adapters: SyncPlatform[];
   initial: SyncPlatform | null;
   onClose: () => void;
+  /** Goes on with the organization's GitHub App instead of a token. */
+  onGitHubApp: () => void;
   onCreated: () => void;
 }) {
   const { api } = useSession();
@@ -568,6 +577,8 @@ export function NewConnectionDialog({
   const [name, setName] = useState("");
   const [credential, setCredential] = useState("");
   const meta = platform ? platformMeta(platform) : null;
+  const [withToken, setWithToken] = useState(false);
+  const viaApp = platform === "github-actions" && !withToken;
   type Checked = { platform: SyncPlatform; baseIdentity: string; credential: string };
   const create = useMutation({
     mutationFn: (checked: Checked) => api.createPlatformConnection(org, { ...checked, name: name.trim() }),
@@ -590,8 +601,8 @@ export function NewConnectionDialog({
     <Dialog
       open
       onClose={onClose}
-      title="New connection"
-      description="Pick the platform, then the account or instance and a credential for it."
+      title="Add connection"
+      description="Where should Varlatch be able to send values?"
       size="md"
       data-testid="create-connection-form"
       footer={
@@ -599,17 +610,23 @@ export function NewConnectionDialog({
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button
-            variant="primary"
-            data-testid="save-connection"
-            disabled={!ready}
-            loading={access.pending || create.isPending}
-            onClick={() =>
-              skipCheck ? create.mutate(inputs) : access.run((result, checked) => checkPasses(result) && create.mutate(checked))
-            }
-          >
-            {skipCheck ? "Save anyway" : "Create connection"}
-          </Button>
+          {viaApp ? (
+            <Button variant="primary" data-testid="connection-continue-app" onClick={onGitHubApp}>
+              Continue
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              data-testid="save-connection"
+              disabled={!ready}
+              loading={access.pending || create.isPending}
+              onClick={() =>
+                skipCheck ? create.mutate(inputs) : access.run((result, checked) => checkPasses(result) && create.mutate(checked))
+              }
+            >
+              {skipCheck ? "Save anyway" : "Add connection"}
+            </Button>
+          )}
         </>
       }
     >
@@ -636,8 +653,32 @@ export function NewConnectionDialog({
             );
           })}
         </div>
-        {meta && <p className="-mt-2 text-[13px] text-muted">{meta.description}</p>}
-        {meta && (
+        {platform === "github-actions" && (
+          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="How Varlatch signs in to GitHub">
+            {[
+              { token: false, id: "connection-via-app", title: "With a GitHub App", hint: "Nothing to renew, and it is not tied to one person. An owner of the GitHub account sets it up once." },
+              { token: true, id: "connection-via-token", title: "With an access token", hint: "Quick to try. It stops when the token expires." },
+            ].map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                role="radio"
+                aria-checked={withToken === o.token}
+                data-testid={o.id}
+                onClick={() => setWithToken(o.token)}
+                className={cn(
+                  "cursor-pointer rounded-lg border bg-raised px-3.5 py-2.5 text-left transition-colors",
+                  withToken === o.token ? "border-accent ring-2 ring-accent/20" : "border-bd hover:border-bd-strong",
+                )}
+              >
+                <span className="block text-sm font-medium text-fg">{o.title}</span>
+                <span className="mt-0.5 block text-xs text-muted">{o.hint}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {meta && !viaApp && <p className="-mt-2 text-[13px] text-muted">{meta.description}</p>}
+        {meta && !viaApp && (
           <div className="space-y-4">
             <Field label={meta.identityLabel} hint={`Fixed once created: another ${meta.identityNoun} is another connection.`}>
               <Input

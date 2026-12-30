@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { useState } from "react";
 import type { DestinationListing, DestinationOption } from "@varlatch/protocol";
-import { Button, Callout, Mono, Spinner, cn } from "../../components/ui";
+import { Button, Callout, Input, Mono, Spinner, cn } from "../../components/ui";
 import { AccessCheckNotice } from "./AccessCheckNotice";
+
+/** A list longer than this gets a search field. */
+const SEARCH_FROM = 6;
 
 /**
  * The destinations a connection's credential can see, under the field that
@@ -18,6 +22,8 @@ export function DestinationPicker({
   listing,
   onPick,
   onRetry,
+  searchable = false,
+  typeInstead = `Type the ${noun.one} instead; the last step checks it.`,
 }: {
   noun: { one: string; many: string };
   /**
@@ -38,8 +44,12 @@ export function DestinationPicker({
   listing: { pending: boolean; settled: boolean; result: DestinationListing | undefined; error: unknown };
   onPick: (option: DestinationOption) => void;
   onRetry: () => void;
+  /** The value is an id nobody types: a long list gets a search field of its own. */
+  searchable?: boolean;
+  /** What to do when it is not in the list. */
+  typeInstead?: string;
 }) {
-  const typeInstead = `Type the ${noun.one} instead; Review checks it.`;
+  const [search, setSearch] = useState("");
   const app = seenBy === "installation";
   const seen = app ? "the App's installation includes" : "this credential can see";
   const retry = (
@@ -92,12 +102,25 @@ export function DestinationPicker({
     );
   }
 
-  const query = value.trim().toLowerCase();
-  const picked = items.find((o) => valueOf(o).toLowerCase() === query);
+  const typed = value.trim().toLowerCase();
+  const picked = items.find((o) => valueOf(o).toLowerCase() === typed);
+  // A search nobody can see filters nothing.
+  const searching = searchable && items.length > SEARCH_FROM;
+  const query = searchable ? (searching ? search.trim().toLowerCase() : "") : picked ? "" : typed;
   // Once one is picked, the whole list stays in view to pick another.
-  const shown = picked || query === "" ? items : items.filter((o) => matches(o, query));
+  const shown = query === "" ? items : items.filter((o) => matches(o, query));
   return (
     <div className="space-y-1.5" data-testid="destination-list" data-status="ok">
+      {searching && (
+        <Input
+          data-testid="destination-search"
+          className="w-full"
+          aria-label={`Search ${noun.many}`}
+          placeholder={`Search ${items.length} ${noun.many}`}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      )}
       {shown.length > 0 ? (
         <div role="group" aria-label={`${noun.many} ${seen}`} className="max-h-56 overflow-y-auto rounded-xl border border-bd">
           {shown.map((option) => {
@@ -123,13 +146,13 @@ export function DestinationPicker({
         </div>
       ) : (
         <p className="text-[13px] text-muted">
-          No listed {noun.one} matches <Mono>{value.trim()}</Mono>. Varlatch uses it as typed; Review checks it.
+          No listed {noun.one} matches <Mono>{searchable ? search.trim() : value.trim()}</Mono>. {searchable ? typeInstead : "Varlatch uses it as typed; the last step checks it."}
         </p>
       )}
       <div className="flex items-center gap-3">
         <p className="min-w-0 flex-1 text-xs text-muted" data-testid="destination-list-count">
           {shown.length === items.length ? `${items.length}` : `${shown.length} of ${items.length}`} {noun.many} {seen}
-          {truncated ? ", a partial list: Varlatch stopped reading early" : ""}. Not listed? Type it; Review checks it.
+          {truncated ? ", a partial list: Varlatch stopped reading early" : ""}.{searchable ? "" : " Not listed? Type it; the last step checks it."}
         </p>
         <Button size="sm" variant="ghost" data-testid="destination-retry" onClick={onRetry}>
           Reload list
