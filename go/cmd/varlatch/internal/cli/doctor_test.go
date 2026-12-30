@@ -317,8 +317,13 @@ func TestSetupDoctorSaysLittle(t *testing.T) {
 	if ok, out := run(passingCheck); !ok || strings.TrimSpace(out) != "varlatch doctor found no problem." {
 		t.Errorf("all well: %t %q", ok, out)
 	}
-	if ok, out := run(passingCheck + "," + advisory); !ok || !strings.Contains(out, "\n  - Backups: Set one\n") || strings.Contains(out, "FAIL") || strings.Contains(out, "Server readiness") {
+	if ok, out := run(passingCheck + "," + advisory); !ok || !strings.Contains(out, "\n  - Backups: no destination\n    to do: Set one\n") || strings.Contains(out, "FAIL") || strings.Contains(out, "Server readiness") {
 		t.Errorf("an advisory failure: %t %q", ok, out)
+	}
+	const unasked = `{"id":"storage.wal","title":"Write-ahead log","status":"unknown","class":"mandatory","detail":"varlatchd could not be asked"}`
+	const browser = `{"id":"realtime.browser","title":"Live updates","status":"unknown","class":"mandatory","detail":"open the dashboard"}`
+	if ok, out := run(passingCheck + "," + unasked + "," + browser); !ok || !strings.Contains(out, "Write-ahead log (could not be checked)") || strings.Contains(out, "no problem") || strings.Contains(out, "Live updates") {
+		t.Errorf("a check that could not be made: %t %q", ok, out)
 	}
 	if ok, out := run(passingCheck + "," + advisory + "," + mandatory); ok || !strings.Contains(out, "FAIL    files.keys: Key files\n") || !strings.Contains(out, "to do: chmod them") || !strings.Contains(out, "backups.status") {
 		t.Errorf("a mandatory failure: %t %q", ok, out)

@@ -1151,7 +1151,7 @@ recover --identity <id> [--enable] | --new-admin [--cli-credential]`
 (with `--config <file>`) print exactly what the TypeScript admin CLI
 prints: a one-time enrollment URL, or a CLI credential on the last line.
 `--revoke-unused` (Go only; what setup runs) first revokes the bootstrap and recovery links issued before and never used, in the same write job, and adds their count to the issued event's metadata (`revokedUnused`; `TestReissueRevokesUnusedLinks`).
-`varlatchd admin bootstrap-status` prints the TypeScript server's JSON,
+`varlatchd admin bootstrap-status` prints JSON,
 `{"initialized","bootstrapped","admins":[{"id","enabled","hasPasskey","name"}]}`,
 read-only (the database opened read-only, beside a running daemon or
 without one; `TestBootstrapStatus`): what `varlatch setup` waits on for the
