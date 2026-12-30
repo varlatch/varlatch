@@ -654,6 +654,48 @@ describe("values grid, Contract page and scoped Grants", () => {
     await click("contract-publish");
     expect(fake.api.pushContractRevision).not.toHaveBeenCalled();
     expect(fake.toastErrors[0]!.title).toContain("HALF_TYPED is not in the list yet");
+    // Without a name yet, it stays in view and counts as well.
+    await act(async () => all("contract-item-name")[0]!.props.onChange({ target: { value: "" } }));
+    await act(async () => all("contract-item-description")[0]!.props.onChange({ target: { value: "For billing" } }));
+    await click("edit-item-API_HOST");
+    expect(all("contract-item-description")[0]!.props.value).toBe("For billing");
+    await click("contract-publish");
+    expect(fake.api.pushContractRevision).not.toHaveBeenCalled();
+  });
+
+  it("follows a newer revision once a changed setting is put back, and shows what a changed one would undo", async () => {
+    fake.api.myOrganizationPermissions = vi.fn(async () => ({
+      organizationId: "org_a",
+      role: "admin" as const,
+      actions: ["organization.read", "project.read", "project.manage"],
+    }));
+    const item = (name: string, sensitive = false) => ({ name, type: "string", sensitive, required: { kind: "always" } });
+    const revision = (id: string, items: unknown[]) => ({ id, semanticsVersion: 3, contract: { schemaVersion: 1, items }, createdAt: "2026-10-01T00:00:00.000Z" });
+    fake.api.getActiveContract = vi.fn(async () => revision("rev_1", [item("A"), item("B")]));
+    await mount(
+      <WithProjectContext>
+        <ContractPage />
+      </WithProjectContext>,
+      ["/o/acme/p/api"],
+    );
+    const click = (id: string) => act(async () => all(id)[0]!.props.onClick());
+    const type = (value: string) => act(async () => all("row-description-A")[0]!.props.onChange({ target: { value } }));
+    const stale = () => text(root.root).includes("Someone published a newer revision");
+    await click("edit-item-A");
+    await type("x");
+    // Someone else makes B a secret and adds C.
+    fake.api.getActiveContract = vi.fn(async () => revision("rev_2", [item("A"), item("B", true), item("C")]));
+    await act(async () => client.invalidateQueries());
+    await flush(4);
+    expect(stale()).toBe(true);
+    await click("contract-view-diff");
+    expect(text(all("contract-diff")[0]!)).toContain("secret");
+    expect(text(all("contract-diff")[0]!)).toContain("removed from the contract");
+    await act(async () => root.root.find((n) => n.type === "button" && text(n) === "Cancel").props.onClick());
+    await flush(2);
+    expect(stale()).toBe(false);
+    expect(all("edit-item-C")).toHaveLength(1);
+    expect(text(all("contract-items")[0]!)).toContain("Secret text, always required");
   });
 
   it("shows permission-denied on Contract page for both managed and git projects", async () => {

@@ -130,39 +130,40 @@ export function ManagedContractEditor({
   const newKey = useRef(0);
   const section = useRef<HTMLElement>(null);
   // Where the keyboard goes once a form has opened or closed.
-  const focusNext = useRef<string | null>(null);
+  const [focus, setFocus] = useState<{ selector: string } | null>(null);
   useEffect(() => {
-    const selector = focusNext.current;
-    if (!selector) return;
-    focusNext.current = null;
-    section.current?.querySelector<HTMLElement>(selector)?.focus();
-  });
+    if (focus) section.current?.querySelector<HTMLElement>(focus.selector)?.focus();
+  }, [focus]);
 
   const changes = changeCount(rows);
   const dirty = changes > 0;
   const activeId = active?.id ?? null;
   const stale = baseId !== activeId;
+  // Something is typed for a setting that is not added yet.
+  const unfinished = JSON.stringify(draftNew) !== JSON.stringify(EMPTY_NEW);
 
   // The revision this editor just published: when it becomes active, the
   // draft starts over from it.
   const published = useRef<string | null>(null);
-  // A newer active revision replaces a clean draft; a dirty one is kept and flagged.
+  // A newer active revision replaces a clean draft, also one that is clean
+  // again later; a dirty one, or a setting that is open, is kept and flagged.
+  const editingRow = open !== null && open !== NEW;
   useEffect(() => {
     if (activeId === baseId) return;
-    if (!dirty || (activeId !== null && activeId === published.current)) {
+    if ((!dirty && !editingRow) || (activeId !== null && activeId === published.current)) {
       published.current = null;
       setRows(rowsFrom(items));
       setBaseId(activeId);
       setOpen((o) => (o === NEW ? o : null));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeId]);
+  }, [activeId, dirty, editingRow]);
 
-  useUnsavedGuard(dirty || draftNew.name !== "", `You have changes to the contract of ${project} that are not published.`);
+  useUnsavedGuard(dirty || unfinished, `You have changes to the contract of ${project} that are not published.`);
 
   const pushed = useMemo(() => draftItems(rows), [rows]);
-  const original = useMemo(() => rows.filter((r) => r.origin).map((r) => r.origin!), [rows]);
-  const diff = useMemo(() => diffItems(original, pushed), [original, pushed]);
+  // Against what is active now, so a newer revision this draft would undo shows.
+  const diff = useMemo(() => diffItems(items, pushed), [items, pushed]);
   const security = diff.some((c) => c.securityRelevant);
   const nameCounts = useMemo(() => {
     const m = new Map<string, number>();
@@ -200,20 +201,20 @@ export function ManagedContractEditor({
   });
 
   const show = (row: DraftRow) => {
-    setBefore(row.item);
+    // Cancel goes back to when it was opened, also after a refused publish.
+    if (open !== row.key) setBefore(row.item);
     setOpen(row.key);
-    focusNext.current = "[data-setting-form] input";
+    setFocus({ selector: "[data-setting-form] input" });
   };
   const close = (row: DraftRow) => {
     setOpen(null);
-    focusNext.current = `[data-row-key="${CSS.escape(row.key)}"] [data-row-action]`;
+    setFocus({ selector: `[data-row-key="${CSS.escape(row.key)}"] [data-row-action]` });
   };
 
   const startPublish = () => {
     if (publish.isPending) return;
-    if (draftNew.name !== "") {
-      setOpen(NEW);
-      toast.error(`${draftNew.name} is not in the list yet`, { description: "Add it, or cancel it, then publish." });
+    if (unfinished) {
+      toast.error(`${draftNew.name || "The new setting"} is not in the list yet`, { description: "Add it, or cancel it, then publish." });
       return;
     }
     if (!dirty) return;
@@ -263,22 +264,29 @@ export function ManagedContractEditor({
     setDraftNew(EMPTY_NEW);
     setAddError(null);
     setOpen(null);
-    focusNext.current = '[data-testid="contract-add"]';
+    setFocus({ selector: '[data-testid="contract-add"]' });
   };
 
   const discard = () => {
-    const snapshot = rows;
+    const snapshot = { rows, baseId, draftNew };
     setRows(rowsFrom(items));
     setBaseId(activeId);
+    setDraftNew(EMPTY_NEW);
+    setAddError(null);
     setOpen(null);
-    toast.undo("Draft discarded", () => setRows(snapshot));
+    toast.undo("Draft discarded", () => {
+      setRows(snapshot.rows);
+      setBaseId(snapshot.baseId);
+      setDraftNew(snapshot.draftNew);
+    });
   };
 
-  const visible = rows.filter((r) => matchesFilter(filter, r.item.name, r.item.description, r.item.type));
+  const visible = rows.filter((r) => r.key === open || matchesFilter(filter, r.item.name, r.item.description, r.item.type));
+  const adding = open === NEW || unfinished;
 
   return (
     <>
-      {stale && dirty && (
+      {stale && (dirty || editingRow) && (
         <Callout
           tone="warn"
           className="mb-3"
@@ -289,14 +297,15 @@ export function ManagedContractEditor({
             </Button>
           }
         >
-          Publishing this draft replaces it. Review the diff first.
+          Publishing this draft replaces it. See changes shows what that undoes.
         </Callout>
       )}
-      <section ref={section} data-testid="managed-editor">
+      {/* Nothing typed while publishing would survive it. */}
+      <section ref={section} data-testid="managed-editor" inert={publish.isPending}>
         <header className="mb-4 flex flex-wrap items-center gap-3" data-testid="contract-authority" data-authority="managed">
           <h2 className="text-[15px] text-muted">The settings this app needs to run.</h2>
           <span className="flex-1" />
-          {rows.length >= LONG_LIST && (
+          {(rows.length >= LONG_LIST || filter !== "") && (
             <FilterInput
               value={filter}
               onChange={setFilter}
@@ -312,14 +321,14 @@ export function ManagedContractEditor({
             data-testid="contract-add"
             onClick={() => {
               setOpen(NEW);
-              focusNext.current = '[data-testid="contract-item-name"]';
+              setFocus({ selector: '[data-testid="contract-item-name"]' });
             }}
           >
             Add a setting
           </Button>
         </header>
         <ul className="overflow-hidden rounded-xl border border-bd bg-raised" data-testid="contract-items">
-          {open === NEW && (
+          {adding && (
             <li className="border-b border-bd bg-hover/40 px-5 py-4 last:border-b-0 max-sm:px-4">
               <SettingForm
                 item={draftNew}
@@ -342,8 +351,14 @@ export function ManagedContractEditor({
             const problem = r.removed ? null : rowProblem(r.item, nameCounts);
             return (
               <SettingRow key={r.key} row={r} filter={filter} problem={problem} open={open === r.key} onOpen={() => show(r)}
-                onRestore={() => setRow(r.key, (x) => ({ ...x, removed: false }))}
-                onUndo={() => setRow(r.key, (x) => ({ ...x, item: x.origin ?? x.item }))}
+                onRestore={() => {
+                  setRow(r.key, (x) => ({ ...x, removed: false }));
+                  close(r);
+                }}
+                onUndo={() => {
+                  setRow(r.key, (x) => ({ ...x, item: x.origin ?? x.item }));
+                  close(r);
+                }}
               >
                 <SettingForm
                   item={r.item}
@@ -363,15 +378,18 @@ export function ManagedContractEditor({
                     close(r);
                   }}
                   onRemove={() => {
-                    if (r.origin) setRow(r.key, (x) => ({ ...x, removed: true }));
-                    else setRows((all) => all.filter((x) => x.key !== r.key));
                     close(r);
+                    if (r.origin) setRow(r.key, (x) => ({ ...x, removed: true }));
+                    else {
+                      setRows((all) => all.filter((x) => x.key !== r.key));
+                      setFocus({ selector: '[data-testid="contract-add"]' });
+                    }
                   }}
                 />
               </SettingRow>
             );
           })}
-          {visible.length === 0 && open !== NEW && (
+          {visible.length === 0 && !adding && (
             <li className="px-5 py-8 text-center text-[13px] text-muted">
               {filter ? `No setting matches “${filter}”.` : "Nothing here yet. Add what this app needs, such as DATABASE_URL."}
             </li>
@@ -483,7 +501,7 @@ function SettingRow({
             {item.description && <p className="mt-1 text-[13.5px] text-muted">{item.description}</p>}
             {problem && <p className="mt-1 text-[13px] text-deny">{problem}</p>}
           </div>
-          <span className="text-[13.5px] text-muted max-sm:flex-1 sm:max-w-[45%] sm:text-right">{settingSentence(item)}</span>
+          <span className="min-w-0 text-[13.5px] text-muted [overflow-wrap:anywhere] max-sm:flex-1 sm:max-w-[45%] sm:text-right">{settingSentence(item)}</span>
           <span className="flex shrink-0 gap-1.5">
             {state === "edited" && (
               <Button size="sm" variant="ghost" icon={<Undo2 size={13} />} aria-label={`Undo changes to ${item.name}`} onClick={onUndo}>
@@ -579,7 +597,7 @@ function SettingForm({
         </Field>
         <Field label="What kind of value?" hint={typeNote && <span data-testid="integer-unavailable">{typeNote}</span>}>
           <Select
-            aria-label={`Kind of value of ${named}`}
+            aria-label={`What kind of value? ${named}`}
             data-testid={testId("type")}
             className="w-full"
             value={item.type}
@@ -600,7 +618,7 @@ function SettingForm({
         </Field>
         <Field label="When is it required?">
           <Select
-            aria-label={`When ${named} is required`}
+            aria-label={`When is it required? ${named}`}
             data-testid={testId("required")}
             className="w-full"
             value={requiredKey(item.required)}
@@ -610,7 +628,7 @@ function SettingForm({
         </Field>
         <Field label="Is it a secret?">
           <Select
-            aria-label={`Whether ${named} is a secret`}
+            aria-label={`Is it a secret? ${named}`}
             data-testid={testId("secret")}
             className="w-full"
             value={item.sensitive ? "yes" : "no"}
@@ -631,9 +649,10 @@ function SettingForm({
       </button>
       {more && (
         <div className="mt-3 grid gap-x-4 gap-y-4 sm:grid-cols-2">
-          <Field label="Default value" htmlFor={`${uid}-default`} hint="Used where nothing is set. Everyone who may read the contract sees it.">
+          <Field label="Default value" htmlFor={`${uid}-default`} helpId={`${uid}-default-help`} hint="Used where nothing is set. Everyone who may read the contract sees it.">
             <Input
               id={`${uid}-default`}
+              aria-describedby={`${uid}-default-help`}
               data-testid={testId("default")}
               mono
               className="w-full"
@@ -651,9 +670,10 @@ function SettingForm({
               onChange={(rotationGraceSeconds) => onChange({ rotationGraceSeconds })}
             />
           </Field>
-          <Field label="How to replace it" htmlFor={`${uid}-hint`} hint="Shown to whoever replaces it. Never write a secret here." className="sm:col-span-2">
+          <Field label="How to replace it" htmlFor={`${uid}-hint`} helpId={`${uid}-hint-help`} hint="Shown to whoever replaces it. Never write a secret here." className="sm:col-span-2">
             <Input
               id={`${uid}-hint`}
+              aria-describedby={`${uid}-hint-help`}
               data-testid={testId("rotation-hint")}
               className="w-full"
               placeholder="Make a new key under Developers, API keys"
@@ -702,12 +722,12 @@ export function GraceInput({
   disabled: boolean;
   onChange: (seconds: number | undefined) => void;
 }) {
-  const [text, setText] = useState(seconds !== undefined ? graceHours(seconds) : "");
+  const [text, setText] = useState(seconds !== undefined && !Number.isNaN(seconds) ? graceHours(seconds) : "");
   useEffect(() => {
     // Follow outside changes (undo, restore), not our own echo: text that
     // parses to what the row holds, NaN for unfinished input such as "."
     // included, stays as typed.
-    setText((current) => (Object.is(graceSeconds(current), seconds) ? current : seconds !== undefined ? graceHours(seconds) : ""));
+    setText((current) => (Object.is(graceSeconds(current), seconds) ? current : seconds !== undefined && !Number.isNaN(seconds) ? graceHours(seconds) : ""));
   }, [seconds]);
   return (
     <Input
