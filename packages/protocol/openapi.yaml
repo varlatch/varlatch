@@ -11052,6 +11052,11 @@ components:
         environmentTier: { $ref: "#/components/schemas/Tier" }
         connectionId: { type: string }
         applicationUuid: { type: string }
+        applicationName:
+          type: string
+          description: >
+            What Coolify calls it, as Varlatch last saw it (platform text, for
+            display only: the id is what identifies it). Absent when not known.
         coolifyVersion: { type: string }
         allowanceId: { type: [string, "null"], description: The import allowance a member planned the move through; null on an admin's move }
         createdBy: { type: string }
@@ -11149,6 +11154,11 @@ components:
         state: { type: string, enum: [open, consumed, revoked, expired] }
         connectionId: { type: string }
         applicationUuid: { type: string }
+        applicationName:
+          type: string
+          description: >
+            What Coolify calls it, as Varlatch last saw it (platform text, for
+            display only: the id is what identifies it). Absent when not known.
         projectId: { type: string }
         environmentName: { type: string }
         environmentTier: { $ref: "#/components/schemas/Tier" }
@@ -12383,6 +12393,11 @@ components:
             instance that has only the older is_build_time flag is sent that
             flag alone (on an update, the one the variable has), and still
             makes a build-time variable available at runtime.
+        destinationName:
+          type: string
+          description: >
+            What Coolify calls it, as Varlatch last saw it (platform text, for
+            display only: the id is what identifies it). Absent when not known.
         mapping: { $ref: "#/components/schemas/SyncMapping" }
         removeOrphans: { type: boolean }
         redeploy: { type: boolean }

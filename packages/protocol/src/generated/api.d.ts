@@ -5335,6 +5335,8 @@ export interface components {
             environmentTier?: components["schemas"]["Tier"];
             connectionId?: string;
             applicationUuid?: string;
+            /** @description What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known. */
+            applicationName?: string;
             coolifyVersion?: string;
             /** @description The import allowance a member planned the move through; null on an admin's move */
             allowanceId?: string | null;
@@ -5412,6 +5414,8 @@ export interface components {
             state: "open" | "consumed" | "revoked" | "expired";
             connectionId: string;
             applicationUuid: string;
+            /** @description What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known. */
+            applicationName?: string;
             projectId: string;
             environmentName: string;
             environmentTier: components["schemas"]["Tier"];
@@ -6351,6 +6355,8 @@ export interface components {
             destination: {
                 [key: string]: string;
             };
+            /** @description What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known. */
+            destinationName?: string;
             mapping: components["schemas"]["SyncMapping"];
             removeOrphans: boolean;
             redeploy: boolean;

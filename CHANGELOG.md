@@ -7,6 +7,25 @@ fixes.
 
 ## Unreleased
 
+### Upgrading
+
+- **Database schema version 23, rollback-safe** (compatible from 18). It adds a
+  table for the names of Coolify applications and services.
+
+### Added
+
+- **Names of Coolify applications.** Varlatch keeps what Coolify calls an
+  application or service when it reads it through one of your connections, and
+  gives the name beside the UUID: `destinationName` on an integration,
+  `applicationName` on a move and an import allowance. No extra request is made
+  for it, and an integration that has not been read since the upgrade has no name
+  yet.
+
+### Changed
+
+- **Approving a move into Varlatch** shows the application's name before its UUID,
+  and says that an integration keeps sending the values until someone stops it.
+
 ## 0.72.0 (2026-12-30)
 
 A new page, Your machines, shows which of your machines can ask you for more time,

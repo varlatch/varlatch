@@ -91,6 +91,8 @@ type MoveCheck struct {
 type Move struct {
 	Row  query.SyncMoveRow
 	Plan movePlan
+	// Name is what Coolify calls the application, "" when not known.
+	Name string
 }
 
 // moveRead is what the plan's call gives its final job.
@@ -278,6 +280,11 @@ func (s *Service) PlanMove(ctx context.Context, req Request, org authz.Organizat
 			if got.failed != nil {
 				_, err := ev.read(ctx, tx, "", got.read, got.failed)
 				return moveOutcome{failed: got.failed}, err
+			}
+			if got.read.Name != "" {
+				if err := rememberNames(ctx, tx, org.ID, map[string]string{canonical: got.read.Name}, s.now().UnixMicro()); err != nil {
+					return moveOutcome{}, err
+				}
 			}
 			project, err := q.LiveProject(ctx, query.LiveProjectParams{OrganizationID: org.ID, SlugOrID: in.ProjectID})
 			if err != nil {
@@ -662,7 +669,8 @@ func GetMove(ctx context.Context, db query.DBTX, organizationID, projectID, move
 	if err := json.Unmarshal([]byte(row.Plan), &m.Plan); err != nil {
 		return Move{}, err
 	}
-	return m, nil
+	m.Name, err = destinationName(ctx, db, organizationID, row.CanonicalDestination)
+	return m, err
 }
 
 // MoveJS is a move as the API answers it: the allowlisted projection. A
@@ -680,7 +688,7 @@ func MoveJS(m Move, machine bool) jsvalue.Object {
 		{Key: "environmentId", Value: nullString(r.EnvironmentID)}, {Key: "targetId", Value: nullString(r.TargetID)},
 		{Key: "invalidReason", Value: nullString(r.InvalidReason)},
 	}
-	return append(o, planJS(m.Plan, machine)...)
+	return append(withName(o, "applicationName", m.Name), planJS(m.Plan, machine)...)
 }
 
 func allowanceOf(r query.SyncMoveRow) any { return nullString(r.AllowanceID) }
