@@ -333,12 +333,12 @@ describe("environment header for a viewer", () => {
     );
     const health = all("environment-health");
     expect(health).toHaveLength(1);
-    expect(text(health[0]!)).toBe("health unavailable");
+    expect(text(health[0]!)).toBe("you can't see what is missing");
     expect(health[0]!.props["data-health"]).toBe("unavailable");
-    expect(health[0]!.props.title).toContain("does not include reading the contract");
+    expect(health[0]!.props.title).toContain("You can't see the contract");
     // Delete stays reachable because environment.manage / project.manage can be granted per resource.
     expect(all("environment-menu")).toHaveLength(1);
-    expect(text(root.root)).toContain("2 items");
+    expect(text(root.root)).toContain("2 settings");
     await act(async () => root.unmount());
 
     // A 500 load failure reports load failure, not missing permission.
@@ -354,9 +354,9 @@ describe("environment header for a viewer", () => {
       ["/o/acme/p/api/e/development"],
     );
     const errHealth = all("environment-health")[0]!;
-    expect(text(errHealth)).toBe("health unavailable");
+    expect(text(errHealth)).toBe("could not check what is missing");
     expect(errHealth.props.title).toContain("could not be loaded");
-    expect(errHealth.props.title).not.toContain("does not include reading");
+    expect(errHealth.props.title).not.toContain("You can't see");
   });
 
   it("shows missing count when the Contract is readable and a required item is absent", async () => {
@@ -1095,6 +1095,127 @@ describe("filling in what is missing", () => {
     expect(all("missing-notice")).toHaveLength(0);
     await act(async () => all("segment-missing")[0]!.props.onClick());
     expect(text(all("matrix")[0]!)).toContain("Could not check everything");
+  });
+});
+
+describe("one environment's missing values", () => {
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+  };
+  const editor = async () => {
+    const context: EnvironmentContext = { org: "acme", project: PROJECT, environments: [DEV_ENV, PROD_ENV], environment: DEV_ENV };
+    await mount(
+      <Routes>
+        <Route path="/o/:org/p/:project/e/:env" element={<Outlet context={context} />}>
+          <Route index element={<EditorPage />} />
+        </Route>
+      </Routes>,
+      ["/o/acme/p/api/e/development"],
+    );
+    await settle();
+  };
+  const needs = () =>
+    vi.fn(async () => ({
+      id: "rev_1",
+      semanticsVersion: 3,
+      contract: {
+        items: [
+          { name: "MAIL_KEY", type: "string", sensitive: true, required: { kind: "always" } },
+          { name: "MAIL_FROM", type: "string", sensitive: false, required: { kind: "always" } },
+        ],
+      },
+    }));
+  const field = (name: string) => root.root.find((n) => n.type === "input" && n.props["data-testid"] === `gap-${name}`);
+  const fields = () => root.root.findAll((n) => n.type === "input" && String(n.props["data-testid"]).startsWith("gap-")).map((n) => n.props["data-testid"]);
+  const listed = () => root.root.findAll((n) => typeof n.type === "string" && n.props["data-row"] !== undefined).map((n) => n.props["data-row"]);
+  beforeEach(() => {
+    fake.api.myOrganizationPermissions = adminPerms();
+    fake.api.getActiveContract = needs();
+  });
+
+  it("has a field for each, and turns what is typed into an unsaved change in the list", async () => {
+    await editor();
+    expect(text(all("missing-values")[0]!)).toContain("2 values are missing");
+    expect(fields()).toEqual(["gap-MAIL_FROM", "gap-MAIL_KEY"]);
+    expect(listed()).toEqual(["DATABASE_URL", "LOG_LEVEL"]);
+    await act(async () => field("MAIL_KEY").props.onChange({ target: { value: "k1" } }));
+    await act(async () => field("MAIL_KEY").props.onBlur());
+    expect(fields()).toEqual(["gap-MAIL_FROM"]);
+    expect(listed()).toContain("MAIL_KEY");
+    expect(text(root.root)).toContain("1 unsaved change");
+  });
+
+  it("keeps the line breaks of a pasted key", async () => {
+    await editor();
+    const pem = "-----BEGIN KEY-----\nabc\n-----END KEY-----\n";
+    const preventDefault = vi.fn();
+    await act(async () => field("MAIL_FROM").props.onPaste({ preventDefault, clipboardData: { getData: () => pem } }));
+    expect(preventDefault).toHaveBeenCalled();
+    const row = root.root.find((n) => n.props["data-row"] === "MAIL_FROM" && typeof n.type === "string");
+    expect(row.findAll((n) => n.props.title === pem).length).toBeGreaterThan(0);
+  });
+
+  it("opens the editor of one from its panel", async () => {
+    await editor();
+    await act(async () => root.unmount());
+    const context: EnvironmentContext = { org: "acme", project: PROJECT, environments: [DEV_ENV, PROD_ENV], environment: DEV_ENV };
+    await mount(
+      <Routes>
+        <Route path="/o/:org/p/:project/e/:env" element={<Outlet context={context} />}>
+          <Route index element={<EditorPage />} />
+        </Route>
+      </Routes>,
+      ["/o/acme/p/api/e/development?item=MAIL_FROM"],
+    );
+    await settle();
+    await act(async () => all("panel-edit")[0]!.props.onClick());
+    expect(root.root.findAll((n) => n.props["aria-label"] === "MAIL_FROM value").length).toBeGreaterThan(0);
+  });
+
+  it("offers a link for someone else only for a secret, and says when one is out", async () => {
+    fake.capabilities.push("values.entry-links");
+    fake.api.listEntryLinks = vi.fn(async () => ({ items: [{ id: "ent_1", item: "MAIL_KEY", status: "pending" }], nextCursor: null }));
+    await editor();
+    expect(all("gap-ask-MAIL_FROM")).toHaveLength(0);
+    expect(text(all("gap-ask-MAIL_KEY")[0]!)).toBe("Ask someone else too");
+    expect(text(all("missing-values")[0]!)).toContain("Waiting for someone to enter it.");
+  });
+
+  it("only names them for a viewer, and says nothing without a current answer", async () => {
+    fake.api.myOrganizationPermissions = viewerPerms();
+    fake.capabilities.push("projects.permissions");
+    fake.api.myProjectPermissions = vi.fn(async () => ({
+      projectId: "prj_1",
+      role: "viewer",
+      actions: ["project.read"],
+      environments: [DEV_ENV, PROD_ENV].map((e) => ({ id: e.id, actions: [], conditionalActions: [] })),
+    }));
+    await editor();
+    expect(text(all("missing-values")[0]!)).toContain("MAIL_FROM, MAIL_KEY");
+    expect(fields()).toEqual([]);
+    fake.api.effectiveConfiguration = denyFn();
+    await act(async () => client.invalidateQueries());
+    await settle();
+    expect(all("missing-values")).toHaveLength(0);
+  });
+});
+
+describe("the environment switch", () => {
+  it("goes to the same tab of the other environment", async () => {
+    const Where = () => <span data-testid="where">{useParams().env}</span>;
+    await mount(
+      <Routes>
+        <Route path="/o/:org/p/:project/e/:env" element={<EnvironmentLayout />}>
+          <Route index element={<span />} />
+          <Route path="activity" element={<Where />} />
+        </Route>
+      </Routes>,
+      ["/o/acme/p/api/e/development/activity"],
+    );
+    expect(text(all("where")[0]!)).toBe("development");
+    await act(async () => all("switch-production")[0]!.props.onClick());
+    await flush(6);
+    expect(text(all("where")[0]!)).toBe("production");
   });
 });
 

@@ -350,7 +350,7 @@ function ValueText({
     return sensitive ? <SecretMask className="text-fg/80" /> : <span className={mono}>{draft.value || <em className="text-muted">(empty)</em>}</span>;
   }
   if (draft?.op === "delete") return sensitive ? <SecretMask /> : <span className={cn(mono, "text-muted")}>{server?.rawValue ?? server?.value}</span>;
-  if (state === "missing_required") return <span className="text-[13px] font-medium text-deny">missing · required</span>;
+  if (state === "missing_required") return <span className="text-[13px] font-medium text-deny">Missing</span>;
   if (state === "covered_by_default") {
     return <span className="font-mono text-[13px] italic text-muted">default {contract?.defaultValue}</span>;
   }

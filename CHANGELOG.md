@@ -16,6 +16,10 @@ fixes.
   that opens the first one. Environment names show in full, with their state below
   them, and an empty cell says "Not needed", "Not set" or the default that applies
   instead of a dash. On a phone it shows one environment at a time.
+- **An environment's page** starts with a field for each missing value, says which
+  secrets you are waiting for from someone else, and has a switch to the project's
+  other environments. Show, Change and Add are visible buttons; they used to appear
+  only under the pointer.
 - **Show, not Reveal.** The dashboard's buttons, menus and activity log now say
   "show" and "viewed" where they said "reveal". The permission is still
   `secret.reveal`, and each time is still recorded.
