@@ -99,11 +99,12 @@ export function WebUpgrade({ release }: { release: InstallationRelease }) {
   if (st.plan && (!st.plan.ended || Date.now() - Date.parse(st.plan.endedAt!) < SHOW_ENDED_MS)) {
     return (
       <>
-        <PlanProgress plan={st.plan} state={st} running={release.running} />
+        <PlanProgress plan={st.plan} state={st} running={release.running} managed={managed} />
         {st.unreadable?.includes("last.json") && !isOver(st.state) && <UnreadableRequest state={st} />}
         {st.plan.ended &&
           isOver(st.state) &&
-          (choice ?? (offerable ? <UpgradeButton version={offerable} running={release.running} managed={managed} irreversible={irreversible} offsite={offsite} /> : null))}
+          (choice ??
+            (offerable ? <UpgradeButton version={offerable} running={release.running} managed={managed} irreversible={irreversible} offsite={offsite} readCredential={credential} /> : unknown))}
       </>
     );
   }

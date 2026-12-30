@@ -127,6 +127,9 @@ func (s *Service) admit(ctx context.Context, req auth.Requester, version, reques
 	if err != nil {
 		return auth.UsedApproval{}, hosted.ReadCredential{}, err
 	}
+	if err := s.planInTheWay(""); err != nil {
+		return auth.UsedApproval{}, hosted.ReadCredential{}, err
+	}
 	cur, _ := s.read()
 	if !cur.Final() {
 		return auth.UsedApproval{}, hosted.ReadCredential{}, stateChanged("pending", "Another upgrade request is pending or running: wait for it, or cancel it before the host takes it")
@@ -207,6 +210,9 @@ func parseSupplied(c *Supplied) (hosted.ReadCredential, error) {
 func (s *Service) file(ctx context.Context, req auth.Requester, version, requestID string, approval auth.UsedApproval, cred *Supplied, ident backups.HostedIdentity) (State, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.planInTheWay(""); err != nil {
+		return State{}, err
+	}
 	cur, _ := s.read()
 	if !cur.Final() {
 		return State{}, stateChanged("pending", "Another upgrade request is pending or running: wait for it, or cancel it before the host takes it")
@@ -247,6 +253,7 @@ func (s *Service) file(ctx context.Context, req auth.Requester, version, request
 		s.takeBack(requestID, cur.Request, lastWritten, written)
 		return State{}, err
 	}
+	_ = upgraderequest.RemovePlan(s.DataDir) // over: the tab shows the request
 	return s.Read(ctx)
 }
 

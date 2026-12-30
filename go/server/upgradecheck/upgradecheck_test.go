@@ -624,7 +624,7 @@ func TestTheNextReleaseIsOffered(t *testing.T) {
 }
 
 // One approval covers the releases on the way up to the first that needs
-// more than it: at least two, ten at most, in a managed container.
+// more than it: at least two, ten at most.
 func TestTheReleasesOneApprovalCovers(t *testing.T) {
 	behind := func(n int) Input {
 		in := ready()
@@ -662,12 +662,42 @@ func TestTheReleasesOneApprovalCovers(t *testing.T) {
 		"the third was undone here":        {4, func(in *Input) { in.Host.Launcher.Undone = []string{"0.54.0"} }, 2},
 		"no digest of the third":           {4, func(in *Input) { in.Path.Steps[2].SumsSHA256 = "" }, 2},
 		"a pinned container":               {4, func(in *Input) { in.Host.Launcher.Mode = "pinned" }, 0},
-		"a host":                           {4, func(in *Input) { in.Host.Deployment = Systemd }, 0},
 	} {
 		in := behind(c.steps)
 		c.change(&in)
 		r := Judge(in)
 		if len(r.Together) != c.want || c.want > 0 && r.Together[0].Version != "0.52.0" {
+			t.Errorf("%s: %d together, not %d", name, len(r.Together), c.want)
+		}
+	}
+
+	// On a systemd host, what the helper would refuse, and what needs a read
+	// credential for each upgrade.
+	for name, c := range map[string]struct {
+		change func(in *Input)
+		want   int
+	}{
+		"a host":                           {func(*Input) {}, 4},
+		"the third is not rollback-safe":   {func(in *Input) { in.Path.Steps[2].Verified.RollbackSafe = false }, 2},
+		"the third needs a newer launcher": {func(in *Input) { in.Path.Steps[2].Verified.MinimumLauncher = &newer }, 4},
+		"the third ends an open window":    {func(in *Input) { in.Host.WindowOpen, in.Path.Steps[2].Verified.EndsRollbackWindow = true, true }, 2},
+		"the third ends a window, and whether one is open is not known": {func(in *Input) {
+			in.Host.WindowErr, in.Path.Steps[2].Verified.EndsRollbackWindow = errors.New("x"), true
+		}, 2},
+		"no digest of the third": {func(in *Input) { in.Path.Steps[2].SumsSHA256 = "" }, 2},
+		"the host undid the third": {func(in *Input) {
+			in.Host.Upgrade = &upgradejournal.Journal{From: "0.53.0", To: "0.54.0", State: upgradejournal.Undone, Step: upgradejournal.Started}
+		}, 2},
+		"the journal cannot be read":            {func(in *Input) { in.Host.UpgradeErr = errors.New("x") }, 0},
+		"no helper":                             {func(in *Input) { in.Host.Helper = Helper{} }, 0},
+		"a read credential for each":            {func(in *Input) { in.Host.Backups.HostedOnly = true }, 0},
+		"a read credential, or not: not known":  {func(in *Input) { in.Host.Backups.HostedOnlyErr = errors.New("x") }, 0},
+		"a container that is not a managed one": {func(in *Input) { in.Host.Deployment = Image }, 0},
+	} {
+		in := behind(4)
+		in.Host.Deployment, in.Host.Launcher = Systemd, nil
+		c.change(&in)
+		if r := Judge(in); len(r.Together) != c.want {
 			t.Errorf("%s: %d together, not %d", name, len(r.Together), c.want)
 		}
 	}

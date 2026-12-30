@@ -197,7 +197,7 @@ export function afterTogether(r: InstallationRelease, after: ReleasePathStep): s
   const comes = `${after.version} comes after it`;
   if (!after.rollbackSafe) return `${comes} and needs its own decision: going back from it means restoring a backup.`;
   if (r.launcher?.undone.includes(after.version)) return `${comes}, but an upgrade to it was undone here before: wait for a newer release, or clear that entry first.`;
-  if (after.minimumLauncher && after.minimumLauncher !== r.launcher?.version) {
+  if (isManagedContainer(r) && after.minimumLauncher && after.minimumLauncher !== r.launcher?.version) {
     return `${comes}. It needs launcher ${after.minimumLauncher} or newer; this container has ${r.launcher?.version ?? "an unknown one"}. Update the container image if it is older.`;
   }
   return `${comes}, with an approval of its own.`;

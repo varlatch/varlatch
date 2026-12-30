@@ -217,7 +217,7 @@ export interface paths {
         put?: never;
         /**
          * Installation Admin only, upgrade through several releases with one approval
-         * @description Launcher-managed container only. Files a plan of 2 to 10 upgrades, one after the other, for the start of `together` in GET /v1/installation/release, in order. Varlatch files each step itself, as an ordinary upgrade request with its own verification, backup and automatic undo, and serves between the steps. The plan ends, and no step follows, when a step is refused, undone, cancelled or fails, when the person who approved it is no longer an Installation Admin, when a release's SHA256SUMS is not the one approved, when another upgrade or a restore comes between, or two hours after the approval. While it is active, no other upgrade or rollback request is accepted (STATE_CHANGED, details.reason plan-active). Always needs one step-up approval with a trusted passkey and user verification (operation `installation.upgrade`, STEP_UP_REQUIRED, then the same request with `Varlatch-Approval`), bound to this installation, the plan's id, the running release, and each release with the SHA-256 of its signed SHA256SUMS. Follow it with GET /v1/installation/upgrade-request (`plan`). Requires capability `installation.upgrade-plan`.
+         * @description A launcher-managed container, or a systemd host whose helper is installed (there from a dashboard session only). Files a plan of 2 to 10 upgrades, one after the other, for the start of `together` in GET /v1/installation/release, in order. Varlatch files each step itself, as an ordinary upgrade request with its own verification, backup and automatic undo, and serves between the steps. The plan ends, and no step follows, when a step is refused, undone, cancelled or fails, when the person who approved it is no longer an Installation Admin, when a release's SHA256SUMS is not the one approved, when another upgrade or a restore comes between, or two hours after the approval. While it is active, no other upgrade or rollback request is accepted (STATE_CHANGED, details.reason plan-active). Always needs one step-up approval with a trusted passkey and user verification (operation `installation.upgrade`, STEP_UP_REQUIRED, then the same request with `Varlatch-Approval`), bound to this installation, the plan's id, the running release, and each release with the SHA-256 of its signed SHA256SUMS. Follow it with GET /v1/installation/upgrade-request (`plan`). Requires capability `installation.upgrade-plan`.
          */
         post: operations["requestInstallationUpgradePlan"];
         delete?: never;
@@ -3521,7 +3521,7 @@ export interface components {
             warning?: string | null;
             plan?: components["schemas"]["UpgradePlan"];
         };
-        /** @description Several upgrades that one approval covers (launcher-managed container only): the last plan, until an upgrade of its own is asked for. The state around it is that of the last step filed. */
+        /** @description Several upgrades that one approval covers: the last plan, until an upgrade of its own is asked for. The state around it is that of the last step filed. */
         UpgradePlan: {
             id: string;
             /** @description The release that served when it was approved */
@@ -3649,7 +3649,7 @@ export interface components {
             preflight?: null | components["schemas"]["UpgradePreflightLine"][];
             /** @description The releases to go through to the newer release, oldest first and that release last, when it does not follow `running`: the first one is the release to upgrade to next. Null when the newer release is the next one, when the check could not read the releases in between, when the launcher undid the next one before, or when the operator accepted the jump (VARLATCH_RELEASES_ACCEPT). The Go server only. */
             path?: null | components["schemas"]["ReleasePathStep"][];
-            /** @description The releases that one approval can cover (POST /v1/installation/upgrade-plan): the start of `path`, up to the first that needs a restore to go back from, a newer container launcher, or its own confirmation. Null when there are fewer than two, and outside a launcher-managed container. The Go server only. */
+            /** @description The releases that one approval can cover (POST /v1/installation/upgrade-plan): the start of `path`, up to the first that needs a restore to go back from, a newer container launcher, or its own confirmation. Null when there are fewer than two, in a container that is not launcher-managed, and on a systemd host without the host helper or whose upgrades each need a read credential. The Go server only. */
             together?: null | string[];
         };
         ReleasePathStep: {
@@ -6808,7 +6808,7 @@ export interface operations {
                     planId: string;
                     /** @description The releases to go through, oldest first */
                     versions: string[];
-                    /** @description The admin confirmed upgrading without an off-site copy, for every step. As in POST /v1/installation/upgrade-request; the plan ends when an off-site destination becomes usable. */
+                    /** @description The admin confirmed upgrading without an off-site copy, for every step. As in POST /v1/installation/upgrade-request; the plan ends when an off-site destination becomes usable. Refused on a systemd host. */
                     withoutOffsiteBackup?: boolean;
                 };
             };

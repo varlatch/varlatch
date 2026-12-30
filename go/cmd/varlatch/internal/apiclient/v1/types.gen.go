@@ -6623,7 +6623,7 @@ type InstallationRelease struct {
 	// Target What the host's check verified of the newer release (its signed SHA256SUMS, release.json and varlatchd-image.txt), or why it could not; null when no newer release is known or the check recorded no verification of it. Display state: an upgrade verifies the release again.
 	Target nullable.Nullable[ReleaseTarget] `json:"target,omitempty"`
 
-	// Together The releases that one approval can cover (POST /v1/installation/upgrade-plan): the start of `path`, up to the first that needs a restore to go back from, a newer container launcher, or its own confirmation. Null when there are fewer than two, and outside a launcher-managed container. The Go server only.
+	// Together The releases that one approval can cover (POST /v1/installation/upgrade-plan): the start of `path`, up to the first that needs a restore to go back from, a newer container launcher, or its own confirmation. Null when there are fewer than two, in a container that is not launcher-managed, and on a systemd host without the host helper or whose upgrades each need a read credential. The Go server only.
 	Together nullable.Nullable[[]string] `json:"together,omitempty"`
 
 	// Unreadable True when a record exists on the host but cannot be read.
@@ -8510,7 +8510,7 @@ type TailnetSelector struct {
 // Tier defines model for Tier.
 type Tier string
 
-// UpgradePlan Several upgrades that one approval covers (launcher-managed container only): the last plan, until an upgrade of its own is asked for. The state around it is that of the last step filed.
+// UpgradePlan Several upgrades that one approval covers: the last plan, until an upgrade of its own is asked for. The state around it is that of the last step filed.
 type UpgradePlan struct {
 	// Detail The same in words
 	Detail nullable.Nullable[string] `json:"detail"`
@@ -8596,7 +8596,7 @@ type UpgradeRequestState struct {
 	// OperationId Container launcher operation id (managed container mode only)
 	OperationId nullable.Nullable[string] `json:"operationId,omitempty"`
 
-	// Plan Several upgrades that one approval covers (launcher-managed container only): the last plan, until an upgrade of its own is asked for. The state around it is that of the last step filed.
+	// Plan Several upgrades that one approval covers: the last plan, until an upgrade of its own is asked for. The state around it is that of the last step filed.
 	Plan *UpgradePlan `json:"plan,omitempty"`
 
 	// Reason The class of a refusal (disabled, expired, not-newer, prerelease, superseded, not-latest, not-rollback-safe, ends-rollback-window, undone, held, pending, maintenance, schema, no-backup-destination, unreachable), of a failure (verification, backup, error, undo) or of an undo (health); never free text.
@@ -9013,7 +9013,7 @@ type RequestInstallationUpgradePlanJSONBody struct {
 	// Versions The releases to go through, oldest first
 	Versions []string `json:"versions"`
 
-	// WithoutOffsiteBackup The admin confirmed upgrading without an off-site copy, for every step. As in POST /v1/installation/upgrade-request; the plan ends when an off-site destination becomes usable.
+	// WithoutOffsiteBackup The admin confirmed upgrading without an off-site copy, for every step. As in POST /v1/installation/upgrade-request; the plan ends when an off-site destination becomes usable. Refused on a systemd host.
 	WithoutOffsiteBackup *bool `json:"withoutOffsiteBackup,omitempty"`
 }
 

@@ -908,12 +908,19 @@ func serve(opts Options, h *hooks) int {
 	// A check under way ends when varlatchd stops, whose shutdown waits for requests.
 	checkCtx, stopChecks := context.WithCancel(ctx)
 	defer stopChecks()
+	trustedRoot := func(ctx context.Context) (root.TrustedMaterial, error) {
+		return release.LiveTrustedRootWith(ctx, filepath.Join(cfg.DataDir, "sigstore"), policy.Client(outbound.GitHub))
+	}
 	if !keyenv.InImage() {
+		// The host checks for releases itself; varlatchd verifies one only to
+		// compare it with what a plan's approval names.
+		verifier := &upgraderequests.ReleaseChecker{DataDir: cfg.DataDir, Running: buildinfo.Version, Trusted: trustedRoot,
+			Source: upgraderequests.GitHubSource{Downloader: release.Downloader{Hosts: release.GitHubHosts, Transport: policy.Transport(outbound.GitHub), UserAgent: "varlatchd/" + buildinfo.Version}}}
 		upgradeRequests = &upgraderequests.Service{
 			DataDir: cfg.DataDir, ConfigDir: configDir, Version: buildinfo.Version, Writer: writer, Approvals: approvals,
 			Installation: (&backend{store: store, rootKEK: rootKEK, rootKeys: rootKeys}).InstallationID, Preflight: preflightOf(env, configDir, buildinfo.Version),
 			Announce: hub.Announce, Now: time.Now, Log: log,
-			Hosted: env.backups, Staging: env.staging,
+			Hosted: env.backups, Staging: env.staging, VerifiedSums: verifier.VerifiedSums,
 		}
 	} else {
 		onDeny := func() { env.outboundGitHubDenied.Store(true) }
@@ -940,9 +947,7 @@ func serve(opts Options, h *hooks) int {
 			Source:           relSrc,
 			ListClient:       policy.Client(outbound.GitHub),
 			UserAgent:        "varlatchd/" + buildinfo.Version,
-			Trusted: func(ctx context.Context) (root.TrustedMaterial, error) {
-				return release.LiveTrustedRootWith(ctx, filepath.Join(cfg.DataDir, "sigstore"), policy.Client(outbound.GitHub))
-			},
+			Trusted:          trustedRoot,
 			AllowUnsigned: func() bool {
 				st := lstate.Status()
 				return st != nil && st.Unsigned && !st.Signed
