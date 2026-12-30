@@ -267,7 +267,7 @@ export function MovePage() {
       {back}
       <div className="space-y-5 rounded-xl border border-bd bg-raised p-5">
         <div className="flex flex-wrap items-center gap-3">
-          <h2 className="text-[17px] font-semibold text-fg">{title(data.state, applicationLabel ?? data.applicationUuid)}</h2>
+          <h2 className="text-[17px] font-semibold text-fg">{title(data.state, applicationLabel ?? data.applicationName ?? data.applicationUuid)}</h2>
           {state && <Status tone={state.tone}>{state.label}</Status>}
           {data.allowanceId && <span className="text-xs text-muted">allowed by an admin</span>}
         </div>

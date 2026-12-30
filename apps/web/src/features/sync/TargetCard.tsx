@@ -202,7 +202,7 @@ export function TargetCard({
         </>
       ),
       consequences: [
-        { text: `Changes here no longer reach ${dest.primary}.` },
+        { text: `Changes here no longer reach ${dest.primary}${target.destinationName ? ` (${dest.qualifier})` : ""}.` },
         { text: "What it already has stays there; remove it there if it must go." },
       ],
     });

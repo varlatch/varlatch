@@ -181,8 +181,12 @@ export function targetDestination(
       qualifier: d.environment ? `environment ${d.environment}` : undefined,
     };
   }
-  if (d.applicationUuid) return { primary: d.applicationUuid, qualifier: "application" };
-  if (d.serviceUuid) return { primary: d.serviceUuid, qualifier: "service" };
+  // By name once Varlatch has read it; the UUID, which tells two apart, stays beside it.
+  const uuid = d.applicationUuid ?? d.serviceUuid;
+  if (uuid) {
+    const kind = d.applicationUuid ? "application" : "service";
+    return t.destinationName ? { primary: t.destinationName, qualifier: `${kind} ${uuid}` } : { primary: uuid, qualifier: kind };
+  }
   // Convex: the connection's deployment is the destination.
   return { primary: connection ? hostOf(connection.baseIdentity) : "deployment" };
 }

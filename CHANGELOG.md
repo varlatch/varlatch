@@ -100,6 +100,8 @@ fixes.
 - Integrations speak plainer: **Stop sending** instead of Revoke, **Some values
   not sent** instead of Values held, **Try again** when a push failed. A Coolify
   application is picked by name; its UUID and the build options fold away.
+- **Coolify applications and services go by their name** on integrations, moves and
+  allowances, once Varlatch has read it. The UUID stays beside an integration's name.
 - **Moving a Coolify app in reads as one sentence**: how many settings move in
   and how many stay, then what happens after. The button is **Move it in**, and
   a plan you do not want is thrown away.

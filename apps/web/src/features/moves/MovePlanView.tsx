@@ -28,13 +28,14 @@ export function MovePlanView({
 }) {
   const { adoptable, excluded } = splitRows(move);
   const withheld = move.observed?.withheld ?? move.rows.filter((r) => r.reason === "withheld").length;
-  const app = applicationLabel ?? move.applicationUuid;
+  const name = applicationLabel ?? move.applicationName;
+  const app = name ?? move.applicationUuid;
   return (
     <div className="space-y-5" data-testid="move-plan">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-muted">
         {app && (
           <span>
-            From <Mono className="text-fg">{app}</Mono>
+            From {name ? <span className="text-fg" title={move.applicationUuid}>{name}</span> : <Mono className="text-fg">{app}</Mono>}
           </span>
         )}
         {move.environmentName && (
