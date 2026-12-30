@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ShieldCheck } from "lucide-react";
 import type { ImportAllowance, PlatformConnection, Project, SyncMove, Tier } from "@varlatch/protocol";
 import { VarlatchApiError } from "@varlatch/sdk";
-import { isPermissionDenied } from "../../lib/apiError";
+import { lacksPermission } from "../../lib/apiError";
 import { useSession } from "../../lib/session";
 import { useViewScope } from "../../lib/orgView";
 import { Dialog } from "../../components/Dialog";
@@ -264,7 +264,7 @@ function useMounted() {
 
 /** A refused allowance in words: who may create one, and what for. */
 export function allowanceFailure(err: unknown, tier: Tier | undefined): string {
-  if (isPermissionDenied(err)) {
+  if (lacksPermission(err)) {
     const reason = err.details?.reason;
     if (reason === "admin-only") return "Only an organization admin can create an import allowance, whatever their grants.";
     if (reason === "dashboard-only") return "An import allowance can only be created from a dashboard session, with your passkey.";
