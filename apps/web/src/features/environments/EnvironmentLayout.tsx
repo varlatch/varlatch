@@ -277,6 +277,10 @@ export function EnvironmentLayout() {
                   <span className="text-deny" data-testid="environment-health" data-health="missing">
                     {missing} missing
                   </span>
+                ) : contract.status === "none" ? (
+                  <span data-testid="environment-health" data-health="no-contract">
+                    no contract yet
+                  </span>
                 ) : (
                   <span
                     className="text-allow"

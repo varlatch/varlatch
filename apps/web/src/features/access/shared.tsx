@@ -45,7 +45,7 @@ export const PRESETS: { key: string; label: string; hint: string; actions: strin
   {
     key: "use-secrets",
     label: "Use secrets (runtime)",
-    hint: "Retrieve secret material for running software; no reveal in tooling",
+    hint: "Retrieve secret material for running software; never shown in tools",
     actions: [
       "organization.read",
       "project.read",
@@ -59,13 +59,13 @@ export const PRESETS: { key: string; label: string; hint: string; actions: strin
   {
     key: "agent",
     label: "AI agent (broker-mediated)",
-    hint: "Metadata and non-sensitive values; secret material only through broker-mediated use — never revealed",
+    hint: "Metadata and non-sensitive values; secret material only through broker-mediated use, never shown",
     actions: ["config.metadata.read", "config.value.read", "secret.use"],
   },
   {
     key: "reveal-secrets",
-    label: "Reveal secrets",
-    hint: "Use secrets plus explicit, audited plaintext disclosure",
+    label: "Show secrets",
+    hint: "Use secrets plus seeing the secret itself, recorded each time",
     actions: [
       "organization.read",
       "project.read",

@@ -144,11 +144,11 @@ export function DisclosureNotice({ envs, onMaskAll }: { envs: string[]; onMaskAl
     >
       <ShieldCheck size={15} className="shrink-0 text-warn" />
       <span className="min-w-0 flex-1 text-fg/90">
-        Secrets revealed in <span className="font-mono">{listNames(envs)}</span>. This was recorded in the audit log;
-        re-masking hides them from the screen, it is not revocation. They re-mask in 5 minutes.
+        Secrets shown in <span className="font-mono">{listNames(envs)}</span>. This was recorded in the audit log.
+        They hide again in 5 minutes; hiding them does not undo that they were seen.
       </span>
       <Button size="sm" variant="secondary" icon={<EyeOff size={13} />} onClick={onMaskAll} data-testid="mask-all">
-        Mask all
+        Hide all
       </Button>
     </div>
   );

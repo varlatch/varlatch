@@ -70,10 +70,9 @@ export function cellStateOf(
   env: Environment,
 ): CellState {
   if (server) return "set";
-  if (contract && requiredHere(contract, env)) {
-    return contract.defaultValue !== undefined ? "covered_by_default" : "missing_required";
-  }
-  return "unset_optional";
+  // A default applies to optional items too (docs/reference/strict-startup.md).
+  if (contract?.defaultValue !== undefined) return "covered_by_default";
+  return contract && requiredHere(contract, env) ? "missing_required" : "unset_optional";
 }
 
 /**

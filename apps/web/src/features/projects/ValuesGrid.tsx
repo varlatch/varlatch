@@ -283,18 +283,18 @@ export function ValuesGrid() {
   const reveal = async (env: Environment, items: string[]) => {
     if (items.length === 0) return;
     if (stats[roots.indexOf(env)]?.tailnetOnly ?? isTailnetOnly(env)) {
-      toast.info(`Not revealed in ${env.name}`, { description: TAILNET_ONLY_GUIDANCE });
+      toast.info(`Not shown in ${env.name}`, { description: TAILNET_ONLY_GUIDANCE });
       return;
     }
     try {
       const result = await disclosure.reveal(env.name, items);
       if (result.withheld.length > 0) {
-        toast.error(`Not revealed: ${result.withheld.join(", ")}`, {
-          description: "Your access does not include revealing these secrets.",
+        toast.error(`Not shown: ${result.withheld.join(", ")}`, {
+          description: "Your access does not include seeing these secrets.",
         });
       }
     } catch (err) {
-      toast.error(`Could not reveal secrets in ${env.name}`, { description: errorMessage(err) });
+      toast.error(`Could not show secrets in ${env.name}`, { description: errorMessage(err) });
     }
   };
 
@@ -453,11 +453,11 @@ export function ValuesGrid() {
         />
         {revealable.length > 0 && (
           <Menu
-            label="Reveal secrets"
+            label="Show secrets"
             data-testid="reveal-menu"
             align="start"
             width="w-64"
-            header={<p className="text-xs text-muted">Each reveal is recorded in the audit log.</p>}
+            header={<p className="text-xs text-muted">Each time is recorded in the audit log.</p>}
             buttonClassName="h-8 gap-2 border border-bd bg-raised px-3 text-sm hover:border-bd-strong"
             items={revealable.map((env) => {
               const i = roots.indexOf(env);
@@ -475,7 +475,7 @@ export function ValuesGrid() {
             })}
           >
             <Eye size={14} />
-            <span className="text-fg">Reveal secrets</span>
+            <span className="text-fg">Show secrets</span>
             <span className="text-xs">audited</span>
           </Menu>
         )}
@@ -800,7 +800,7 @@ function ColumnHeader({
             <Badge tone="danger" data-testid={`column-status-${env.name}`}>
               {stat.missing} missing
             </Badge>
-          ) : (
+          ) : contractStatus === "none" ? null : (
             <Badge
               tone="accent"
               data-testid={`column-status-${env.name}`}
@@ -830,7 +830,7 @@ function ColumnHeader({
         {canReveal && stat.secrets.length > 0 && !stat.tailnetOnly && (
           <IconButton
             size="sm"
-            label={revealed ? `Mask secrets in ${env.name}` : `Reveal ${plural(stat.secrets.length, "secret")} in ${env.name} (audited)`}
+            label={revealed ? `Hide secrets in ${env.name}` : `Show ${plural(stat.secrets.length, "secret")} in ${env.name} (audited)`}
             data-testid={`reveal-column-${env.name}`}
             onClick={revealed ? onMask : onReveal}
             className="-mr-1.5"

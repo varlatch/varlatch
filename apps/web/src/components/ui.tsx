@@ -635,4 +635,6 @@ export const table = {
   tr: "border-b border-bd last:border-b-0 transition-colors",
   trHover: "hover:bg-hover/60",
   td: "h-12 px-4 align-middle",
+  // Keeps a row's menu in reach on a phone, where the rest scrolls sideways.
+  pinned: "max-md:sticky max-md:right-0 max-md:bg-raised",
 };

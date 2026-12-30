@@ -188,7 +188,7 @@ export function ExportDialog({
               loading={busy}
               onClick={() => void download()}
             >
-              {includeSecrets ? "Reveal and download" : "Download"}
+              {includeSecrets ? "Download with secrets" : "Download"}
             </Button>
           </>
         )
@@ -231,12 +231,12 @@ export function ExportDialog({
             checked={includeSecrets}
             onChange={setIncludeSecrets}
             label={`Include ${plural(secrets.length, "secret")}`}
-            description="An audited disclosure, like revealing them on screen."
+            description="Recorded in the audit log, like showing them on screen."
           />
         )}
         {canReveal && includeSecrets && !notWritten && (
           <Callout tone="warn" icon={<ShieldAlert size={15} />} title="This is an audited disclosure">
-            The secret values are revealed to this browser and written into the file. The disclosure is recorded in the
+            The secret values are sent to this browser and written into the file. The disclosure is recorded in the
             audit log; deleting the file does not undo it. A secret that no .env line carries safely is still revealed,
             but left out of the file; the dialog names it after the download.
           </Callout>

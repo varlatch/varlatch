@@ -34,7 +34,7 @@ export const ROLE_ACCESS: Record<OrgRole, { short: string; long: string }> = {
   admin: { short: "Everything in the organization", long: "Admins can do every organization action, but network requirements still apply." },
   member: {
     short: "Member defaults",
-    long: "Development: read, write and reveal. Staging: read and reveal. Production: item names only; anything more needs a grant.",
+    long: "Development: read, write and show secrets. Staging: read and show secrets. Production: item names only; anything more needs a grant.",
   },
   viewer: {
     short: "Viewer defaults",
@@ -229,7 +229,7 @@ export function RemoveMemberDialog({
       }
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" data-autofocus onClick={onClose}>
             Cancel
           </Button>
           <Button

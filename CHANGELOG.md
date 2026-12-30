@@ -7,6 +7,26 @@ fixes.
 
 ## Unreleased
 
+### Changed
+
+- **Show, not Reveal.** The dashboard's buttons, menus and activity log now say
+  "show" and "viewed" where they said "reveal". The permission is still
+  `secret.reveal`, and each time is still recorded.
+- A confirmation that deletes or revokes something starts on **Cancel**, so
+  pressing Enter by accident no longer confirms it.
+- A default from the contract also shows for optional items, which it already
+  applied to.
+
+### Fixed
+
+- The dashboard no longer says that you lack access when the server only asked
+  you to wait (too many requests).
+- An environment without a contract no longer says "valid".
+- Viewers no longer see a loading bar that never ends on the Projects page.
+- An item's history describes OAuth connections and entry links in words.
+- On a phone: the GitHub App card, terminal sessions and "Move an app in" are
+  readable, and each person's menu under Access is in reach.
+
 ## 0.72.0 (2026-12-30)
 
 A new page, Your machines, shows which of your machines can ask you for more time,

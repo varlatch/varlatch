@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ShieldCheck } from "lucide-react";
 import type { ImportAllowance, PlatformConnection, Project, SyncMove, Tier } from "@varlatch/protocol";
 import { VarlatchApiError } from "@varlatch/sdk";
+import { isPermissionDenied } from "../../lib/apiError";
 import { useSession } from "../../lib/session";
 import { useViewScope } from "../../lib/orgView";
 import { Dialog } from "../../components/Dialog";
@@ -229,7 +230,7 @@ export function ImportAllowanceDialog({
           tierHint="Decides who can read the values. Creating the allowance needs what an admin's move needs on an environment of this tier; the server checks it."
         />
         <Callout tone="info" icon={<ShieldCheck size={15} />} title="You approve with your passkey" data-testid="import-allowance-approval-note">
-          The approval lists who could reveal the moved Secrets, who could use them in runs or through a broker, and who could manage the
+          The approval lists who could see the moved Secrets, who could use them in runs or through a broker, and who could manage the
           integration the move leaves pushing to the application, as the project's grants stand now. If more people could reach them by the
           time the member plans, the move is refused and needs a new allowance. The allowance expires after 30 days.
         </Callout>
@@ -263,7 +264,7 @@ function useMounted() {
 
 /** A refused allowance in words: who may create one, and what for. */
 export function allowanceFailure(err: unknown, tier: Tier | undefined): string {
-  if (err instanceof VarlatchApiError && err.code === "PERMISSION_DENIED") {
+  if (isPermissionDenied(err)) {
     const reason = err.details?.reason;
     if (reason === "admin-only") return "Only an organization admin can create an import allowance, whatever their grants.";
     if (reason === "dashboard-only") return "An import allowance can only be created from a dashboard session, with your passkey.";

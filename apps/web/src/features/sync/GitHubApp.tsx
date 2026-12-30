@@ -182,7 +182,7 @@ export function GitHubAppPanel({
     <section className="mb-6 rounded-xl border border-bd bg-raised" data-testid="github-app-panel">
       <div className="flex flex-wrap items-start gap-3.5 px-5 py-4">
         <PlatformTile platform="github-actions" size="lg" />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[min(100%,16rem)] flex-1">
           <h2 className="text-[15px] font-semibold text-fg">GitHub App</h2>
           {current ? (
             <p className="mt-0.5 text-[13px] text-muted" data-testid="github-app-summary">
@@ -205,7 +205,7 @@ export function GitHubAppPanel({
           )}
         </div>
         {current ? (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" icon={<Plus size={14} />} onClick={() => setDialog("connect")} data-testid="github-app-connect">
               Connect an installation
             </Button>
@@ -230,7 +230,7 @@ export function GitHubAppPanel({
             </Menu>
           </div>
         ) : (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="primary" onClick={() => setDialog("register")} data-testid="github-app-register">
               Register an App
             </Button>

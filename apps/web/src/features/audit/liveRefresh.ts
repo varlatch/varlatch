@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useCallback, useEffect, useRef } from "react";
 import { hashKey, useQueryClient, type QueryKey } from "@tanstack/react-query";
-import { VarlatchApiError } from "@varlatch/sdk";
 import { useMeSignal, useMirrorSignal } from "../../lib/realtime";
-
-/** True when the server refused a read for lack of permission. */
-export function isPermissionDenied(err: unknown): boolean {
-  return err instanceof VarlatchApiError && (err.status === 403 || err.code === "PERMISSION_DENIED");
-}
 
 /** How long after a failed audit read the next automatic read waits. */
 export const AUDIT_BACKOFF_MS = 30_000;

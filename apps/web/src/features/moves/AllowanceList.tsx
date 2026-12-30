@@ -218,7 +218,7 @@ export function AudienceTable({
       <thead>
         <tr className="text-left text-muted">
           <th className="py-1 font-medium">Who</th>
-          <th className="py-1 font-medium">Reveal</th>
+          <th className="py-1 font-medium">See</th>
           <th className="py-1 font-medium">Use</th>
           <th className="py-1 font-medium">Manage the integration</th>
         </tr>

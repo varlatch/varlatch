@@ -227,19 +227,19 @@ export function EditorPage() {
   const reveal = useCallback(
     async (request: string[] | "all", seeds = false) => {
       if (tailnetOnly) {
-        toast.info(`Not revealed in ${envName}`, { description: TAILNET_ONLY_GUIDANCE });
+        toast.info(`Not shown in ${envName}`, { description: TAILNET_ONLY_GUIDANCE });
         return;
       }
       setBusy((b) => ({ ...b, reveal: true }));
       try {
         const result = await disclosure.reveal(envName, request, seeds);
         if (result.withheld.length > 0) {
-          toast.error(`Not revealed: ${result.withheld.join(", ")}`, {
-            description: "Your access does not include revealing these secrets.",
+          toast.error(`Not shown: ${result.withheld.join(", ")}`, {
+            description: "Your access does not include seeing these secrets.",
           });
         }
       } catch (err) {
-        toast.error("Could not reveal", { description: errorMessage(err) });
+        toast.error("Could not show the secrets", { description: errorMessage(err) });
       } finally {
         setBusy((b) => ({ ...b, reveal: false }));
       }
@@ -492,9 +492,9 @@ export function EditorPage() {
               data-testid="reveal-all"
               loading={busy.reveal}
               onClick={() => void reveal("all")}
-              title="Requests every secret you may reveal here. Recorded in the audit log."
+              title="Requests every secret you may see here. Recorded in the audit log."
             >
-              Reveal all secrets <span className="text-xs text-muted">audited</span>
+              Show all secrets <span className="text-xs text-muted">audited</span>
             </Button>
           )}
       </div>
@@ -890,7 +890,7 @@ function ValueRow({
           {canReveal && sensitive && server && !draft && !tailnetOnly && !server.oauth && (!server.totp || disclosed) && (
             <IconButton
               size="sm"
-              label={disclosed ? "Hide" : isDisclosed ? "Show again" : "Reveal (audited)"}
+              label={disclosed ? "Hide" : isDisclosed ? "Show again" : "Show (audited)"}
               data-testid={`eye-${name}`}
               onClick={onEye}
             >
@@ -902,7 +902,7 @@ function ValueRow({
             <>
               <IconButton
                 size="sm"
-                label={sensitive && server ? "Overwrite (no reveal needed)" : "Edit"}
+                label={sensitive && server ? "Overwrite without showing it" : "Edit"}
                 data-testid={`edit-${name}`}
                 onClick={onEdit}
               >

@@ -297,7 +297,7 @@ function ConfirmDialog({ options, onDone }: { options: ConfirmOptions; onDone: (
       description={options.description}
       footer={
         <>
-          <Button variant="secondary" onClick={() => onDone(false)} data-testid="confirm-cancel">
+          <Button variant="secondary" onClick={() => onDone(false)} data-autofocus={danger && !options.typeToConfirm ? "" : undefined} data-testid="confirm-cancel">
             {options.cancelLabel ?? "Cancel"}
           </Button>
           <Button

@@ -2,8 +2,8 @@
 import React from "react";
 import { ShieldAlert } from "lucide-react";
 import type { Tier } from "@varlatch/protocol";
-import { VarlatchApiError } from "@varlatch/sdk";
 import { Callout, Spinner } from "../../components/ui";
+import { isPermissionDenied } from "../../lib/apiError";
 import { CenteredCard } from "../../shell/AuthScreens";
 import { BrandMark } from "../../shell/BrandMark";
 import { approvalOutcomeMessage } from "../security-controls/approval";
@@ -33,7 +33,7 @@ export const MEMBERS: Record<Tier, string> = {
 export function message(err: unknown): string {
   const outcome = approvalOutcomeMessage(err);
   if (outcome) return outcome;
-  if (err instanceof VarlatchApiError && err.code === "PERMISSION_DENIED" && !err.details?.reason) {
+  if (isPermissionDenied(err) && !err.details?.reason) {
     return "Only an admin of this organization can connect an app to it. Nothing changed.";
   }
   return err instanceof Error ? err.message : String(err);

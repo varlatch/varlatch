@@ -311,7 +311,7 @@ describe("the move model", () => {
       allowance({ id: "c", expiresAt: inDays(5) }),
     ];
     expect(sortAllowances(items).map((a) => a.id)).toEqual(["c", "b", "a"]);
-    expect(audienceSummary(audience())).toBe("2 could reveal, 3 could use, 1 could manage its integration, 1 of them only while a tailnet requirement holds");
+    expect(audienceSummary(audience())).toBe("2 could see them, 3 could use, 1 could manage its integration, 1 of them only while a tailnet requirement holds");
   });
 });
 
@@ -348,7 +348,7 @@ describe("Move an app in, on the project", () => {
     expect(all("new-import-allowance")).toHaveLength(1);
     expect(all("plan-with-sia_1")).toEqual([]);
     expect(all("revoke-allowance-sia_1")).toHaveLength(1);
-    expect(text(one("allowance-audience-sia_1"))).toMatch(/2 could reveal/);
+    expect(text(one("allowance-audience-sia_1"))).toMatch(/2 could see them/);
   });
 
   it("offers someone with the admin permissions but not the admin role the plan, not new allowances", async () => {
@@ -387,7 +387,7 @@ describe("Move an app in, on the project", () => {
     });
     await mount(moves(null));
     await click("plan-with-sia_1");
-    expect(text(one("member-plan-error"))).toMatch(/more people or machines could reveal, use or sync/);
+    expect(text(one("member-plan-error"))).toMatch(/more people or machines could see, use or sync/);
     expect(text(one("member-plan-error"))).toMatch(/Ask an admin for a new allowance/);
   });
 

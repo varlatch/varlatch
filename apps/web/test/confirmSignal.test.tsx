@@ -42,6 +42,29 @@ afterEach(async () => {
   root = undefined;
 });
 
+describe("where a confirmation starts", () => {
+  const startsOnCancel = () =>
+    root!.root.findAll((n) => n.type === "button" && n.props["data-testid"] === "confirm-cancel" && n.props["data-autofocus"] !== undefined).length === 1;
+  const show = async (options: Parameters<typeof ask>[0]) => {
+    await mount();
+    await act(async () => void ask(options));
+    expect(open()).toBe(true);
+  };
+
+  it("is Cancel when it destroys something, so Enter alone does not", async () => {
+    await show({ title: "Revoke?", tone: "danger" });
+    expect(startsOnCancel()).toBe(true);
+  });
+
+  it("is the field when a name must be typed, and the action otherwise", async () => {
+    await show({ title: "Delete?", tone: "danger", typeToConfirm: "api" });
+    expect(startsOnCancel()).toBe(false);
+    await act(async () => root!.unmount());
+    await show({ title: "Send?" });
+    expect(startsOnCancel()).toBe(false);
+  });
+});
+
 describe("a confirmation with a signal", () => {
   it("closes and answers cancelled when the signal is aborted", async () => {
     await mount();

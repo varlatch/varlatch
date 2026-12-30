@@ -120,6 +120,14 @@ afterEach(() => {
 });
 
 describe("audit page after a failed read", () => {
+  it("does not say the person lacks access when the server asked to wait", async () => {
+    fake.api.listAuditEvents!.mockRejectedValue(apiError(429, "PERMISSION_DENIED"));
+    await mount();
+    await advance(AUDIT_BACKOFF_MS);
+    expect(byTestId("audit-denied")).toHaveLength(0);
+    expect(byTestId("audit-error")).toHaveLength(1);
+  });
+
   it("shows a stable refusal and collapses change signals into one read per backoff", async () => {
     fake.api.listAuditEvents!.mockRejectedValue(denied());
     await mount();

@@ -357,7 +357,7 @@ export function TargetCard({
         </div>
       </div>
       {target.lastDrift && (
-        <p data-testid={`target-drift-${target.id}`} className="mt-2 text-xs text-muted">
+        <p data-testid={`target-drift-${target.id}`} className={cn("pb-3 text-xs text-muted", compact ? "px-4" : "px-5")}>
           <span className="font-medium text-warn">Drift detected {formatDate(target.lastDrift.at)}:</span>{" "}
           {target.lastDrift.count === 1 ? "1 name" : `${target.lastDrift.count} names`} differed from what Varlatch last
           wrote:{" "}

@@ -27,7 +27,8 @@ import {
 } from "./parts";
 import { useAuditNames } from "./useAuditNames";
 import { AuditDetail } from "./AuditDetail";
-import { isPermissionDenied, useAuditReads } from "./liveRefresh";
+import { isPermissionDenied } from "../../lib/apiError";
+import { useAuditReads } from "./liveRefresh";
 
 /**
  * The audit timeline: plain-English events grouped by day, newest first,
