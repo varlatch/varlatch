@@ -43,12 +43,6 @@ func (wd *world) known(org string) string {
 
 func TestAStoredConnectionsCheckKeepsTheName(t *testing.T) {
 	wd, f, connectionID := newMoveWorld(t, richEnvs)
-	ctx := context.Background()
-	other, err := orgs.Create(ctx, wd.w, envelope.GenerateKey(), "idn_a", "beta", "Beta")
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	// A credential and an instance typed into the form prove nothing about
 	// the Organization's own destination.
 	f.call("typed")
@@ -63,17 +57,17 @@ func TestAStoredConnectionsCheckKeepsTheName(t *testing.T) {
 	if got := wd.known(wd.org.ID); got != "storefront" {
 		t.Fatalf("known as %q", got)
 	}
-	// Coolify's new name replaces it; a name that is no visible text does not.
+	// Coolify's new name replaces it, and a name with nothing to see takes
+	// the old one away: it is no longer the application's.
 	f.call("shop")
-	wd.check(t, syncs.CredentialInput{ConnectionID: connectionID})
-	f.call("\u202eevil")
 	wd.check(t, syncs.CredentialInput{ConnectionID: connectionID})
 	if got := wd.known(wd.org.ID); got != "shop" {
 		t.Fatalf("known as %q after a rename", got)
 	}
-	// The same instance and application in another Organization: unknown.
-	if got := wd.known(other.ID); got != "" {
-		t.Fatalf("the other Organization reads %q", got)
+	f.call("\u3164")
+	wd.check(t, syncs.CredentialInput{ConnectionID: connectionID})
+	if got := wd.known(wd.org.ID); got != "" {
+		t.Fatalf("still known as %q", got)
 	}
 }
 
@@ -185,9 +179,20 @@ func TestAnAllowanceSaysTheName(t *testing.T) {
 	if v := read(); v != nil {
 		t.Fatalf("named %v before it was read", v)
 	}
+	// Another Organization that uses the same instance knows the same
+	// application by its own reads: its name is not this one's.
 	f.call("storefront")
 	wd.check(t, syncs.CredentialInput{ConnectionID: connectionID})
+	other, err := orgs.Create(context.Background(), wd.w, envelope.GenerateKey(), "idn_a", "beta", "Beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wd.exec(`INSERT INTO sync_destination_names SELECT ?, canonical_destination, 'theirs', seen_at + 1 FROM sync_destination_names`, other.ID)
 	if v := read(); v != "storefront" {
 		t.Fatalf("named %v", v)
+	}
+	wd.exec(`DELETE FROM sync_destination_names WHERE organization_id = ?`, wd.org.ID)
+	if v := read(); v != nil {
+		t.Fatalf("named %v by another Organization", v)
 	}
 }

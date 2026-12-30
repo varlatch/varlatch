@@ -17,12 +17,31 @@ import (
 // it, so an integration shows the application's name and not only its UUID.
 // For display alone: nothing is decided or bound by a name.
 
-// rememberNames keeps names, which hold no empty one.
+// rememberNames keeps what a read answered for each destination: its name,
+// or none ("") for one that had a name before and now has none to show, so
+// an old name never outlives the read that disproved it.
 func rememberNames(ctx context.Context, tx *storage.Tx, organizationID string, names map[string]string, now int64) error {
-	if len(names) == 0 {
+	named, nameless := map[string]string{}, []string{}
+	for destination, name := range names {
+		if name == "" {
+			nameless = append(nameless, destination)
+		} else {
+			named[destination] = name
+		}
+	}
+	if len(nameless) > 0 {
+		list, err := json.Marshal(nameless)
+		if err != nil {
+			return err
+		}
+		if err := query.New(tx).ForgetDestinationNames(ctx, query.ForgetDestinationNamesParams{OrganizationID: organizationID, Destinations: string(list)}); err != nil {
+			return err
+		}
+	}
+	if len(named) == 0 {
 		return nil
 	}
-	text, err := json.Marshal(names)
+	text, err := json.Marshal(named)
 	if err != nil {
 		return err
 	}

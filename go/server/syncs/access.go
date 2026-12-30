@@ -292,9 +292,9 @@ type called[T any] struct {
 
 // Check is checkConnectionAccess (ADR-0031, amendment 2026-10-09): does a
 // credential reach its base identity, and the destination when one is
-// named? Nothing is stored but an expiry the platform reports for a stored
-// credential, no Value is read, and no platform text comes back; the
-// outcome is audited.
+// named? For a stored credential, an expiry the platform reports and the
+// name it gives the destination are stored, and nothing else; no Value is
+// read, and no platform text comes back; the outcome is audited.
 func (s *Service) Check(ctx context.Context, req Request, org authz.Organization, in CredentialInput, destination jsvalue.Object) (jsvalue.Object, []auth.PendingReport, error) {
 	actor := req.Principal.Identity.ID
 	if err := write.RefuseIfDeleting(ctx, s.store().Reader(), org.ID); err != nil {
@@ -356,7 +356,7 @@ func (s *Service) Check(ctx context.Context, req Request, org authz.Organization
 			check := got.answer
 			// Only through a Connection of the Organization: a check of a
 			// supplied base identity says nothing of a Target's destination.
-			if c.connectionID != "" && dest != nil && check.DestinationName != "" {
+			if c.connectionID != "" && dest != nil && check.Status == vsync.StatusOK && c.adapter.Platform() == vsync.Coolify {
 				canonical := vsync.CanonicalDestinationIdentity(c.adapter.Platform(), c.baseIdentity, dest.Key)
 				if err := rememberNames(ctx, tx, org.ID, map[string]string{canonical: check.DestinationName}, now); err != nil {
 					return nil, err
@@ -486,8 +486,13 @@ func (s *Service) Destinations(ctx context.Context, req Request, org authz.Organ
 				if err != nil {
 					continue
 				}
-				// A repository's name is its destination already.
-				if name := vsync.DestinationName(it.Label); c.adapter.Platform() == vsync.Coolify && name != "" && name != it.Destination[0].Value {
+				// A repository's name is its destination already, and an
+				// application without one is listed by its UUID.
+				if c.adapter.Platform() == vsync.Coolify {
+					name := vsync.DestinationName(it.Label)
+					if name == it.Destination[0].Value {
+						name = ""
+					}
 					names[vsync.CanonicalDestinationIdentity(c.adapter.Platform(), c.baseIdentity, to.Key)] = name
 				}
 				dest := jsvalue.Object{}

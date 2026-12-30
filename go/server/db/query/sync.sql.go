@@ -979,6 +979,21 @@ func (q *Queries) FenceTargetCycle(ctx context.Context, id string) error {
 	return err
 }
 
+const forgetDestinationNames = `-- name: ForgetDestinationNames :exec
+DELETE FROM sync_destination_names
+WHERE organization_id = ?1 AND canonical_destination IN (SELECT value FROM json_each(?2))
+`
+
+type ForgetDestinationNamesParams struct {
+	OrganizationID string
+	Destinations   interface{}
+}
+
+func (q *Queries) ForgetDestinationNames(ctx context.Context, arg ForgetDestinationNamesParams) error {
+	_, err := q.db.ExecContext(ctx, forgetDestinationNames, arg.OrganizationID, arg.Destinations)
+	return err
+}
+
 const guardedFailureCount = `-- name: GuardedFailureCount :one
 SELECT failure_count FROM sync_targets WHERE id = ? AND revoked_at IS NULL AND generation = ?
 `

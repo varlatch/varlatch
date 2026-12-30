@@ -22,8 +22,9 @@ func TestDestinationNameIsOneVisibleLine(t *testing.T) {
 		{strings.Repeat("é", 100), strings.Repeat("é", 100)},
 		{strings.Repeat("é", 101), strings.Repeat("é", 99) + "…"},
 		{"", ""}, {"   ", ""}, {nil, ""}, {4.0, ""},
-		{"web\x00", ""}, {"web\x1b[31m", ""},
-		{"web\u202egnp", ""}, {"we\u200bb", ""}, {"web\xff", ""},
+		{"web\x00", "web"}, {"web\x1b[31m", "web[31m"}, {"web\u202egnp", "webgnp"}, {"we\u200bb", "web"},
+		{"👨\u200d💻 production", "👨💻 production"}, {"❤\ufe0f shop", "❤ shop"},
+		{"\u3164", ""}, {"\u115f \u034f\u2800", ""}, {"a \u3164 b", "a b"}, {"web\U000e0100", "web"}, {"web\xff", ""},
 	} {
 		if got := DestinationName(c.in); got != c.want {
 			t.Errorf("%q: %q, want %q", c.in, got, c.want)

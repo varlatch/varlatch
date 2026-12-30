@@ -552,7 +552,8 @@ listing, or the plan of a move reads its name through one of the
 organization's connections, Varlatch keeps that name for the organization
 and gives it beside the UUID: `destinationName` on an integration,
 `applicationName` on a move and an import allowance. An approval to move an
-app in shows both. No request is made only for a name, so one changed in
+app in, or to create or repoint an integration, shows both. No request is made only for a name, so one changed in
 Coolify shows after the next of those reads. The name is for reading only:
-the UUID decides where values go and what an approval covers. A name with
-characters that cannot be seen is not kept.
+the UUID decides where values go and what an approval covers. Characters
+that cannot be seen are left out of it. Names are kept until the
+organization is deleted, also after a connection is revoked.

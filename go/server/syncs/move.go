@@ -281,10 +281,8 @@ func (s *Service) PlanMove(ctx context.Context, req Request, org authz.Organizat
 				_, err := ev.read(ctx, tx, "", got.read, got.failed)
 				return moveOutcome{failed: got.failed}, err
 			}
-			if got.read.Name != "" {
-				if err := rememberNames(ctx, tx, org.ID, map[string]string{canonical: got.read.Name}, s.now().UnixMicro()); err != nil {
-					return moveOutcome{}, err
-				}
+			if err := rememberNames(ctx, tx, org.ID, map[string]string{canonical: got.read.Name}, s.now().UnixMicro()); err != nil {
+				return moveOutcome{}, err
 			}
 			project, err := q.LiveProject(ctx, query.LiveProjectParams{OrganizationID: org.ID, SlugOrID: in.ProjectID})
 			if err != nil {

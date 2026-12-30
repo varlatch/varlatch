@@ -14,7 +14,7 @@ fixes.
 
 ### Added
 
-- **Names of Coolify applications.** Varlatch keeps what Coolify calls an
+- **Names of Coolify applications, in the API and in approvals.** Varlatch keeps what Coolify calls an
   application or service when it reads it through one of your connections, and
   gives the name beside the UUID: `destinationName` on an integration,
   `applicationName` on a move and an import allowance. No extra request is made
@@ -23,8 +23,8 @@ fixes.
 
 ### Changed
 
-- **Approving a move into Varlatch** shows the application's name before its UUID,
-  and says that an integration keeps sending the values until someone stops it.
+- **Approving a move into Varlatch, or an integration's new destination,** shows the
+  application's name before its UUID. The approval of a move also says that an integration keeps sending the values until someone stops it.
 
 ## 0.72.0 (2026-12-30)
 

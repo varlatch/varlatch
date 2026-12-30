@@ -2798,7 +2798,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read-only access check (ADR-0031, amendment 2026-10-09): does a credential reach the base identity, and the destination when one is named? Either a new credential (platform, baseIdentity, credential) or a Connection's stored one (connectionId), optionally replaced by a candidate credential. Nothing is stored or pushed; the outcome is audited. A completed check answers 200 whatever the platform said. */
+        /** Read-only access check (ADR-0031, amendment 2026-10-09): does a credential reach the base identity, and the destination when one is named? Either a new credential (platform, baseIdentity, credential) or a Connection's stored one (connectionId), optionally replaced by a candidate credential. Nothing is pushed, and nothing is stored but, through a Connection, an expiry the platform reports and the name Coolify gives the destination; the outcome is audited. A completed check answers 200 whatever the platform said. */
         post: operations["checkPlatformAccess"];
         delete?: never;
         options?: never;

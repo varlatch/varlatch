@@ -660,6 +660,10 @@ INSERT INTO sync_destination_names (organization_id, canonical_destination, name
 SELECT sqlc.arg(organization_id), n.key, n.value, sqlc.arg(now) FROM json_each(sqlc.arg(names)) n WHERE true
 ON CONFLICT (organization_id, canonical_destination) DO UPDATE SET name = excluded.name, seen_at = excluded.seen_at;
 
+-- name: ForgetDestinationNames :exec
+DELETE FROM sync_destination_names
+WHERE organization_id = sqlc.arg(organization_id) AND canonical_destination IN (SELECT value FROM json_each(sqlc.arg(destinations)));
+
 -- name: DestinationNames :many
 SELECT canonical_destination, name FROM sync_destination_names
 WHERE organization_id = sqlc.arg(organization_id) AND canonical_destination IN (SELECT value FROM json_each(sqlc.arg(destinations)));
