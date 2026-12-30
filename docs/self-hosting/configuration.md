@@ -307,7 +307,7 @@ credential file never stops `varlatchd` from starting; `sudo varlatch
 admin watcher status` says what is wrong, and whether the server is being
 watched: not known until the watcher service first accepts a heartbeat,
 and not watched once 15 minutes pass without one.
-`varlatch doctor` and the dashboard (Installation, Watcher) show the
+`varlatch doctor` and the dashboard (Server, Watcher) show the
 same, read-only. [The offline watcher](../operations/watcher.md) says what
 it does and does not do, how to pair, and each state.
 

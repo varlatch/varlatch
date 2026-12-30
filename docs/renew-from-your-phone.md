@@ -43,7 +43,7 @@ service credentials, CI/OIDC logins, or tokens imported with
     from that link starts trusted. See
     [Your passkeys](reference/passkeys-and-sessions.md#your-passkeys).
 - **Allowed on the installation.** An Installation Admin manages remote renewal
-  in the dashboard under **Installation → Remote renewal**:
+  in the dashboard under **Server → Phone approvals**:
   - **On this installation:** **Allowed** (default) or **Blocked**. Even when
     allowed, remote renewal is **off by default for every machine** until you
     turn it on yourself. Setting it to **Blocked** stops new enrollments, new
@@ -115,7 +115,7 @@ machine that enrolled two keys: sign in there again.
   inside `varlatch run --agent-safe`. Turn remote renewal on outside the agent
   run.
 - **Remote renewal is blocked on the installation:** ask an Installation Admin
-  to set **Installation → Remote renewal** to **Allowed**.
+  to set **Server → Phone approvals** to **Allowed**.
 - **Remote renewal was already turned off for this session** (from **0.59.0**,
   once the CLI knows about the turn-off): once off, it stays off until you sign
   in again (see below). On 0.58.0, or before the CLI has heard about a
@@ -523,7 +523,7 @@ at the machine (`varlatch login`), then run
 `varlatch session remote-renewal enable`.
 
 **"Remote renewal is blocked on this installation".**
-An Installation Admin set **Installation → Remote renewal** to **Blocked**. Ask
+An Installation Admin set **Server → Phone approvals** to **Blocked**. Ask
 an Installation Admin to allow it.
 
 **"The server did not accept this machine's proof" (clock skew).**

@@ -125,7 +125,7 @@ async function credentialOf(token) {
 }
 const revokedOnPage = (id, timeout) =>
   page
-    .waitForFunction((x) => document.querySelector(`[data-credential="${x}"]`)?.textContent.includes("revoked"), id, { timeout })
+    .waitForFunction((x) => document.querySelector(`[data-credential="${x}"]`)?.textContent.includes("signed out"), id, { timeout })
     .then(
       () => true,
       () => false,

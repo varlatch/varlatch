@@ -170,7 +170,7 @@ refused but a name did not resolve.
 destinations", with warnings for entries that open host-only ranges or add
 nothing.
 
-In the dashboard, **Installation, Outbound** shows the same for Installation
+In the dashboard, **Server, Network** shows the same for Installation
 Admins: the allow list as varlatchd read it at startup, the same warnings,
 every refused destination by Organization (kind, name, host and reason), and
 the suggested line. It is read-only: change the allow list on the host. It

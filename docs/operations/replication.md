@@ -66,7 +66,7 @@ To stop, run `sudo varlatch admin replication disable`.
 
 ## Check it
 
-- **The dashboard:** Installation, Backups shows a Replication card once it
+- **The dashboard:** Server, Backups shows a Replication card once it
   is on, with the last confirmed upload and what is waiting to be sent.
 - **`varlatch doctor`** has a replication line that says what is wrong and
   what to do.

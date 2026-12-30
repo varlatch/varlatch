@@ -122,7 +122,7 @@ Trust state appears in four places:
 
 - `docker exec <container> launcher status` (`trust:` line, or `trust` in `--json`)
 - `docker exec <container> varlatchd admin doctor` (`launcher.trust` check)
-- the dashboard Updates tab (**Trust root** in **This installation**, and the
+- the dashboard Updates tab (**Trust root** in **Your version**, and the
   `launcher` pre-flight check)
 - `GET /v1/installation/release` (`launcher.trustState`)
 

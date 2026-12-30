@@ -45,7 +45,7 @@ export function BackupsTab({ data, showReplica }: { data: InstallationBackups; s
                   ))}
                 </ul>
               ) : (
-                <p className="mt-1 text-[13px] text-muted">{health.latest ? health.detail : "If this server is lost now, everything in it is lost too."}</p>
+                <p className="mt-1 text-[13px] text-muted">{health.latest ? health.detail : "Varlatch has no record of a backup here. Make one now, so that losing this server doesn't lose what is in it."}</p>
               )}
             </div>
           </div>
@@ -68,14 +68,14 @@ export function BackupsTab({ data, showReplica }: { data: InstallationBackups; s
         <Task
           id="keys"
           title="Keep your two keys somewhere else"
-          line="A backup can't be opened without the root key and the backup key. Varlatch can't see whether you have copies away from this server."
+          line="A backup can't be opened without the root key and the backup key. Keep old keys too, for as long as you keep backups made with them."
         >
           <p>
             Setup showed both keys once. On a server that <span className="font-mono">varlatch setup</span> made, unless they were encrypted with the machine, this shows them again. Put copies in a password manager or a safe, the two apart from each other, and never next to the backups.
           </p>
           <CodeBlock lines={["sudo cat /etc/varlatch/root-kek", "sudo cat /etc/varlatch/backup-key"]} data-testid="backup-key-lines" />
           <p className="text-muted">
-            After you replace a key, keep the old one for as long as you keep backups made with it. <Docs href={DOCS_KEYS_URL}>More about the keys</Docs>
+            Varlatch can't see whether you have copies away from this server. <Docs href={DOCS_KEYS_URL}>More about the keys</Docs>
           </p>
         </Task>
         <Task

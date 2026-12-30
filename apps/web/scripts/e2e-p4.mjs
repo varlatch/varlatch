@@ -455,7 +455,7 @@ check("p4.disposable-credential-identified", "disposable credential identified",
 await page.waitForSelector(`[data-credential="${disposable.id}"]`, { timeout: 10000 });
 check(
   "p4.disposable-credential-listed-active", "disposable credential listed as active",
-  !(await page.textContent(`[data-credential="${disposable.id}"]`)).includes("revoked"),
+  !(await page.textContent(`[data-credential="${disposable.id}"]`)).includes("signed out"),
 );
 const revokeRes = await fetch(`${base}/v1/me/credentials/${disposable.id}`, {
   method: "DELETE",
@@ -463,7 +463,7 @@ const revokeRes = await fetch(`${base}/v1/me/credentials/${disposable.id}`, {
 });
 check("p4.credential-revoked-via-api", "credential revoked via the API", revokeRes.status === 204, `status ${revokeRes.status}`);
 await page.waitForFunction(
-  (id) => document.querySelector(`[data-credential="${id}"]`)?.textContent.includes("revoked"),
+  (id) => document.querySelector(`[data-credential="${id}"]`)?.textContent.includes("signed out"),
   disposable.id,
   { timeout: 20000 },
 );

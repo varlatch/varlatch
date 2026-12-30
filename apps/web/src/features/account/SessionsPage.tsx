@@ -106,7 +106,7 @@ export function SessionsPage() {
     },
   });
 
-  const items = (creds.data?.items ?? []) as OwnCredential[];
+  const items = ((creds.isError ? undefined : creds.data?.items) ?? []) as OwnCredential[];
   const current = items.find((c) => c.current);
   const others = items.filter((c) => !c.current);
   const live = (c: OwnCredential) => !c.revokedAt && !c.remoteRenewal?.supersededAt && (!c.expiresAt || new Date(c.expiresAt).getTime() > now);
@@ -153,11 +153,25 @@ export function SessionsPage() {
     }
     const ok = await confirm({
       title: c.kind === "browser" ? "End this browser sign-in?" : `Sign out ${label(c)}?`,
-      description: c.kind === "browser" ? "If a tab still uses it, that tab asks the server for a new one." : "Commands there stop working at once, until you sign in there again.",
+      description:
+        c.kind === "browser"
+          ? "If it is another browser or device, that one is signed out and needs your passkey again. If it is an earlier tab of this browser, you stay signed in here."
+          : c.kind === "cli"
+            ? "Commands there stop working at once, until you sign in there again."
+            : "Whatever uses it stops working at once, and needs a new one.",
       confirmLabel: c.kind === "browser" ? "End it" : "Sign out",
       tone: "danger",
     });
     if (ok) revoke.mutate([c.id]);
+  };
+  const endBrowsers = async () => {
+    const ok = await confirm({
+      title: browsers.length === 1 ? "End this browser sign-in?" : `End these ${browsers.length} browser sign-ins?`,
+      description: "Your other browsers and devices among them are signed out and need your passkey again. This browser stays signed in.",
+      confirmLabel: browsers.length === 1 ? "End it" : "End all",
+      tone: "danger",
+    });
+    if (ok) revoke.mutate(browsers.map((c) => c.id));
   };
   const turnOffOne = async (c: OwnCredential) => {
     const ok = await confirm({
@@ -205,6 +219,13 @@ export function SessionsPage() {
           <div className="px-5 py-4">
             <Spinner />
           </div>
+        ) : creds.isError ? (
+          <div className="flex flex-wrap items-center gap-3 px-5 py-4 text-[13px]" role="alert" data-testid="credentials-error">
+            <span className="text-muted">Where you are signed in can't be shown: {errorMessage(creds.error)}</span>
+            <Button size="sm" variant="secondary" onClick={() => void creds.refetch()}>
+              Try again
+            </Button>
+          </div>
         ) : items.length === 0 ? (
           <p className="px-5 py-4 text-[13px] text-muted">Nowhere.</p>
         ) : (
@@ -228,7 +249,7 @@ export function SessionsPage() {
                       </span>
                     </span>
                   </button>
-                  <Button size="sm" variant="secondary" loading={revoke.isPending} onClick={() => revoke.mutate(browsers.map((c) => c.id))}>
+                  <Button size="sm" variant="secondary" loading={revoke.isPending} data-testid="end-browsers" onClick={() => void endBrowsers()}>
                     End all
                   </Button>
                 </div>

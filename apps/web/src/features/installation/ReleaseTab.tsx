@@ -40,7 +40,7 @@ import {
 } from "./releaseStatus";
 import { DeploymentChoice, type Deployment } from "./deployment";
 import { WebUpgrade } from "./WebUpgrade";
-import { isOver } from "./webUpgradeStatus";
+import { isOver, oneClickVersion } from "./webUpgradeStatus";
 
 /**
  * Updates, for Installation Admins (ADR-0049, ADR-0065 phase 1): the host's
@@ -52,6 +52,7 @@ import { isOver } from "./webUpgradeStatus";
  */
 export function ReleaseTab({ admin, checking, error }: { admin: boolean; checking: boolean; error: unknown }) {
   const release = useInstallationRelease(admin);
+  const canUpgrade = useCapability("installation.upgrade");
   const now = useNow();
   if (checking || release.isLoading) return <Skeleton className="h-48" />;
   if (!admin) {
@@ -74,7 +75,7 @@ export function ReleaseTab({ admin, checking, error }: { admin: boolean; checkin
   return (
     <div className="space-y-4">
       {lost && <NotAnswering error={release.error} />}
-      {release.data && <ReleaseReport release={release.data} now={now} oneClick={<WebUpgrade release={release.data} />} checkNow={<CheckNow />} />}
+      {release.data && <ReleaseReport release={release.data} now={now} oneClick={<WebUpgrade release={release.data} />} canUpgrade={canUpgrade} checkNow={<CheckNow />} />}
     </div>
   );
 }
@@ -119,11 +120,14 @@ export function ReleaseReport({
   release,
   now,
   oneClick,
+  canUpgrade = false,
   checkNow,
 }: {
   release: InstallationRelease;
   now: number;
   oneClick?: React.ReactNode;
+  /** The server takes upgrades from here (capability installation.upgrade). */
+  canUpgrade?: boolean;
   checkNow?: React.ReactNode;
 }) {
   const summary = releaseSummary(release, now);
@@ -245,7 +249,7 @@ export function ReleaseReport({
       })()}
 
       {latest && release.newer ? (
-        <UpgradeCard release={release} deployment={deployment} repo={repo} oneClick={oneClick} />
+        <UpgradeCard release={release} deployment={deployment} repo={repo} oneClick={oneClick} canUpgrade={canUpgrade} />
       ) : (
         isManagedContainer(release) && oneClick
       )}
@@ -306,12 +310,24 @@ export function ReleaseReport({
  * rollback-safety, the pre-flight checklist, the one click when it is
  * offered (oneClick, phase 2), and the exact commands for this installation.
  */
-function UpgradeCard({ release, deployment, repo, oneClick }: { release: InstallationRelease; deployment: Deployment; repo: string; oneClick?: React.ReactNode }) {
+function UpgradeCard({
+  release,
+  deployment,
+  repo,
+  oneClick,
+  canUpgrade,
+}: {
+  release: InstallationRelease;
+  deployment: Deployment;
+  repo: string;
+  oneClick?: React.ReactNode;
+  canUpgrade: boolean;
+}) {
   const offered = offeredRelease(release)!;
   const rollback = rollbackSentence(release);
   const guide = upgradeGuide(release, deployment);
-  // The button does it, once its helper or launcher answers: the commands are then the other way.
-  const clickable = release.preflight?.some((l) => (l.id === "helper" || l.id === "launcher") && l.status === "pass") ?? false;
+  // With a button to upgrade, the commands are the other way: folded away.
+  const clickable = canUpgrade && !release.readCredentialError && oneClickVersion(release) !== null;
   const managed = isManagedContainer(release);
   const noDest = managed && hasFailingBackupLine(release);
   const minLauncher = requiresNewerLauncher(release);
@@ -415,7 +431,7 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
           </Callout>
         )}
         {guide && (
-          <Fold title={clickable ? "Or run the commands yourself" : "How to upgrade"} startOpen={!clickable} data-testid="release-guide">
+          <Fold title={clickable ? "Or run the commands yourself" : "How to upgrade"} startOpen={!clickable || noDest} data-testid="release-guide">
             <Guide guide={guide} />
           </Fold>
         )}

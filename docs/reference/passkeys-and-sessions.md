@@ -145,7 +145,7 @@ It never contacts a server.
 
 `varlatch session remote-renewal disable` stops new requests for this
 machine's session (while the stored session is still valid; for an expired
-session still in its 24-hour grace window, use **Turn off remote renewal** in
+session still in its 24-hour grace window, use **Stop it asking** in
 the dashboard's Sessions list) and closes a waiting one on the server. From
 **0.59.0**, the machine remembers it: `status --json` says `disabled`, and
 `remote-renewal enable` and a new `session renew --remote` request refuse with
