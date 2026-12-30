@@ -15,7 +15,7 @@ import type { Environment, Project } from "@varlatch/protocol";
 const fake = vi.hoisted(() => ({
   api: {} as Record<string, ReturnType<typeof vi.fn>>,
   capabilities: [] as string[],
-  toastErrors: [] as { title: string; description?: string }[],
+  toastErrors: [] as { title: string; description?: string; action?: { onClick: () => void } }[],
   toastSuccesses: [] as string[],
   confirmResult: false,
   phone: false,
@@ -79,7 +79,7 @@ vi.mock("../src/shell/Shell", () => ({
 vi.mock("../src/components/Toast", () => ({
   useToast: () => ({
     success: (title: string) => fake.toastSuccesses.push(title),
-    error: (title: string, opts?: { description?: string }) => fake.toastErrors.push({ title, description: opts?.description }),
+    error: (title: string, opts?: { description?: string; action?: { onClick: () => void } }) => fake.toastErrors.push({ title, ...opts }),
     info: () => {},
     undo: () => {},
   }),
@@ -1060,9 +1060,10 @@ describe("filling in what is missing", () => {
     await act(async () => field("add-value").props.onChange({ target: { value: "dev-secret" } }));
     await act(async () => all("pick-production")[0]!.props.onClick());
     expect(target()).toBe("development");
-    await act(async () => field("add-value").props.onChange({ target: { value: "" } }));
-    await act(async () => all("pick-development")[0]!.props.onClick());
-    await act(async () => all("pick-production")[0]!.props.onClick());
+    // Added there, the next one is for the environment on screen.
+    await act(async () => field("add-name").props.onChange({ target: { value: "DEV_ONLY" } }));
+    const form = root.root.find((n) => n.type === "form" && n.findAll((c) => c.props["data-testid"] === "add-name").length > 0);
+    await act(async () => form.props.onSubmit({ preventDefault: () => {} }));
     expect(target()).toBe("production");
   });
 
@@ -1083,6 +1084,18 @@ describe("filling in what is missing", () => {
     await settle();
     expect(all("missing-notice")).toHaveLength(1);
     expect(cells().every((c) => c.includes(":development:"))).toBe(true);
+  });
+
+  it("keeps the field someone types in when its environment fails to reload", async () => {
+    fake.api.myOrganizationPermissions = adminPerms();
+    await grid();
+    await act(async () => all("fill-missing")[0]!.props.onClick());
+    fake.api.effectiveConfiguration = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    await act(async () => client.invalidateQueries());
+    await settle();
+    expect(editors().map((n) => n.props["aria-label"])).toEqual(["A_NEW in development"]);
   });
 
   it("counts nothing from an answer that was refused afterwards", async () => {
@@ -1161,12 +1174,16 @@ describe("one environment's missing values", () => {
     await settle();
     expect(field("MAIL_KEY").props.value).toBe("half");
     expect(text(all("missing-values")[0]!)).toContain("Someone else has set it by now.");
+    // Emptied to type it again: still the same field.
+    await act(async () => field("MAIL_KEY").props.onChange({ target: { value: "" } }));
+    await act(async () => field("MAIL_KEY").props.onChange({ target: { value: "half" } }));
     fake.api.effectiveConfiguration = denyFn();
     await act(async () => client.invalidateQueries());
     await settle();
     expect(field("MAIL_KEY").props.value).toBe("half");
-    // Nothing older is listed as if it were current.
+    // Nothing older is listed as if it were current, and the other one is not called filled in.
     expect(listed()).toEqual([]);
+    expect(text(all("missing-values")[0]!)).toContain("Could not check what else is missing");
   });
 
   const paste = async (name: string, pasted: string) => {
@@ -1185,6 +1202,10 @@ describe("one environment's missing values", () => {
     expect(await paste("MAIL_FROM", "OTHER=1\nlower=2\n")).toBe(true);
     expect(field("MAIL_FROM").props.value).toBe("");
     expect(fake.toastErrors[0]!.title).toBe("Nothing was pasted");
+    // A credentials file that looks like one is a value when the person says so.
+    await act(async () => fake.toastErrors[0]!.action!.onClick());
+    expect(text(all("missing-values")[0]!)).toContain("2 lines pasted");
+    await act(async () => all("gap-clear-MAIL_FROM")[0]!.props.onClick());
     // Another setting's line opens the import preview.
     expect(await paste("MAIL_FROM", "OTHER=1\n# end")).toBe(true);
     expect(field("MAIL_FROM").props.value).toBe("");
