@@ -305,19 +305,19 @@ describe("Destination step", () => {
         truncated: false,
       }),
     );
-    await type("dest-app", "example.com");
-    expect(options()).toEqual(["web123"]);
+    expect(options()).toEqual(["api123", "web123"]);
     await click("destination-option-web123");
     expect(byTestId("dest-app").props.value).toBe("web123");
 
     await click("wizard-next");
+    await click("mapping-mode-wildcard");
     await click("wizard-next");
     expect(checks.calls).toHaveLength(1);
     expect(checks.calls[0]!.input).toEqual({ connectionId: "pcn_c", destination: { applicationUuid: "web123" } });
-    expect(text(byTestId("integration-review"))).toContain("web (web123)");
+    expect(text(byTestId("integration-review"))).toContain("web");
     expect(byTestId("confirm-integration").props.disabled).toBe(true);
     await settle(() => checks.calls[0]!.resolve({ status: "not-found", where: "destination", message: "gone" }));
-    expect(text(byTestId("confirm-integration"))).toBe("Create anyway");
+    expect(text(byTestId("confirm-integration"))).toBe("Add it anyway");
     await click("confirm-integration");
     expect(createdTargets).toHaveLength(1);
     expect(createdTargets[0]!.destination).toMatchObject({ applicationUuid: "web123" });
@@ -365,6 +365,7 @@ describe("A new connection whose integration was not approved", () => {
     await settle(() => listings.calls[0]!.resolve(listed("api")));
     await click("destination-option-api");
     await click("wizard-next");
+    await click("mapping-mode-wildcard");
     await click("wizard-next");
     await settle(() => checks.calls[0]!.resolve(OK));
     await click("confirm-integration");

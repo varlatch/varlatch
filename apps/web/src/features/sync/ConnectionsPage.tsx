@@ -499,7 +499,7 @@ export function ConnectionCard({
           <div className="space-y-1" data-testid={`connection-refused-${connection.id}`}>
             {!health.refusalInLabel && (
               <Status tone="warn" className="text-sm">
-                Refused by this installation
+                Blocked by this server
               </Status>
             )}
             <p className="text-xs text-muted">{health.refusal}</p>

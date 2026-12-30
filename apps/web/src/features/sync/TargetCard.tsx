@@ -30,6 +30,7 @@ import { useCapability } from "../projects/hooks";
 import { credentialExpiry, expiryText } from "./credentialExpiry";
 import { connectionLabel, platformMeta } from "./platform-meta";
 import { COOLIFY_EXPOSURE_CAPABILITY } from "./exposure";
+import { EditItemsDialog } from "./EditItemsDialog";
 import { ExposureDialog } from "./ExposureDialog";
 import { mappingSummary, noteText, noteWarns, targetDestination, targetOptions, targetStatus, type TargetStatus } from "./status";
 import { useDismissSignal } from "../../lib/dismissSignal";
@@ -127,6 +128,7 @@ export function TargetCard({
   // server takes them; not with buildTime, which sets every name's.
   const exposureSettable = useCapability(COOLIFY_EXPOSURE_CAPABILITY);
   const [editingExposure, setEditingExposure] = useState(false);
+  const [editingItems, setEditingItems] = useState(false);
   const detail = useQuery({
     queryKey: ["sync-target", org, project, envName, target.id, target.version, target.lastAttemptAt],
     queryFn: () => api.getSyncTarget(org, project, envName, target.id),
@@ -145,6 +147,7 @@ export function TargetCard({
   // when the card goes (the integrations were refused).
   const revokeSignal = useDismissSignal([connectionsKnown]);
   const names = (detail.data?.names ?? []).filter((n) => n.state !== "tombstone" && !n.state.endsWith("delete"));
+  const there = names.filter((n) => n.state === "written").length;
   const notes = target.lastNotes ?? [];
 
   const act = useMutation({
@@ -181,8 +184,8 @@ export function TargetCard({
         }
       }
       if (action === "push") toast.success("Sync scheduled", { description: `${dest.primary} will be updated in a moment.` });
-      if (action === "revoke") toast.success("Integration revoked", { description: "Values already pushed stay at the destination." });
-      if (action === "reaffirm") toast.success("Mapping re-affirmed");
+      if (action === "revoke") toast.success("Stopped sending", { description: `What ${dest.primary} already has stays there.` });
+      if (action === "reaffirm") toast.success("It keeps being sent");
     },
     onError: (err) => toast.error("That did not work", { description: err instanceof Error ? err.message : String(err) }),
   });
@@ -190,18 +193,17 @@ export function TargetCard({
   const revoke = async () => {
     const ok = await confirm({
       signal: revokeSignal(),
-      title: "Revoke this integration?",
+      title: `Stop sending to ${dest.primary}?`,
       tone: "danger",
-      confirmLabel: "Revoke integration",
+      confirmLabel: "Stop sending",
       description: (
         <>
-          Varlatch stops pushing <span className="font-mono text-fg">{envName}</span> to{" "}
-          <span className="font-mono text-fg">{dest.primary}</span>.
+          The integration of <span className="font-mono text-fg">{envName}</span> is removed. To start again, add it again.
         </>
       ),
       consequences: [
-        { text: "Future changes no longer reach the destination." },
-        { text: "Values already pushed stay there; remove them on the platform if they must go." },
+        { text: `Changes here no longer reach ${dest.primary}.` },
+        { text: "What it already has stays there; remove it there if it must go." },
       ],
     });
     if (ok) act.mutate("revoke");
@@ -236,7 +238,7 @@ export function TargetCard({
       </Link>
     ) : status.fix === "reaffirm" && target.mapping.kind === "explicit" ? (
       <Button variant="secondary" data-testid={`reaffirm-${target.id}`} disabled={busy} onClick={() => act.mutate("reaffirm")} icon={<ShieldCheck size={14} />}>
-        Re-affirm mapping
+        Keep sending it
       </Button>
     ) : status.fix === "reconnect" ? (
       <Link
@@ -257,7 +259,9 @@ export function TargetCard({
         <div className="min-w-0 flex-[1_1_14rem]">
           <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
             {envLabel}
-            <Mono className={cn("truncate font-semibold text-fg", compact ? "text-[13px]" : "text-[15px]")}>{dest.primary}</Mono>
+            <Mono className={cn("truncate font-semibold text-fg", compact ? "text-[13px]" : "text-[15px]")} title={target.destination.applicationUuid ?? target.destination.serviceUuid}>
+              {dest.primary}
+            </Mono>
             {dest.qualifier && (
               <span className="text-[13px] text-muted">
                 · {dest.qualifier.split(" ")[0]}{" "}
@@ -294,14 +298,17 @@ export function TargetCard({
               onClick={() => act.mutate("push")}
               icon={<RefreshCw size={13} />}
             >
-              Sync now
+              {status.fix === "retry" ? "Try again" : "Sync now"}
             </Button>
           )}
+          <Button size={compact ? "sm" : "md"} data-testid={`edit-items-${target.id}`} disabled={busy} onClick={() => setEditingItems(true)}>
+            Edit
+          </Button>
           {target.state === "active" ? (
             <button
               type="button"
-              aria-label="Pause pushes"
-              title="Pause pushes"
+              aria-label="Pause"
+              title="Pause: stop sending for now"
               data-testid={`pause-${target.id}`}
               disabled={busy}
               onClick={() => act.mutate("pause")}
@@ -328,7 +335,7 @@ export function TargetCard({
                 ? [{ label: "Sync now", icon: <RefreshCw size={14} />, onSelect: () => act.mutate("push") }]
                 : []),
               {
-                label: open ? "Hide pushed names" : "Show pushed names",
+                label: open ? "Hide the names it has" : "Show the names it has",
                 icon: <FileText size={14} />,
                 onSelect: () => setOpen((v) => !v),
               },
@@ -343,7 +350,7 @@ export function TargetCard({
                   ]
                 : []),
               {
-                label: "Revoke integration",
+                label: "Stop sending",
                 danger: true,
                 separatorBefore: true,
                 icon: <Trash2 size={14} />,
@@ -358,12 +365,10 @@ export function TargetCard({
       </div>
       {target.lastDrift && (
         <p data-testid={`target-drift-${target.id}`} className={cn("pb-3 text-xs text-muted", compact ? "px-4" : "px-5")}>
-          <span className="font-medium text-warn">Drift detected {formatDate(target.lastDrift.at)}:</span>{" "}
-          {target.lastDrift.count === 1 ? "1 name" : `${target.lastDrift.count} names`} differed from what Varlatch last
-          wrote:{" "}
+          <span className="font-medium text-warn">Someone changed this in {platform?.shortLabel ?? "the app"} ({formatDate(target.lastDrift.at)}).</span>{" "}
+          Varlatch put back:{" "}
           <span className="font-mono text-fg/90">{target.lastDrift.names.join(", ")}</span>
-          {target.lastDrift.count > target.lastDrift.names.length ? ` and ${target.lastDrift.count - target.lastDrift.names.length} more` : ""}.
-          Usually a change made on the platform itself.
+          {target.lastDrift.count > target.lastDrift.names.length ? ` and ${target.lastDrift.count - target.lastDrift.names.length} more` : ""}. To keep a change, make it here.
         </p>
       )}
       {notes.length > 0 && (
@@ -415,7 +420,7 @@ export function TargetCard({
           </Mono>
         ))}
         {mapping.renames > 0 && <span>· {mapping.renames} renamed</span>}
-        {names.length > 0 && <span>· {names.length} value{names.length === 1 ? "" : "s"}</span>}
+        {there > 0 && <span>· {there} there now</span>}
         {options.map((o) => (
           <span key={o}>· {o}</span>
         ))}
@@ -426,7 +431,7 @@ export function TargetCard({
           {detail.isLoading ? (
             <Spinner />
           ) : (detail.data?.names ?? []).length === 0 ? (
-            <p className="text-[13px] text-muted">Nothing pushed yet.</p>
+            <p className="text-[13px] text-muted">Nothing sent yet.</p>
           ) : (
             <ul className="flex flex-wrap gap-1.5">
               {detail.data!.names.map((n) => (
@@ -455,6 +460,17 @@ export function TargetCard({
             </ul>
           )}
         </div>
+      )}
+      {editingItems && (
+        <EditItemsDialog
+          org={org}
+          project={project}
+          envName={envName}
+          target={target}
+          label={dest.primary}
+          onClose={() => setEditingItems(false)}
+          onChanged={onChanged}
+        />
       )}
       {editingExposure && (
         <ExposureDialog

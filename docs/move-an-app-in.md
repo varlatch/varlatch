@@ -130,8 +130,8 @@ first. So does an answer from Coolify that cannot be read exactly.
 
 As an organization admin:
 
-1. Open the project, then its **Integrations** tab. Under **Move an app
-   in**, press **Move an app in…**.
+1. Open the project, then its **Integrations** tab. Under **Already
+   running an app on Coolify?**, press **Move an app in…**.
 2. Pick the **Coolify connection** and the **Application** (from the
    list the connection's token can see, or paste its UUID from the
    application's address in Coolify).
@@ -141,7 +141,7 @@ As an organization admin:
    project's grants.
 4. Press **Plan the move**.
 
-As a member, find the open allowance under **Import allowances** on the
+As a member, find the open allowance under **Who may move an app in** on the
 same tab and press **Plan this move**. Everything else comes from the
 allowance. Planning does not use the allowance up.
 
@@ -369,7 +369,7 @@ only one that nobody used or revoked is recorded, as
 The sweep never touches what a handover created. After 30 days the
 environment, its Secrets and the integration stay, and the move can no
 longer be undone. To stop the sync then, revoke the integration
-(**Revoke integration** on its card); Coolify keeps its variables. Delete
+(**Stop sending** on its card); Coolify keeps its variables. Delete
 the environment only if you mean to delete it and everything in it:
 ordinary removal still refuses while a derived environment exists or the
 active contract names this environment, but it makes none of the move's
@@ -388,8 +388,8 @@ A Coolify connection reaches every application of its Coolify team. So
 admin approves each move with an **import allowance**, one application
 into one new environment, once.
 
-**Create one.** On the project's Integrations tab press **Allow a
-member…**, or on the **Connections** page open a Coolify connection's
+**Create one.** On the project's Integrations tab press **Let
+someone else do this…**, or on the **Connections** page open a Coolify connection's
 import allowances and press **Allow a member to move an app in…**. Pick
 the connection, the application, and the new environment's name and tier
 (the tier is the admin's choice, not the member's), then **Approve and
@@ -408,7 +408,7 @@ security control set to a looser mode), the move is refused and needs a
 new allowance. A narrower list is accepted.
 
 **Use it.** A member who holds "Move apps in" on the project sees the
-project's allowances under **Import allowances**, with counts of who could
+project's allowances under **Who may move an app in**, with counts of who could
 reach the values, and presses **Plan this move** on an open one. Planning
 does not use it up; the handover does. An allowance moves one application
 once.

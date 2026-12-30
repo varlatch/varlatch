@@ -123,7 +123,7 @@ describe("a Connection this installation refuses", () => {
   it("shows the refusal on a Connection no integration uses, and drops it once the host allows it", async () => {
     await mount();
     expect(all("connection-refused-pcn_1")).toHaveLength(1);
-    expect(text(all("connection-refused-pcn_1")[0]!)).toContain("Refused by this installation");
+    expect(text(all("connection-refused-pcn_1")[0]!)).toContain("Blocked by this server");
     expect(text(all("connection-refused-pcn_1")[0]!)).toContain("This address is on a private network");
 
     // The operator allows it and restarts varlatchd; the next sync change refreshes the page.

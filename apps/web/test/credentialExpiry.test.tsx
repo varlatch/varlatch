@@ -195,15 +195,15 @@ describe("Connections card: a host this installation refuses (ADR-0057)", () => 
   it("says so on a connection no target uses yet", async () => {
     await mount(card([], "private_address"));
     const refused = text(byTestId("connection-refused-pcn_1"));
-    expect(refused).toContain("Refused by this installation");
+    expect(refused).toContain("Blocked by this server");
     expect(refused).toContain("This address is on a private network");
     expect(text(root.root)).toContain("Not used yet");
   });
 
   it("keeps the paused status visible next to it", async () => {
     await mount(card([paused], "private_address"));
-    expect(text(root.root)).toContain("All targets paused");
-    expect(text(byTestId("connection-refused-pcn_1"))).toContain("Refused by this installation");
+    expect(text(root.root)).toContain("All paused");
+    expect(text(byTestId("connection-refused-pcn_1"))).toContain("Blocked by this server");
   });
 
   it("shows nothing when the host is not refused", async () => {
@@ -320,20 +320,21 @@ describe("Add integration Review", () => {
     await act(async () => byTestId("wizard-next").props.onClick());
     await act(async () => byTestId("dest-repo").props.onChange({ target: { value: "api" } }));
     await act(async () => byTestId("wizard-next").props.onClick());
+    await act(async () => byTestId("mapping-mode-wildcard").props.onClick());
     await act(async () => byTestId("wizard-next").props.onClick());
   };
 
   it("asks before attaching a connection already known to expire soon, when GitHub does not repeat the date", async () => {
     answer = { status: "ok", where: "destination", message: "The token can read the secrets of acme/api." };
     await review(inDays(3));
-    expect(text(byTestId("confirm-integration"))).toBe("Create anyway");
+    expect(text(byTestId("confirm-integration"))).toBe("Add it anyway");
     expect(text(byTestId("access-check-expiry"))).toContain("Token expires in 3 days");
   });
 
   it("goes by the date GitHub reports now over the one known before", async () => {
     answer = { status: "ok", where: "destination", message: "ok", credentialExpiresAt: inDays(60) };
     await review(inDays(3));
-    expect(text(byTestId("confirm-integration"))).toBe("Create integration");
+    expect(text(byTestId("confirm-integration"))).toBe("Add integration");
   });
 });
 

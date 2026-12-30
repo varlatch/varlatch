@@ -248,6 +248,7 @@ describe("Add integration", () => {
     await click("connection-option-pcn_1");
     await click("wizard-next");
     await click("wizard-next");
+    await click("mapping-mode-wildcard");
     await click("wizard-next");
     expect(checks.calls).toHaveLength(1);
     expect(byTestId("confirm-integration").props.disabled).toBe(true);
@@ -255,13 +256,13 @@ describe("Add integration", () => {
     await settle(() => checks.calls[0]!.resolve(REJECTED));
     const confirm = byTestId("confirm-integration");
     expect(confirm.props.disabled).toBe(false);
-    expect(text(confirm)).toBe("Create anyway");
+    expect(text(confirm)).toBe("Add it anyway");
     expect(createdTargets).toEqual([]);
 
     await click("access-retry");
     expect(byTestId("confirm-integration").props.disabled).toBe(true);
     await settle(() => checks.calls[1]!.resolve(OK));
-    expect(text(byTestId("confirm-integration"))).toBe("Create integration");
+    expect(text(byTestId("confirm-integration"))).toBe("Add integration");
     await click("confirm-integration");
     expect(createdTargets).toHaveLength(1);
   });
@@ -289,6 +290,7 @@ describe("Add integration", () => {
     await click("connection-option-pcn_1");
     await click("wizard-next");
     await click("wizard-next");
+    await click("mapping-mode-wildcard");
     await click("wizard-next");
     // Back to Items and to Review again: a second check of the same inputs.
     await click("wizard-step-3");
@@ -298,6 +300,6 @@ describe("Add integration", () => {
     expect(byTestId("confirm-integration").props.disabled).toBe(true);
     await settle(() => checks.calls[1]!.resolve(REJECTED));
     expect(byTestId("confirm-integration").props.disabled).toBe(false);
-    expect(text(byTestId("confirm-integration"))).toBe("Create anyway");
+    expect(text(byTestId("confirm-integration"))).toBe("Add it anyway");
   });
 });

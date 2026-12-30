@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Info, Lock, Plus, Upload } from "lucide-react";
+import { Lock, Plus, Upload } from "lucide-react";
 import type { SyncPlatform, SyncTarget } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
@@ -107,10 +107,10 @@ export function IntegrationsPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <Callout tone="neutral" icon={<Info size={16} />} className="min-w-0 flex-1 py-2.5">
-          Each integration is a standing, audited disclosure of this environment's values to one destination.
-        </Callout>
-        {syncEnabled && !targetsDenied && (
+        <p className="min-w-[min(100%,16rem)] flex-1 text-sm text-muted">
+          {items.length > 0 ? "Varlatch keeps a copy of these values up to date in other places." : ""}
+        </p>
+        {syncEnabled && items.length > 0 && !targetsDenied && (
           <Button variant="primary" size="lg" data-testid="add-integration" icon={<Plus size={16} />} onClick={() => setAdding(true)}>
             Add integration
           </Button>
@@ -147,10 +147,10 @@ export function IntegrationsPage() {
             data-testid="integrations-empty"
             icon={<Upload size={20} />}
             title="Nothing leaves this environment"
-            description="Add an integration to push its values to GitHub Actions, Coolify or Convex. You review exactly what leaves before it is created."
+            description="An integration keeps a copy of the values you pick up to date in GitHub Actions, Coolify or Convex. You see exactly what leaves before anything is sent."
             actions={
               syncEnabled ? (
-                <Button onClick={() => setAdding(true)} icon={<Plus size={14} />}>
+                <Button variant="primary" data-testid="add-integration" onClick={() => setAdding(true)} icon={<Plus size={14} />}>
                   Add integration
                 </Button>
               ) : undefined

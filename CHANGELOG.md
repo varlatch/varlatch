@@ -7,8 +7,20 @@ fixes.
 
 ## Unreleased
 
+### Added
+
+- **Change what an integration sends.** **Edit** on an integration's card picks
+  other values without making it anew.
+- **Add integration on the project's Integrations tab**, for any of its
+  environments. Integrations that need someone are listed first there.
+
 ### Changed
 
+- **A new integration starts with nothing picked.** You choose the values it
+  sends, or **Everything, now and later**. Before, everything was the default.
+- Integrations speak plainer: **Stop sending** instead of Revoke, **Some values
+  not sent** instead of Values held, **Try again** when a push failed. A Coolify
+  application is picked by name; its UUID and the build options fold away.
 - **Show, not Reveal.** The dashboard's buttons, menus and activity log now say
   "show" and "viewed" where they said "reveal". The permission is still
   `secret.reveal`, and each time is still recorded.

@@ -372,6 +372,7 @@ describe("the Add integration review when the connections stop being known", () 
     const repo = root.root.findAll((n) => typeof n.type === "string" && n.props["data-testid"] === "dest-repo")[0]!;
     await act(async () => repo.props.onChange({ target: { value: "api" } }));
     await click("wizard-next");
+    await click("mapping-mode-wildcard");
     await click("wizard-next");
     expect(has("confirm-integration")).toBe(true);
   };
