@@ -248,7 +248,7 @@ export function EditorPage() {
       !unsaved ||
       (await confirm({
         title: "Go back without saving?",
-        description: `${whatIsUnsaved} Going back now discards them.`,
+        description: `${whatIsUnsaved} Going back now discards what you did not save.`,
         tone: "danger",
         confirmLabel: "Discard and go back",
         cancelLabel: "Keep editing",
