@@ -237,7 +237,7 @@ export function ExportDialog({
         {canReveal && includeSecrets && !notWritten && (
           <Callout tone="warn" icon={<ShieldAlert size={15} />} title="This is an audited disclosure">
             The secret values are sent to this browser and written into the file. The disclosure is recorded in the
-            audit log; deleting the file does not undo it. A secret that no .env line carries safely is still revealed,
+            audit log; deleting the file does not undo it. A secret that no .env line carries safely is still sent here,
             but left out of the file; the dialog names it after the download.
           </Callout>
         )}

@@ -29,7 +29,7 @@ import { OAuthPanel } from "../oauth/OAuthPanel";
 import { connectionLabel } from "../oauth/model";
 import { EntryLinksPanel } from "../entry/EntryLinksPanel";
 import { itemLedgerEntry, syncTargetItemStatus, targetLabel, targetPlatform } from "../sync/syncStatus";
-import { itemEventLabel } from "./itemHistory";
+import { itemEventLabel, unnamedActor } from "./itemHistory";
 
 export type PanelActions = {
   reveal: () => void;
@@ -471,8 +471,10 @@ function History({ org, env, name }: { org: string; env: Environment; name: stri
     retry: false,
   });
   if (!supported || auditRead === "denied") return null;
-  const who = (id: string | null | undefined) =>
-    (id && identities.data?.items.find((i) => i.id === id)?.name) || (id ? shortId(id) : "Varlatch");
+  const who = (e: AuditEvent) => {
+    const id = e.actorIdentityId;
+    return id ? (identities.data?.items.find((i) => i.id === id)?.name ?? shortId(id)) : unnamedActor(e);
+  };
   return (
     <PanelSection title="History">
       {events.isLoading ? (
@@ -483,9 +485,9 @@ function History({ org, env, name }: { org: string; env: Environment; name: stri
         <ul className="divide-y divide-bd overflow-hidden rounded-lg border border-bd" data-testid="panel-history">
           {events.data!.map((e) => (
             <li key={e.eventId} className="flex items-center gap-2.5 px-3 py-2 text-[13px]">
-              <Avatar name={who(e.actorIdentityId)} size="sm" />
+              <Avatar name={who(e)} size="sm" />
               <span className="min-w-0 flex-1 truncate">
-                <span className="text-fg">{who(e.actorIdentityId)}</span>{" "}
+                <span className="text-fg">{who(e)}</span>{" "}
                 <span className="text-muted">{itemEventLabel(e)}</span>
               </span>
               <span className="shrink-0 text-xs text-muted" title={e.occurredAt}>

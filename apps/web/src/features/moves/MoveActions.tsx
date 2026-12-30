@@ -195,7 +195,7 @@ export function MoveReview({
           )
         ) : (
           <p className="text-[13px] text-muted">
-            The approval lists them by name and access mode: who could reveal them, who could use them in runs or through a broker, and who
+            The approval lists them by name and access mode: who could see them, who could use them in runs or through a broker, and who
             could manage their integration, as the project's grants stand when you hand the move over. You see that list before your
             passkey is asked for, and can still cancel.
           </p>
@@ -211,7 +211,7 @@ export function MoveReview({
       </Callout>
 
       <Callout tone="info" icon={<ShieldCheck size={15} />} title="You approve with your passkey" data-testid="move-review-approval">
-        The approval names the Secrets moved in, the integration the move leaves pushing to the application, and who could reveal, use or
+        The approval names the Secrets moved in, the integration the move leaves pushing to the application, and who could see, use or
         manage them. Varlatch then reads the application once more: if anything the approval binds changed since, nothing is created and the
         move must be planned again. Coolify is never written by the handover.
       </Callout>

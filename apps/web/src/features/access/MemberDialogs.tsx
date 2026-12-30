@@ -229,7 +229,7 @@ export function RemoveMemberDialog({
       }
       footer={
         <>
-          <Button variant="secondary" data-autofocus onClick={onClose}>
+          <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
           <Button

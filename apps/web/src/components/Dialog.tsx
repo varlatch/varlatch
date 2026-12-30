@@ -58,7 +58,9 @@ export function Dialog({
       const target =
         panel.querySelector<HTMLElement>("[data-autofocus]") ??
         panel.querySelector<HTMLElement>("input:not([type=hidden]), textarea, select") ??
-        panel.querySelector<HTMLElement>("[data-dialog-footer] button:last-child") ??
+        // The main action, unless it destroys something: Enter alone must not confirm that.
+        panel.querySelector<HTMLElement>("[data-dialog-footer] button:last-child:not([data-danger])") ??
+        panel.querySelector<HTMLElement>("[data-dialog-footer] button:not([data-danger])") ??
         panel;
       target.focus();
     }, 0);
@@ -297,7 +299,7 @@ function ConfirmDialog({ options, onDone }: { options: ConfirmOptions; onDone: (
       description={options.description}
       footer={
         <>
-          <Button variant="secondary" onClick={() => onDone(false)} data-autofocus={danger && !options.typeToConfirm ? "" : undefined} data-testid="confirm-cancel">
+          <Button variant="secondary" onClick={() => onDone(false)} data-testid="confirm-cancel">
             {options.cancelLabel ?? "Cancel"}
           </Button>
           <Button

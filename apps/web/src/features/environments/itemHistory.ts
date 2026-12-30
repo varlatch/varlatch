@@ -30,15 +30,32 @@ const OAUTH_OUTCOME: Record<string, string> = {
   "needs-reconnect": "could not refresh it; it has to be connected again",
 };
 
+/** Events of an entry link for it (ADR-0063). */
+const ENTRY_LINK: Record<string, string> = {
+  "capability.issued": "asked for it with an entry link",
+  "capability.revoked": "ended its entry link",
+  "capability.denied": "was refused at its entry link",
+};
+
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 
 /** An event of one item, in a few words after the actor's name. */
 export function itemEventLabel(e: ItemEvent): string {
   const m = rec(e.metadata);
   if (m.connection === "oauth") {
+    if (e.eventType === "sync.connection_credential_replaced") return m.outcome === "refreshed" ? "refreshed its access token" : "connected it again";
+    if (e.eventType === "sync.connection_revoked") return "disconnected it";
     if (e.eventType === "sync.connection_created") return "connected it";
     if (e.eventType === "sync.connection_checked") return OAUTH_OUTCOME[String(m.outcome)] ?? "could not refresh it";
   }
-  if (e.eventType === "capability.issued" && rec(e.resource).entryLinkId) return "asked for it with an entry link";
+  if (rec(e.resource).entryLinkId) {
+    const word = ENTRY_LINK[e.eventType];
+    if (word) return word;
+  }
   return EVENT_LABEL[e.eventType] ?? e.eventType.replace(/[._]/g, " ");
+}
+
+/** Who did it, when the log names nobody: a person who only had a link, or Varlatch itself. */
+export function unnamedActor(e: ItemEvent): string {
+  return rec(e.metadata).entryLinkId || rec(e.resource).entryLinkId ? "Someone with a link" : "Varlatch";
 }

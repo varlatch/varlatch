@@ -51,6 +51,8 @@ export function Button({
   return (
     <button
       type="button"
+      // A dialog never starts on it (Dialog.tsx).
+      data-danger={variant.startsWith("danger") ? "" : undefined}
       disabled={disabled || loading}
       className={cn(
         "inline-flex shrink-0 cursor-pointer select-none items-center justify-center whitespace-nowrap transition-colors",
