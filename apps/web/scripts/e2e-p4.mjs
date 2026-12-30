@@ -279,6 +279,7 @@ const publishDraft = async () => {
   await page.check('[data-testid="contract-publish-ack"]');
   await page.click('[data-testid="contract-publish-confirm"]');
 };
+await page.click('[data-testid="contract-add"]');
 await page.fill('[data-testid="contract-item-name"]', "FEATURE_FLAG");
 await page.selectOption('[data-testid="contract-item-required"]', "never");
 await page.click('[data-testid="contract-add-item"]');
@@ -296,6 +297,7 @@ check(
   "p4.edit-keeps-semantics-version", "an edit keeps the semantics version",
   (await page.getAttribute('[data-testid="semantics-version"]', "data-version")) === "1",
 );
+await page.click('[data-testid="contract-add"]');
 const integerOption = '[data-testid="contract-item-type"] option[value="integer"]';
 check("p4.integer-not-offered-version-1", "integer is not offered at version 1", await page.locator(integerOption).isDisabled());
 check(
@@ -346,9 +348,10 @@ check(
     managedFinal.semanticsVersion === newestVersion,
 );
 
-// 3c. Inline edit: a non-security change (description) publishes without the
+// 3c. An edit counts as it is typed: a non-security change (description) publishes without the
 // acknowledgement and marks the row edited until then.
-await page.fill('[aria-label="Description of WORKERS"]', "Background worker processes");
+await page.click('[data-testid="edit-item-WORKERS"]');
+await page.fill('[data-testid="row-description-WORKERS"]', "Background worker processes");
 check(
   "p4.edited-row-marked-draft", "an edited row is marked in the draft",
   (await page.getAttribute('[data-contract-item="WORKERS"]', "data-row-state")) === "edited",

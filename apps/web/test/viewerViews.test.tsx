@@ -576,6 +576,7 @@ describe("values grid, Contract page and scoped Grants", () => {
     expect(fake.toastErrors.some((t) => t.title === "Could not push the revision" && t.description?.includes("Not authorized"))).toBe(true);
     // Publishing an edit is refused too, and the refusal is shown.
     fake.toastErrors = [];
+    await act(async () => all("contract-add")[0]!.props.onClick());
     await act(async () => all("contract-item-name")[0]!.props.onChange({ target: { value: "RO_FLAG" } }));
     await act(async () => all("contract-add-item")[0]!.props.onClick());
     await act(async () => all("contract-publish")[0]!.props.onClick());
@@ -598,6 +599,7 @@ describe("values grid, Contract page and scoped Grants", () => {
       </WithProjectContext>,
       ["/o/acme/p/rw-app"],
     );
+    await act(async () => all("contract-add")[0]!.props.onClick());
     await act(async () => all("contract-item-name")[0]!.props.onChange({ target: { value: "NEW_FLAG" } }));
     await act(async () => all("contract-add-item")[0]!.props.onClick());
     await act(async () => all("contract-publish")[0]!.props.onClick());
@@ -614,6 +616,44 @@ describe("values grid, Contract page and scoped Grants", () => {
       }),
     );
     expect(activateContractRevision).toHaveBeenCalledWith("acme", "rw-app", "rev_2");
+  });
+
+  it("puts a setting back on Cancel, and does not publish past one that is still being typed", async () => {
+    fake.api.myOrganizationPermissions = vi.fn(async () => ({
+      organizationId: "org_a",
+      role: "admin" as const,
+      actions: ["organization.read", "project.read", "project.manage"],
+    }));
+    fake.api.getActiveContract = vi.fn(async () => ({
+      id: "rev_1",
+      semanticsVersion: 3,
+      contract: { schemaVersion: 1, items: [{ name: "API_HOST", type: "url", sensitive: true, required: { kind: "always" } }] },
+      createdAt: "2026-10-01T00:00:00.000Z",
+    }));
+    fake.api.pushContractRevision = vi.fn();
+    await mount(
+      <WithProjectContext>
+        <ContractPage />
+      </WithProjectContext>,
+      ["/o/acme/p/api"],
+    );
+    const click = (id: string) => act(async () => all(id)[0]!.props.onClick());
+    const button = (label: string) => root.root.find((n) => n.type === "button" && text(n) === label);
+    expect(text(all("contract-items")[0]!)).toContain("Secret URL, always required");
+    await click("edit-item-API_HOST");
+    const secret = root.root.find((n) => n.props["data-testid"] === "row-secret-API_HOST" && n.props.options);
+    await act(async () => secret.props.onChange("no"));
+    expect(all("contract-draft-bar")).toHaveLength(1);
+    await act(async () => button("Cancel").props.onClick());
+    expect(all("contract-draft-bar")).toHaveLength(0);
+
+    await click("edit-item-API_HOST");
+    await act(async () => all("row-description-API_HOST")[0]!.props.onChange({ target: { value: "Where the API is" } }));
+    await click("contract-add");
+    await act(async () => all("contract-item-name")[0]!.props.onChange({ target: { value: "HALF_TYPED" } }));
+    await click("contract-publish");
+    expect(fake.api.pushContractRevision).not.toHaveBeenCalled();
+    expect(fake.toastErrors[0]!.title).toContain("HALF_TYPED is not in the list yet");
   });
 
   it("shows permission-denied on Contract page for both managed and git projects", async () => {

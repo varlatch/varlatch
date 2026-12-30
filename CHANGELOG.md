@@ -9,6 +9,10 @@ fixes.
 
 ### Changed
 
+- **The contract editor** shows each setting as a sentence, such as "Secret URL,
+  always required", and asks four questions about the one you open. Defaults and
+  how to replace a value are under "More". It works on a phone, and leaving with
+  changes you have not published asks first; they used to be dropped.
 - **Show, not Reveal.** The dashboard's buttons, menus and activity log now say
   "show" and "viewed" where they said "reveal". The permission is still
   `secret.reveal`, and each time is still recorded.
