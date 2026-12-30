@@ -172,6 +172,7 @@ check_installation() {
   fi
   if grep -q '"firstBackup": "[0-9a-f]' /etc/varlatch/setup.json && grep -q 'is made and verified' "$work/$name.out"; then pass "$name: the first backup is verified"; else fail "$name: no verified first backup"; fi
   if grep -q 'varlatch doctor' "$work/$name.out"; then pass "$name: setup ran doctor"; else fail "$name: setup ran no doctor"; fi
+  if grep -q 'The first administrator, Setup Admin, has a passkey' "$work/$name.out"; then pass "$name: the administrator has the name they typed"; else fail "$name: the administrator's name is not said"; fi
   if ! [ "$(mode_of /etc/varlatch/varlatchd.conf)" = "640 root:varlatch" ]; then fail "$name: varlatchd.conf is $(mode_of /etc/varlatch/varlatchd.conf)"; fi
   if ! [ "$(mode_of /etc/varlatch)" = "750 root:varlatch" ]; then fail "$name: /etc/varlatch is $(mode_of /etc/varlatch)"; fi
   if ! [ "$(mode_of /var/lib/varlatch)" = "700 varlatch:varlatch" ]; then fail "$name: /var/lib/varlatch is $(mode_of /var/lib/varlatch)"; fi

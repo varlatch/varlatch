@@ -317,7 +317,7 @@ func TestSetupDoctorSaysLittle(t *testing.T) {
 	if ok, out := run(passingCheck); !ok || strings.TrimSpace(out) != "varlatch doctor found no problem." {
 		t.Errorf("all well: %t %q", ok, out)
 	}
-	if ok, out := run(passingCheck + "," + advisory); !ok || !strings.Contains(out, "\n  - Backups\n") || strings.Contains(out, "FAIL") || strings.Contains(out, "Server readiness") {
+	if ok, out := run(passingCheck + "," + advisory); !ok || !strings.Contains(out, "\n  - Backups: Set one\n") || strings.Contains(out, "FAIL") || strings.Contains(out, "Server readiness") {
 		t.Errorf("an advisory failure: %t %q", ok, out)
 	}
 	if ok, out := run(passingCheck + "," + advisory + "," + mandatory); ok || !strings.Contains(out, "FAIL    files.keys: Key files\n") || !strings.Contains(out, "to do: chmod them") || !strings.Contains(out, "backups.status") {

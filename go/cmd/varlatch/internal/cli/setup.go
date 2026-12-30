@@ -392,8 +392,8 @@ func (r *Run) showEnrollLink(link, expires string) error {
 
 // setupDoctor is setup's last step: what `varlatch doctor` found, and
 // whether every mandatory check passed. With a mandatory check failing the
-// whole report is shown; otherwise one line, and the title of each advisory
-// check that failed: on a new installation most of the report says that
+// whole report is shown; otherwise one line, and for each advisory check
+// that failed its title and what to do: on a new installation most of the report says that
 // what was just made is there.
 func (r *Run) setupDoctor() (bool, error) {
 	report, err := r.varlatchdDoctor("")
@@ -412,10 +412,14 @@ func (r *Run) setupDoctor() (bool, error) {
 			}
 			return false, r.showDoctor(report)
 		}
-		later = append(later, "  - "+clientctx.MaskUserinfoInText(c.Title)+"\n")
+		line := "  - " + c.Title
+		if c.Remedy != "" {
+			line += ": " + c.Remedy
+		}
+		later = append(later, clientctx.MaskUserinfoInText(line)+"\n")
 	}
 	if len(later) == 0 {
 		return true, r.out("\nvarlatch doctor found no problem.\n")
 	}
-	return true, r.out("\nvarlatch doctor found no problem. Worth a look later (sudo varlatch doctor says more):\n" + strings.Join(later, ""))
+	return true, r.out("\nvarlatch doctor found no problem. Still to do (sudo varlatch doctor says more):\n" + strings.Join(later, ""))
 }
