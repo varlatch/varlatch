@@ -170,7 +170,8 @@ export function ProjectLayout() {
           />
         }
       />
-      <Outlet context={context} />
+      {/* A page per project: what one was given (drafts, a filter) never shows up in another. */}
+      <Outlet key={project.id} context={context} />
       {newEnvOpen && (
         <NewEnvironmentDialog
           org={org}
