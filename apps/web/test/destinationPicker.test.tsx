@@ -323,6 +323,33 @@ describe("Destination step", () => {
     expect(createdTargets[0]!.destination).toMatchObject({ applicationUuid: "web123" });
   });
 
+  it("does not keep a search from the applications for the services", async () => {
+    await open([coolify]);
+    await toDestination("pcn_c");
+    const apps = Array.from({ length: 8 }, (_, i) => ({ destination: { applicationUuid: `app${i}00` }, label: `app-${i}` }));
+    await settle(() => listings.calls[0]!.resolve({ check: OK, items: [...apps, { destination: { serviceUuid: "svc123" }, label: "convex" }], truncated: false }));
+    await type("destination-search", "app-3");
+    expect(options()).toEqual(["app300"]);
+    await click("dest-kind-service");
+    expect(options()).toEqual(["svc123"]);
+  });
+
+  it("shows build options that are set when the step is opened again, and names build time in the check", async () => {
+    await open([coolify]);
+    await toDestination("pcn_c");
+    await settle(() => listings.calls[0]!.resolve({ check: OK, items: [{ destination: { applicationUuid: "web123" }, label: "web" }], truncated: false }));
+    await click("destination-option-web123");
+    expect(byTestId("dest-options").props.open).toBe(false);
+    await act(async () => byTestId("dest-build-time").props.onChange({ target: { value: "true" } }));
+    await click("wizard-next");
+    await click("wizard-back");
+    expect(byTestId("dest-options").props.open).toBe(true);
+    await click("wizard-next");
+    await click("mapping-mode-wildcard");
+    await click("wizard-next");
+    expect(text(byTestId("integration-review"))).toContain("available while the app is built");
+  });
+
   it("says a Coolify credential sees no applications, with no word of archiving", async () => {
     await open([coolify]);
     await toDestination("pcn_c");

@@ -14,6 +14,7 @@ import { flush } from "./harness";
 
 const fake = vi.hoisted(() => ({
   api: {} as Record<string, (...args: never[]) => unknown>,
+  project: undefined as unknown,
   confirmed: [] as { description?: unknown; signal?: AbortSignal }[],
   dismissed: 0,
 }));
@@ -51,7 +52,7 @@ vi.mock("../src/features/projects/hooks", () => ({
   useMeta: () => ({ data: { capabilities: ["sync.targets"], syncAdapters: ["github-actions"] } }),
   useCapability: () => false,
   useEnvironmentContext: () => ({ org: "acme", project: PROJECT, environment: ENV, environments: [DEV, ENV] }),
-  useProjectContext: () => ({ org: "acme", project: PROJECT, environments: [DEV, ENV] }),
+  useProjectContext: () => ({ org: "acme", project: fake.project ?? PROJECT, environments: [DEV, ENV] }),
   keys: {
     orgSyncTargets: (org: string) => ["org-sync-targets", org],
     syncTargets: (org: string, project: string, env: string) => ["sync-targets", org, project, env],
@@ -75,6 +76,7 @@ vi.mock("../src/components/Select", async (original) => ({
 }));
 vi.mock("../src/features/moves/ProjectMoves", () => ({ ProjectMoves: () => null }));
 
+import { VarlatchApiError } from "@varlatch/sdk";
 import { ProjectIntegrations } from "../src/features/projects/ProjectIntegrations";
 
 const CONNECTION = {
@@ -118,16 +120,19 @@ const cards = () => root.root.findAll((n) => typeof n.type === "string" && n.pro
 const updates: unknown[][] = [];
 let targets: unknown[];
 
+let clientOf: QueryClient;
+const tree = (client: QueryClient) => (
+  <QueryClientProvider client={client}>
+    <MemoryRouter>
+      <ProjectIntegrations />
+    </MemoryRouter>
+  </QueryClientProvider>
+);
 async function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  clientOf = client;
   await act(async () => {
-    root = create(
-      <QueryClientProvider client={client}>
-        <MemoryRouter>
-          <ProjectIntegrations />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+    root = create(tree(client));
   });
   await flush(4);
   return client;
@@ -135,6 +140,7 @@ async function mount() {
 
 beforeEach(() => {
   updates.length = 0;
+  fake.project = undefined;
   targets = [
     { ...TARGET, id: "syt_dev", environmentId: "env_2" },
     { ...TARGET, id: "syt_bad", failureCount: 3, lastResult: "HTTP 500" },
@@ -157,7 +163,58 @@ describe("a project's Integrations tab", () => {
   it("lists a failing integration once, before the healthy ones", async () => {
     await mount();
     expect(cards()).toEqual(["syt_bad", "syt_dev"]);
-    expect(one("integrations-attention").findAll((n) => typeof n.type === "string" && n.props["data-sync-target"] !== undefined)).toHaveLength(1);
+  });
+
+  it("keeps the edit dialog and its choice when its integration starts failing", async () => {
+    const client = await mount();
+    await click("edit-items-syt_dev");
+    await click("mapping-mode-explicit");
+    await act(async () => one("mapping-item-LOG_LEVEL").props.onChange({ target: { checked: true } }));
+    targets = targets.map((t) => ({ ...(t as object), failureCount: 1, lastResult: "HTTP 500" }));
+    await act(async () => void client.invalidateQueries({ queryKey: ["org-sync-targets", "acme"] }));
+    await flush(4);
+    expect(one("mapping-item-LOG_LEVEL").props.checked).toBe(true);
+  });
+
+  it("does not start Add integration over when the project gets its first one meanwhile", async () => {
+    const some = targets;
+    targets = [];
+    const client = await mount();
+    await click("add-integration-development");
+    await click("connection-option-pcn_1");
+    await click("wizard-next");
+    targets = some;
+    await act(async () => void client.invalidateQueries({ queryKey: ["org-sync-targets", "acme"] }));
+    await flush(4);
+    expect(cards()).toHaveLength(2);
+    expect(all("dest-repo")).toHaveLength(1);
+  });
+
+  it("closes Add integration with the project it was opened on", async () => {
+    const client = await mount();
+    await click("add-integration-development");
+    expect(all("dialog")).toHaveLength(1);
+    fake.project = { id: "prj_2", slug: "web", name: "Web" };
+    await act(async () => root.update(tree(client)));
+    await flush(4);
+    expect(all("dialog")).toEqual([]);
+  });
+
+  it("offers nothing to send while the names are not known, whatever was read before", async () => {
+    await mount();
+    await click("add-integration-development");
+    await click("connection-option-pcn_1");
+    await click("wizard-next");
+    await act(async () => one("dest-repo").props.onChange({ target: { value: "api" } }));
+    fake.api.effectiveConfiguration = async () => {
+      throw new VarlatchApiError(403, { code: "PERMISSION_DENIED", message: "no", requestId: "r" });
+    };
+    await act(async () => void clientOf.invalidateQueries({ queryKey: ["effective-meta"] }));
+    await flush(4);
+    await click("wizard-next");
+    expect(all("choosable-denied")).toHaveLength(1);
+    expect(all("mapping-mode-wildcard")).toEqual([]);
+    expect(one("wizard-next").props.disabled).toBe(true);
   });
 
   it("sends nothing until values are picked, for the environment picked", async () => {
@@ -187,5 +244,28 @@ describe("Edit on an integration's card", () => {
     expect(updates).toHaveLength(1);
     expect(updates[0]!.slice(0, 4)).toEqual(["acme", "api", "production", "syt_x"]);
     expect(updates[0]![4]).toEqual({ expectedVersion: 4, mapping: { kind: "explicit", items: [{ name: "API_KEY", rename: "KEY" }, { name: "LOG_LEVEL" }] } });
+  });
+
+  it("does not approve a value that became a secret unless that is ticked", async () => {
+    // LOG_LEVEL was no secret when it was picked, and neither is it now; API_KEY became one.
+    targets = [
+      {
+        ...TARGET,
+        id: "syt_x",
+        version: 4,
+        mapping: { kind: "explicit", items: [{ name: "API_KEY", secretAffirmed: false }, { name: "LOG_LEVEL", secretAffirmed: false }] },
+      },
+    ];
+    await mount();
+    await click("edit-items-syt_x");
+    expect(one("save-items-syt_x").props.disabled).toBe(true);
+    expect(all("agree-secret-LOG_LEVEL")).toEqual([]);
+    // Left out: nothing to approve.
+    await act(async () => one("mapping-item-API_KEY").props.onChange({ target: { checked: false } }));
+    expect(one("save-items-syt_x").props.disabled).toBe(false);
+    await act(async () => one("mapping-item-API_KEY").props.onChange({ target: { checked: true } }));
+    expect(one("save-items-syt_x").props.disabled).toBe(true);
+    await act(async () => one("agree-secret-API_KEY").props.onChange({ target: { checked: true } }));
+    expect(one("save-items-syt_x").props.disabled).toBe(false);
   });
 });

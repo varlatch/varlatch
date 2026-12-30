@@ -4,9 +4,9 @@ import { useMutation } from "@tanstack/react-query";
 import type { SyncTarget } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
 import { Dialog } from "../../components/Dialog";
-import { Button } from "../../components/ui";
+import { Button, Callout, Mono } from "../../components/ui";
 import { useToast } from "../../components/Toast";
-import { ItemChooser, choiceOf, choiceValid, mappingOf, useChoosableItems } from "./ItemChooser";
+import { ItemChooser, choiceOf, choiceValid, chosenItems, mappingOf, useChoosableItems } from "./ItemChooser";
 
 /**
  * Which values an integration sends, changed in place. Sending more is a
@@ -37,12 +37,21 @@ export function EditItemsDialog({
   // together, so a change made meanwhile is a conflict, never overwritten.
   const [opened] = useState(target);
   const [choice, setChoice] = useState(() => choiceOf(target.mapping));
+  // Picked before it was a secret, and held back since: saving it again
+  // would tell the server that it may be sent, so that is asked, by name.
+  const unaffirmed = new Set(opened.mapping.kind === "explicit" ? opened.mapping.items.filter((i) => !i.secretAffirmed).map((i) => i.name) : []);
+  const [agreed, setAgreed] = useState<Record<string, boolean>>({});
+  const toAgree =
+    choice.mode === "explicit" ? chosenItems(choice, items.items, items.withValue).filter((i) => i.sensitive && unaffirmed.has(i.name)) : [];
+  const ready = items.state === "known" && choiceValid(choice) && toAgree.every((i) => agreed[i.name]);
   const save = useMutation({
     mutationFn: () => api.updateSyncTarget(org, project, envName, target.id, { expectedVersion: opened.version, mapping: mappingOf(choice) }),
     onSuccess: () => {
       onChanged();
       onClose();
-      toast.success("Saved", { description: `${label} gets the new choice in a moment.` });
+      toast.success("Saved", {
+        description: opened.state === "active" ? `${label} gets the new choice in a moment.` : `${label} gets the new choice once the integration runs again.`,
+      });
     },
     onError: (err) => toast.error("Not saved", { description: err instanceof Error ? err.message : String(err) }),
   });
@@ -61,13 +70,35 @@ export function EditItemsDialog({
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" data-testid={`save-items-${target.id}`} disabled={!choiceValid(choice)} loading={save.isPending} onClick={() => save.mutate()}>
+          <Button variant="primary" data-testid={`save-items-${target.id}`} disabled={!ready} loading={save.isPending} onClick={() => save.mutate()}>
             Save
           </Button>
         </>
       }
     >
-      <ItemChooser {...items} choice={choice} onChange={setChoice} />
+      <div className="space-y-4">
+        <ItemChooser {...items} choice={choice} onChange={setChoice} />
+        {items.state === "known" && toAgree.length > 0 && (
+          <Callout tone="warn" title="Secret since you picked it" data-testid="agree-secrets">
+            {label} does not get {toAgree.length === 1 ? "this one" : "these"} any more. Tick to send {toAgree.length === 1 ? "it" : "them"} again, or
+            leave {toAgree.length === 1 ? "it" : "them"} out above.
+            {toAgree.map((i) => (
+              <label key={i.name} className="mt-2 flex cursor-pointer items-center gap-2.5 text-fg">
+                <input
+                  type="checkbox"
+                  data-testid={`agree-secret-${i.name}`}
+                  checked={Boolean(agreed[i.name])}
+                  onChange={(e) => setAgreed({ ...agreed, [i.name]: e.target.checked })}
+                  className="size-4 shrink-0 cursor-pointer accent-[var(--accent)]"
+                />
+                <span>
+                  Send the secret <Mono>{i.name}</Mono>
+                </span>
+              </label>
+            ))}
+          </Callout>
+        )}
+      </div>
     </Dialog>
   );
 }

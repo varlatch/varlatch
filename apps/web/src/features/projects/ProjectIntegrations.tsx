@@ -7,7 +7,7 @@ import type { SyncPlatform, SyncTarget, Tier } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
 import { Menu } from "../../components/Select";
-import { Button, EmptyState, Mono, Skeleton, TierDot } from "../../components/ui";
+import { Button, EmptyState, Mono, Skeleton, TierDot, cn } from "../../components/ui";
 import { LoadFailed, isPermissionDeniedError, useDefinitiveAnswer, useKnownList } from "../access/shared";
 import { AddIntegrationDialog } from "../sync/AddIntegrationDialog";
 import { connectionsKey } from "../sync/keys";
@@ -25,6 +25,11 @@ import { useFrozen } from "../security-controls/IncidentFreeze";
  * values it sends.
  */
 export function ProjectIntegrations() {
+  // Another project is another tab: a dialog open on the one left goes with it.
+  return <Tab key={useProjectContext().project.id} />;
+}
+
+function Tab() {
   const { org, project, environments } = useProjectContext();
   const { api } = useSession();
   const qc = useQueryClient();
@@ -182,23 +187,6 @@ export function ProjectIntegrations() {
     />
   );
 
-  if (mine.length === 0) {
-    return (
-      <div className="space-y-6">
-        <div className="rounded-xl border border-dashed border-bd" data-testid="project-integrations-empty">
-          <EmptyState
-            icon={<Upload size={20} />}
-            title="Nothing leaves this project"
-            description="An integration keeps a copy of an environment's values up to date in GitHub Actions, Coolify or Convex."
-            actions={add}
-          />
-        </div>
-        {moves}
-        {dialog}
-      </div>
-    );
-  }
-
   const troubled = mine.filter((t) => ["error", "warn"].includes(targetStatus(t).tone));
   const fine = mine.filter((t) => !troubled.includes(t));
   const card = (t: SyncTarget, envName: string, envLabel?: React.ReactNode) => (
@@ -215,44 +203,58 @@ export function ProjectIntegrations() {
       onChanged={refresh}
     />
   );
+  // One flat list, headings between the cards: a card that moves to or from
+  // "Needs attention" stays the same card, with the dialog open on it.
+  const rows: React.ReactNode[] = [];
+  if (troubled.length > 0) {
+    rows.push(
+      <h2 key="attention" className="text-sm font-semibold text-fg" data-testid="integrations-attention">
+        Needs attention
+      </h2>,
+      ...environments.flatMap((env) =>
+        troubled.filter((t) => t.environmentId === env.id).map((t) => card(t, env.name, <Mono className="text-[13px] text-muted">{env.name} →</Mono>)),
+      ),
+    );
+  }
+  for (const env of environments) {
+    const here = fine.filter((t) => t.environmentId === env.id);
+    if (here.length === 0) continue;
+    rows.push(
+      <h2 key={env.id} className={cn("flex items-center gap-2.5", rows.length > 0 && "mt-4")}>
+        <TierDot tier={env.tier as Tier} />
+        <Link to={`${base}/${encodeURIComponent(env.name)}/integrations`} className="font-mono text-sm font-semibold text-fg hover:text-accent">
+          {env.name}
+        </Link>
+        <span className="text-xs text-muted">
+          {here.length} integration{here.length === 1 ? "" : "s"}
+        </span>
+      </h2>,
+      ...here.map((t) => card(t, env.name)),
+    );
+  }
+
+  // The dialog keeps its place whether or not there are integrations: one
+  // that appears meanwhile does not start it over.
   return (
     <div className="space-y-7" data-testid="project-integrations">
-      <div className="flex flex-wrap items-center gap-3">
-        <p className="min-w-[min(100%,16rem)] flex-1 text-sm text-muted">Varlatch keeps a copy of these values up to date in other places.</p>
-        {add}
-      </div>
-      {troubled.length > 0 && (
-        <section aria-label="Needs attention" data-testid="integrations-attention">
-          <h2 className="mb-2.5 text-sm font-semibold text-fg">Needs attention</h2>
-          <div className="space-y-2.5">
-            {environments.flatMap((env) =>
-              troubled.filter((t) => t.environmentId === env.id).map((t) => card(t, env.name, <Mono className="text-[13px] text-muted">{env.name} →</Mono>)),
-            )}
+      {mine.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-bd" data-testid="project-integrations-empty">
+          <EmptyState
+            icon={<Upload size={20} />}
+            title="Nothing leaves this project"
+            description="An integration keeps a copy of an environment's values up to date in GitHub Actions, Coolify or Convex."
+            actions={add}
+          />
+        </div>
+      ) : (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="min-w-[min(100%,16rem)] flex-1 text-sm text-muted">Varlatch keeps a copy of these values up to date in other places.</p>
+            {add}
           </div>
-        </section>
+          <div className="flex flex-col gap-2.5">{rows}</div>
+        </div>
       )}
-      {environments
-        .filter((env) => fine.some((t) => t.environmentId === env.id))
-        .map((env) => (
-          <section key={env.id} aria-label={env.name}>
-            <header className="mb-2.5 flex items-center gap-2.5">
-              <TierDot tier={env.tier as Tier} />
-              <Link
-                to={`${base}/${encodeURIComponent(env.name)}/integrations`}
-                className="font-mono text-sm font-semibold text-fg hover:text-accent"
-              >
-                {env.name}
-              </Link>
-              <span className="text-xs text-muted">
-                {fine.filter((t) => t.environmentId === env.id).length} integration
-                {fine.filter((t) => t.environmentId === env.id).length === 1 ? "" : "s"}
-              </span>
-            </header>
-            <div className="space-y-2.5">
-              {fine.filter((t) => t.environmentId === env.id).map((t) => card(t, env.name))}
-            </div>
-          </section>
-        ))}
       {moves}
       {dialog}
     </div>

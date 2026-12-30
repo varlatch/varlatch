@@ -458,7 +458,7 @@ An integration pushes every stored value, in the Contract or not, so taking
 an item out of the Contract does not stop the push. An exclusion does.
 
 - **The platform keeps its copy of an excluded item**, unless the
-  integration removes names that leave (an option chosen when it is added).
+  integration removes there what is removed here (chosen when it is added).
   Then its next push deletes what it wrote under that name. Otherwise
   Varlatch leaves the name alone: it does not update it, and does not write
   it back once you delete it on the platform. The command says which of the
@@ -503,7 +503,8 @@ leave out. The second also sends what you add to the environment later.
 
 Change the choice at any time with **Edit** on the integration's card. A
 value you leave out stays at the destination, unless the integration removes
-there what is removed here. Sending more asks for the same authority as a new
+there what is removed here. A value that became a secret since you picked it is
+no longer sent, and Edit asks before it sends it again. Sending more asks for the same authority as a new
 integration.
 
 ## Picking the destination

@@ -11,7 +11,7 @@ import { useCapability } from "../projects/hooks";
 import { AccessCheckNotice } from "./AccessCheckNotice";
 import { DestinationPicker } from "./DestinationPicker";
 import { useBoundCheck } from "./useBoundCheck";
-import { ItemChooser, NOTHING_CHOSEN, chosenItems, choiceValid, excludesOf, mappingOf, useChoosableItems } from "./ItemChooser";
+import { ChoosableState, ItemChooser, NOTHING_CHOSEN, chosenItems, choiceValid, excludesOf, mappingOf, useChoosableItems } from "./ItemChooser";
 import { CredentialHint } from "./CredentialHint";
 import { checkPasses, fixStep } from "./accessCheck";
 import { connectionLabel, platformMeta } from "./platform-meta";
@@ -171,7 +171,7 @@ export function AddIntegrationDialog({
           ? Boolean(serviceUuid.trim()) && !serviceError
           : Boolean(appUuid.trim()) && !appError && !expandsError && !exposureError.runtime && !exposureError.build
         : effectivePlatform !== null,
-    choiceValid(choice),
+    choosable.state === "known" && choiceValid(choice),
     true,
   ];
 
@@ -204,6 +204,8 @@ export function AddIntegrationDialog({
   const coolifyUuid = coolifyKind === "service" ? serviceUuid.trim() : appUuid.trim();
   const coolifyField = coolifyKind === "service" ? "serviceUuid" : "applicationUuid";
   const pickedAppName = destinations.result?.items.find((o) => o.destination[coolifyField] === coolifyUuid)?.label;
+  // Typed, not picked from the list: shown when the step is opened again.
+  const pasted = coolifyUuid !== "" && !pickedAppName;
   const destLabel =
     effectivePlatform === "github-actions"
       ? `${owner ? `${owner}/` : ""}${repo.trim()}`
@@ -337,7 +339,7 @@ export function AddIntegrationDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title="Add integration"
+      title={`Add integration for ${envName}`}
       size="lg"
       data-testid="add-integration-dialog"
       className="max-w-[860px]"
@@ -550,6 +552,7 @@ export function AddIntegrationDialog({
                 )}
                 {effectivePlatform === "coolify" && (
                   <DestinationPicker
+                    key={`${connectionId} ${coolifyKind}`}
                     noun={coolifyKind === "service" ? { one: "service", many: "services" } : { one: "application", many: "applications" }}
                     value={coolifyUuid}
                     valueOf={(o) => o.destination[coolifyField] ?? ""}
@@ -562,7 +565,7 @@ export function AddIntegrationDialog({
                 )}
                 {effectivePlatform === "coolify" && coolifyKind === "service" && (
                   <>
-                    <Fold title={notListed} open={Boolean(serviceError)} data-testid="dest-not-listed">
+                    <Fold title={notListed} key="service" open={Boolean(serviceError)} startOpen={pasted} data-testid="dest-not-listed">
                     <Field label="Service UUID" error={serviceError} hint="It is in the service's address in Coolify.">
                       <Input
                         data-testid="dest-service"
@@ -584,7 +587,7 @@ export function AddIntegrationDialog({
                   </>
                 )}
                 {effectivePlatform === "coolify" && coolifyKind === "application" && (
-                  <Fold title={notListed} open={Boolean(appError)} data-testid="dest-not-listed">
+                  <Fold title={notListed} key="application" open={Boolean(appError)} startOpen={pasted} data-testid="dest-not-listed">
                     <Field label="Application UUID" error={appError} hint="It is in the application's address in Coolify.">
                       <Input
                         data-testid="dest-app"
@@ -599,7 +602,7 @@ export function AddIntegrationDialog({
                   </Fold>
                 )}
                 {effectivePlatform === "coolify" && coolifyKind === "application" && (
-                  <Fold title="Build options" open={Boolean(expandsError || exposureError.runtime || exposureError.build)} data-testid="dest-options">
+                  <Fold title="Build options" open={Boolean(expandsError || exposureError.runtime || exposureError.build)} startOpen={Boolean(buildTime || expandsText || runtimeOnlyText || buildOnlyText)} data-testid="dest-options">
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Field
                       label="Build time"
@@ -718,10 +721,12 @@ export function AddIntegrationDialog({
             {step === 3 && meta && (
               <div data-testid="integration-review" className="space-y-4">
                 <h3 className="text-lg font-semibold">This is what leaves Varlatch</h3>
-                <p className="text-[15px] leading-relaxed text-fg/90">
+                <ChoosableState state={choosable.state} retry={choosable.retry} />
+                {choosable.state === "known" && <p className="text-[15px] leading-relaxed text-fg/90">
                   Varlatch keeps {pushed.length} value{pushed.length === 1 ? "" : "s"}
                   {secrets > 0 && ` (${secrets} secret${secrets === 1 ? "" : "s"})`} from <Chip>{project}</Chip> / <Chip>{envName}</Chip> in{" "}
-                  {meta.label} <Chip title={effectivePlatform === "coolify" ? coolifyUuid : undefined}>{destLabel}</Chip>
+                  {meta.label} <Chip>{destLabel}</Chip>
+                  {effectivePlatform === "coolify" && pickedAppName && <span className="text-[13px] text-muted"> (<Mono>{coolifyUuid}</Mono>)</span>}
                   {effectivePlatform === "github-actions" && ghEnvironment.trim() && (
                     <>
                       , environment <Chip>{ghEnvironment.trim()}</Chip>
@@ -730,6 +735,9 @@ export function AddIntegrationDialog({
                   up to date.{choice.mode === "wildcard" && " Every value you add later goes there too."}
                   {effectivePlatform === "coolify" && coolifyKind === "service" && (
                     <> Each value reaches every container of the service, its databases included, and any container added later.</>
+                  )}
+                  {effectivePlatform === "coolify" && coolifyKind === "application" && buildTime !== "" && (
+                    <> {buildTime === "true" ? "They are available while the app is built, and end up in its image." : "They are available to the running app only, not while it is built."}</>
                   )}
                   {effectivePlatform === "coolify" && coolifyKind === "application" && expandsList.length > 0 && (
                     <>
@@ -753,7 +761,7 @@ export function AddIntegrationDialog({
                       New variables {namesInline(buildOnlyList)} are available at build time only. {BUILD_ONLY_CAVEAT}
                     </>
                   )}
-                </p>
+                </p>}
                 <AccessCheckNotice
                   pending={!access.settled}
                   check={reviewCheck}
@@ -788,6 +796,7 @@ export function AddIntegrationDialog({
                               as <Mono>{choice.picked[i.name]!.rename.trim()}</Mono>
                             </span>
                           )}
+                          {!choosable.withValue.has(i.name) && <span className="text-xs text-muted">{i.sensitive === null ? "not here now; sent if it comes back" : "no value yet"}</span>}
                         </li>
                       ))}
                     </ul>
@@ -826,7 +835,7 @@ export function AddIntegrationDialog({
               <Button
                 variant="primary"
                 data-testid="confirm-integration"
-                disabled={!access.settled || chosenUnchecked}
+                disabled={!access.settled || chosenUnchecked || !stepValid[2]}
                 loading={create.isPending}
                 onClick={() => {
                   // Same render as the reset above: never submit a connection

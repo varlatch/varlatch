@@ -70,8 +70,27 @@ export function Button({
 }
 
 /** Something few people need, one click away: closed until asked for, open while something in it needs a look. */
-export function Fold({ title, open, children, className, "data-testid": testId }: { title: React.ReactNode; open?: boolean | undefined; children: React.ReactNode; className?: string; "data-testid"?: string }) {
-  const [asked, setAsked] = React.useState(false);
+export function Fold({
+  title,
+  open,
+  startOpen = false,
+  children,
+  className,
+  "data-testid": testId,
+}: {
+  title: React.ReactNode;
+  /** Something inside needs a look: open, and left open afterwards (it never closes under someone typing). */
+  open?: boolean | undefined;
+  /** Something inside is set: shown at first, and may be closed. */
+  startOpen?: boolean | undefined;
+  children: React.ReactNode;
+  className?: string;
+  "data-testid"?: string;
+}) {
+  const [asked, setAsked] = React.useState(startOpen || Boolean(open));
+  React.useEffect(() => {
+    if (open) setAsked(true);
+  }, [open]);
   const shown = asked || Boolean(open);
   return (
     <details open={shown} className={cn("group rounded-lg border border-bd", className)} data-testid={testId}>

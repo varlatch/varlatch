@@ -69,6 +69,11 @@ export function RotationSyncStatus({ item }: { item: string }) {
 }
 
 export function IntegrationsPage() {
+  // Another environment is another tab: a dialog open on the one left goes with it.
+  return <EnvironmentIntegrations key={useEnvironmentContext().environment.id} />;
+}
+
+function EnvironmentIntegrations() {
   const { org, project, environment } = useEnvironmentContext();
   const envName = environment.name;
   const { api } = useSession();

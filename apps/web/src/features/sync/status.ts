@@ -132,7 +132,7 @@ export function targetStatus(t: SyncTarget): TargetStatus {
     };
   }
   if (reaffirm) {
-    return { tone: "warn", label: "Needs your OK", detail: "a value it sends became a secret", fix: "reaffirm", at: t.lastAttemptAt };
+    return { tone: "warn", label: "Needs your OK", detail: "a value became a secret and is no longer sent", fix: "reaffirm", at: t.lastAttemptAt };
   }
   // Refused by this installation's outbound policy: nothing failed and
   // nothing is lost, it waits for the host operator (ADR-0057 Decision 7).

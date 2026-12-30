@@ -185,7 +185,7 @@ export function TargetCard({
       }
       if (action === "push") toast.success("Sync scheduled", { description: `${dest.primary} will be updated in a moment.` });
       if (action === "revoke") toast.success("Stopped sending", { description: `What ${dest.primary} already has stays there.` });
-      if (action === "reaffirm") toast.success("It keeps being sent");
+      if (action === "reaffirm") toast.success("It is sent again");
     },
     onError: (err) => toast.error("That did not work", { description: err instanceof Error ? err.message : String(err) }),
   });
@@ -238,7 +238,7 @@ export function TargetCard({
       </Link>
     ) : status.fix === "reaffirm" && target.mapping.kind === "explicit" ? (
       <Button variant="secondary" data-testid={`reaffirm-${target.id}`} disabled={busy} onClick={() => act.mutate("reaffirm")} icon={<ShieldCheck size={14} />}>
-        Keep sending it
+        Send it again
       </Button>
     ) : status.fix === "reconnect" ? (
       <Link
@@ -366,7 +366,7 @@ export function TargetCard({
       {target.lastDrift && (
         <p data-testid={`target-drift-${target.id}`} className={cn("pb-3 text-xs text-muted", compact ? "px-4" : "px-5")}>
           <span className="font-medium text-warn">Someone changed this in {platform?.shortLabel ?? "the app"} ({formatDate(target.lastDrift.at)}).</span>{" "}
-          Varlatch put back:{" "}
+          Varlatch writes back:{" "}
           <span className="font-mono text-fg/90">{target.lastDrift.names.join(", ")}</span>
           {target.lastDrift.count > target.lastDrift.names.length ? ` and ${target.lastDrift.count - target.lastDrift.names.length} more` : ""}. To keep a change, make it here.
         </p>

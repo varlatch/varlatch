@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
 import type { SyncMapping, SyncMappingInput } from "@varlatch/protocol";
+import { VarlatchApiError } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
-import { Input, Mono, cn } from "../../components/ui";
+import { Input, Mono, Spinner, cn } from "../../components/ui";
+import { LoadFailed, isDefinitiveDenial, useKnownList } from "../access/shared";
 import { keys } from "../projects/hooks";
 
 /**
@@ -13,7 +15,8 @@ import { keys } from "../projects/hooks";
  * integration dialog and Edit values on an integration's card.
  */
 
-export type ChoosableItem = { name: string; sensitive: boolean };
+/** `sensitive` is null for a picked name the environment does not hold: nothing says what it would be. */
+export type ChoosableItem = { name: string; sensitive: boolean | null };
 
 export type ItemChoice = {
   mode: "wildcard" | "explicit";
@@ -64,61 +67,115 @@ export function choiceValid(choice: ItemChoice): boolean {
   return choice.mode === "wildcard" || Object.values(choice.picked).some((p) => p.on);
 }
 
+/** An environment's names, as far as they are known: not until they were read here, and not after a refusal. */
+export type Choosable = {
+  items: ChoosableItem[];
+  /** The names that hold a value now. */
+  withValue: ReadonlySet<string>;
+  state: "loading" | "failed" | "denied" | "known";
+  retry: () => void;
+};
+
 /**
  * An environment's items (names and secrecy only), with contract items that
- * have no value yet: both can be chosen.
+ * have no value yet: both can be chosen. Read when the dialog opens: a list
+ * from before may miss that a value became a secret.
  */
-export function useChoosableItems(org: string, project: string, envName: string, enabled = true) {
+export function useChoosableItems(org: string, project: string, envName: string, enabled = true): Choosable {
   const { api } = useSession();
+  const [openedAt] = useState(() => Date.now());
+  const effectiveKey = keys.effectiveMeta(org, project, envName);
   const effective = useQuery({
-    queryKey: keys.effectiveMeta(org, project, envName),
+    queryKey: effectiveKey,
     queryFn: () => api.effectiveConfiguration(org, project, envName),
     enabled,
+    refetchOnMount: "always",
   });
   const contract = useQuery({
     queryKey: keys.contract(org, project),
     queryFn: () => api.getActiveContract(org, project),
     enabled,
     retry: false,
+    refetchOnMount: "always",
   });
+  const values = useKnownList(effective, effectiveKey);
+  // No contract is an answer too. One this person may not read is not: it
+  // says which names are secret.
+  const noContract = contract.error instanceof VarlatchApiError && contract.error.status === 404;
+  const contractFresh = contract.dataUpdatedAt >= openedAt && !isDefinitiveDenial(contract.error);
+  const contractAnswered = contractFresh || noContract;
+  const fresh = values.known && effective.dataUpdatedAt >= openedAt;
+  const state = values.denied || (isDefinitiveDenial(contract.error) && !noContract)
+    ? "denied"
+    : fresh && contractAnswered
+      ? "known"
+      : (effective.isError && !fresh) || (contract.isError && !contractAnswered)
+        ? "failed"
+        : "loading";
+  const contractData = contractFresh ? contract.data : undefined;
   const items: ChoosableItem[] = useMemo(() => {
+    if (state !== "known") return [];
     const map = new Map<string, ChoosableItem>();
-    for (const i of effective.data?.items ?? []) map.set(i.name, { name: i.name, sensitive: i.sensitive });
-    const contractItems = (contract.data?.contract as { items?: ChoosableItem[] } | undefined)?.items ?? [];
+    for (const i of values.items) map.set(i.name, { name: i.name, sensitive: i.sensitive });
+    const contractItems = (contractData?.contract as { items?: { name: string; sensitive: boolean }[] } | undefined)?.items ?? [];
     for (const i of contractItems) if (!map.has(i.name)) map.set(i.name, { name: i.name, sensitive: i.sensitive });
     return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
-  }, [effective.data, contract.data]);
-  const withValue = useMemo(() => new Set((effective.data?.items ?? []).map((i) => i.name)), [effective.data]);
-  /** The values are known; before that, "0 values" would be a claim. */
-  return { items, withValue, known: effective.isSuccess, failed: effective.isError };
+  }, [state, values.items, contractData]);
+  const withValue = useMemo(() => new Set(state === "known" ? values.items.map((i) => i.name) : []), [state, values.items]);
+  const retry = () => {
+    void effective.refetch();
+    void contract.refetch();
+  };
+  return { items, withValue, state, retry };
 }
 
-/** What the choice sends now. */
+/** The listed names with the picked ones the environment no longer holds: those are still sent if they come back. */
+function withGone(choice: ItemChoice, items: ChoosableItem[]): ChoosableItem[] {
+  const gone = Object.keys(choice.picked).filter((name) => choice.picked[name]?.on && !items.some((i) => i.name === name));
+  return gone.length ? [...items, ...gone.map((name) => ({ name, sensitive: null }))] : items;
+}
+
+/** What the choice sends: now, and for picked names once they have a value. */
 export function chosenItems(choice: ItemChoice, items: ChoosableItem[], withValue: ReadonlySet<string>): ChoosableItem[] {
   const out = excludesOf(choice);
-  return choice.mode === "wildcard" ? items.filter((i) => withValue.has(i.name) && !excluded(out, i.name)) : items.filter((i) => choice.picked[i.name]?.on);
+  return choice.mode === "wildcard"
+    ? items.filter((i) => withValue.has(i.name) && !excluded(out, i.name))
+    : withGone(choice, items).filter((i) => choice.picked[i.name]?.on);
+}
+
+/** The names, or why there are none to show. */
+export function ChoosableState({ state, retry }: Pick<Choosable, "state" | "retry">) {
+  if (state === "loading")
+    return (
+      <p className="flex items-center gap-2 py-4 text-[13px] text-muted" data-testid="choosable-loading">
+        <Spinner /> Loading this environment's names…
+      </p>
+    );
+  if (state === "denied")
+    return (
+      <p className="py-4 text-[13px] text-muted" data-testid="choosable-denied">
+        You do not have access to this environment's names, so you cannot choose what is sent.
+      </p>
+    );
+  return state === "failed" ? <LoadFailed compact what="This environment's names" data-testid="choosable-failed" onRetry={retry} /> : null;
 }
 
 export function ItemChooser({
   items: listed,
   withValue,
-  known,
-  failed,
+  state,
+  retry,
   choice,
   onChange,
-}: {
-  items: ChoosableItem[];
-  withValue: ReadonlySet<string>;
-  known: boolean;
-  failed: boolean;
+}: Choosable & {
   choice: ItemChoice;
   onChange: (choice: ItemChoice) => void;
 }) {
   const { mode, picked } = choice;
   const excludes = excludesOf(choice);
-  // A picked name the environment no longer holds stays in view: it is still sent if it comes back.
-  const gone = Object.keys(picked).filter((name) => picked[name]?.on && !listed.some((i) => i.name === name));
-  const items = gone.length ? [...listed, ...gone.map((name) => ({ name, sensitive: false }))] : listed;
+  // Without the names there is nothing to choose from, and nothing to say about what would leave.
+  if (state !== "known") return <ChoosableState state={state} retry={retry} />;
+  const items = withGone(choice, listed);
   const now = listed.filter((i) => withValue.has(i.name));
   const secrets = now.filter((i) => i.sensitive).length;
   return (
@@ -136,11 +193,7 @@ export function ItemChooser({
           onSelect={() => onChange({ ...choice, mode: "wildcard" })}
           testId="mapping-mode-wildcard"
           title="Everything, now and later"
-          subtitle={
-            known
-              ? `${now.length} value${now.length === 1 ? "" : "s"} today, ${secrets} of them secret${secrets === 1 ? "" : "s"}, and all you add later.`
-              : "Every value there is, and all you add later."
-          }
+          subtitle={`${now.length} value${now.length === 1 ? "" : "s"} today, ${secrets} of them secret${secrets === 1 ? "" : "s"}, and all you add later.`}
         />
       </div>
       {mode === "wildcard" ? (
@@ -159,15 +212,14 @@ export function ItemChooser({
           />
           <p className="text-xs text-muted">
             Names separated by commas. A * at the end leaves out every name that starts that way.
-            {excludes.length > 0 && known && (
+            {excludes.length > 0 && (
               <> Left out now: {listed.filter((i) => excluded(excludes, i.name)).map((i) => i.name).join(", ") || "nothing yet"}.</>
             )}
           </p>
         </div>
       ) : (
         <div className="max-h-72 overflow-y-auto rounded-xl border border-bd" data-testid="mapping-items">
-          {failed && <p className="p-4 text-[13px] text-muted">This environment's names could not be loaded. Close this and try again.</p>}
-          {known && items.length === 0 && <p className="p-4 text-[13px] text-muted">This environment has no values yet.</p>}
+          {items.length === 0 && <p className="p-4 text-[13px] text-muted">This environment has no values yet.</p>}
           {items.map((i) => {
             const p = picked[i.name] ?? { on: false, rename: "" };
             const set = (next: Partial<typeof p>) => onChange({ ...choice, picked: { ...picked, [i.name]: { ...p, ...next } } });
@@ -185,7 +237,7 @@ export function ItemChooser({
                   <span className="flex min-w-0 items-center gap-1.5">
                     {i.sensitive && <Lock size={12} className="shrink-0 text-tier-production" aria-label="secret" />}
                     <Mono className="truncate">{i.name}</Mono>
-                    {known && !withValue.has(i.name) && <span className="shrink-0 text-xs text-muted">no value yet</span>}
+                    {!withValue.has(i.name) && <span className="shrink-0 text-xs text-muted">{i.sensitive === null ? "not here now" : "no value yet"}</span>}
                   </span>
                 </label>
                 {p.on && (

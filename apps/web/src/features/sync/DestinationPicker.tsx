@@ -4,6 +4,9 @@ import type { DestinationListing, DestinationOption } from "@varlatch/protocol";
 import { Button, Callout, Input, Mono, Spinner, cn } from "../../components/ui";
 import { AccessCheckNotice } from "./AccessCheckNotice";
 
+/** A list longer than this gets a search field. */
+const SEARCH_FROM = 6;
+
 /**
  * The destinations a connection's credential can see, under the field that
  * takes one. Picking fills the field; typing still works, for a destination
@@ -101,12 +104,14 @@ export function DestinationPicker({
 
   const typed = value.trim().toLowerCase();
   const picked = items.find((o) => valueOf(o).toLowerCase() === typed);
-  const query = searchable ? search.trim().toLowerCase() : picked ? "" : typed;
+  // A search nobody can see filters nothing.
+  const searching = searchable && items.length > SEARCH_FROM;
+  const query = searchable ? (searching ? search.trim().toLowerCase() : "") : picked ? "" : typed;
   // Once one is picked, the whole list stays in view to pick another.
   const shown = query === "" ? items : items.filter((o) => matches(o, query));
   return (
     <div className="space-y-1.5" data-testid="destination-list" data-status="ok">
-      {searchable && items.length > 6 && (
+      {searching && (
         <Input
           data-testid="destination-search"
           className="w-full"
