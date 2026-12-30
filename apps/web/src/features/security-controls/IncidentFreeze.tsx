@@ -38,19 +38,20 @@ export function useIncidentFreeze(org: string | undefined) {
   });
 }
 
-/** What freezing does, in three sentences. */
+/** What freezing does, in short. */
 export const FREEZE_SUMMARY = [
-  "Nobody can read or change values: people, varlatch run, CI jobs and deploys that fetch from here are refused at once.",
+  "Nearly everything here stops at once, reading values included: people, varlatch run, CI jobs and deploys are refused, and so are changes.",
+  "Apps and runs that already have their values keep them, and no token is ended.",
   "Integrations stop sending. Webhooks and the audit log keep going.",
   "It stays that way until an admin lifts it with a passkey.",
 ];
 
 /** The rest of it, for who wants to know exactly. */
 export const FREEZE_DETAILS = [
-  "Still possible: looking at people, machines, access and the audit log; ending tokens and access; removing people; pausing integrations; changing the protections.",
+  "Everything else is refused, such as new projects, invitations, tokens and access. Still possible: looking at people, machines, access and the audit log; ending tokens and access; removing people; pausing integrations; changing the protections.",
   "Every open approval of this organization is closed.",
   "Whoever runs this server can lift it too, with varlatchd admin unfreeze.",
-  "If your own deploys or rollbacks read from this organization, keep a token for them somewhere else first.",
+  "If your deploys or rollbacks get their keys from this organization, keep those keys outside Varlatch first. Machine tokens from here are refused too.",
 ];
 
 /**
@@ -216,7 +217,7 @@ export function IncidentFreezeCard({ org, orgName, admin }: { org: string; orgNa
               Could not check whether it is frozen. {errorMessage(state.error)}
             </p>
           ) : (
-            <p className="mt-0.5 text-[13px] text-muted">Stops everyone and every machine at once. You see the effects before you confirm.</p>
+            <p className="mt-0.5 text-[13px] text-muted">Stops nearly everything here at once, for people and machines. You see the effects before you confirm.</p>
           )}
         </div>
         <Button variant="danger" className="shrink-0" disabled={state.data === undefined} onClick={() => setAsking(true)} data-testid="freeze-ask">
@@ -241,13 +242,14 @@ function FreezeDialog({ org, orgName, pending, onClose, onFreeze }: { org: strin
     <Dialog
       open
       onClose={onClose}
+      dismissable={!pending}
       tone="danger"
       size="sm"
       title={`Freeze ${orgName}?`}
       data-testid="freeze-dialog"
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" disabled={pending} onClick={onClose}>
             Cancel
           </Button>
           <Button variant="danger-solid" disabled={!ready} loading={pending} onClick={submit} data-testid="freeze-org">

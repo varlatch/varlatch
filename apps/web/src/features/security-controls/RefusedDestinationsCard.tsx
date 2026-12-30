@@ -52,7 +52,7 @@ export function refusedTitle(refused: RefusedDestinations): { title: string; fin
   if (kind === "refused") return { title: n === 1 ? "This server blocks one address you use" : `This server blocks ${n} addresses you use`, fine: false };
   if (kind === "unchecked") return { title: "Some addresses you use could not be checked", fine: false };
   if (kind === "nothing-configured") return { title: "No webhooks or connections that this server could block", fine: true };
-  return { title: "This server connects to every address you use", fine: true };
+  return { title: "No webhook, connection or sign-in address of yours is blocked", fine: true };
 }
 
 /**

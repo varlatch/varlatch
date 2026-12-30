@@ -169,7 +169,7 @@ export function AuditExportCard({ org, status, problem = null }: { org: string; 
   const health = live ? exportHealth(live, status.enabled, now) : null;
   const stopped = !status.enabled && (
     <Callout tone="warn" icon={<PauseCircle size={16} />} className="m-5" data-testid="audit-export-off" title="Turned off by whoever runs this server">
-      Nothing is copied while audit_export = off in varlatchd.conf.{live ? " You can still remove the copy." : ""}
+      Nothing is copied while audit_export = off in varlatchd.conf.{live ? " You can still stop copying for good." : ""}
     </Callout>
   );
   return (
@@ -179,17 +179,18 @@ export function AuditExportCard({ org, status, problem = null }: { org: string; 
       ) : live && health ? (
         <LookRow
           id="audit-export"
-          state={health.tone === "accent" ? "fine" : "look"}
+          state={health.tone !== "accent" ? "look" : live.lastSuccessAt ? "fine" : "none"}
           title={
             health.tone === "accent" ? (
               <>
-                The audit log is copied to <span className="font-mono text-[13px]">{live.destination.bucket}</span>
+                {live.lastSuccessAt ? "The audit log is copied to " : "Nothing has been copied yet to "}
+                <span className="font-mono text-[13px]">{live.destination.bucket}</span>
               </>
             ) : (
               <>The copy of the audit log: {health.label.toLowerCase()}</>
             )
           }
-          line={live.lastError && live.failingSince ? live.lastError : live.lastSuccessAt ? `Last written ${timeAgo(live.lastSuccessAt, now)}.` : "Nothing written yet."}
+          line={live.lastError && live.failingSince ? live.lastError : live.lastSuccessAt ? `Last written ${timeAgo(live.lastSuccessAt, now)}.` : "The first events are written within minutes of being recorded."}
         >
           {stopped}
           <ExportStatus
@@ -209,12 +210,12 @@ export function AuditExportCard({ org, status, problem = null }: { org: string; 
         <LookRow
           id="audit-export"
           state={status.enabled ? "look" : "none"}
-          title="The audit log has no copy outside this server"
+          title={current ? "The audit log isn't being copied any more" : "The audit log has no copy outside this server"}
           line={
             !status.enabled
               ? "Whoever runs this server turned copies off (audit_export = off in varlatchd.conf)."
               : current
-                ? `The last copy was ${current.state}${current.removedAt ? ` on ${formatDateTime(current.removedAt)}` : ""}.`
+                ? `Copying stopped${current.removedAt ? ` on ${formatDateTime(current.removedAt)}` : ""}. What was copied stays in ${current.destination.bucket}.`
                 : "Someone who takes over the server could change it unnoticed."
           }
           action="Set up a copy"
@@ -458,7 +459,7 @@ function ExportDialog({ org, current, onClose }: { org: string; current: AuditEx
       description={
         current
           ? "A new place gets everything from now on. The old one keeps what it has."
-          : "Any S3 storage works, best in an account whoever runs this server can't reach. Varlatch writes a test file first."
+          : "To S3 storage that refuses to overwrite files, best in an account whoever runs this server can't reach. Varlatch tests that first."
       }
       data-testid="audit-export-dialog"
       footer={
@@ -505,7 +506,7 @@ function ExportDialog({ org, current, onClose }: { org: string; current: AuditEx
             </>
           )}
         </div>
-        <Field label="How long can nobody change or delete it?" hint="Compliance for 400 days or more is what we suggest: nobody can shorten it, not even the bucket's owner. The bucket needs Object Lock, and the key the right to use it.">
+        <Field label="How long is it locked?" hint="Compliance for 400 days or more is what we suggest: nobody can shorten it, not even the bucket's owner. Governance can be bypassed by accounts allowed to. The bucket needs Object Lock, and the key the right to use it.">
           <div className="flex flex-wrap items-center gap-3">
             <Segmented<RetentionChoice>
               value={mode}
@@ -525,6 +526,9 @@ function ExportDialog({ org, current, onClose }: { org: string; current: AuditEx
             )}
           </div>
         </Field>
+        <a href={AUDIT_EXPORT_DOCS} target="_blank" rel="noreferrer" className="inline-block text-[13px] text-accent hover:underline">
+          How to set up the bucket and its key
+        </a>
         <Fold title="More" startOpen={current !== null && (prefix !== "" || pathStyle)} data-testid="audit-export-more">
           <div className="space-y-4">
             <Field label="Folder in the bucket (prefix)" hint="Files go under <folder>varlatch-audit/.">

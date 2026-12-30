@@ -84,8 +84,8 @@ describe("the Security page's section", () => {
   it("freezes after the slug is typed, with the reason, saying what stops", async () => {
     await mount(<IncidentFreezeCard org="acme" orgName="Acme" admin />);
     await act(async () => all("freeze-ask")[0]!.props.onClick());
-    expect(text(all("freeze-summary")[0]!)).toContain("Nobody can read or change values");
-    expect(text(all("dialog")[0]!)).toContain("keep a token for them somewhere else first");
+    expect(text(all("freeze-summary")[0]!)).toContain("Nearly everything here stops at once, reading values included");
+    expect(text(all("dialog")[0]!)).toContain("keep those keys outside Varlatch first");
     expect(all("freeze-org")[0]!.props.disabled).toBe(true);
     act(() => all("freeze-reason")[0]!.props.onChange({ target: { value: "  A CI token leaked " } }));
     expect(all("freeze-org")[0]!.props.disabled).toBe(true);

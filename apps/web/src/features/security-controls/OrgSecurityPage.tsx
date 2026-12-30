@@ -99,7 +99,7 @@ export function OrgSecurityPage() {
     <PageHeader
       breadcrumbs={[{ label: orgName, to: `/o/${org}/projects` }, { label: "Security" }]}
       title="Security"
-      subtitle={`Extra protection for ${orgName}.${items.length > 0 ? ` ${protectionsSentence(items)}` : ""}`}
+      subtitle={`Extra protection for ${orgName}.${items.length > 0 && !controls.error ? ` ${protectionsSentence(items)}` : ""}`}
     />
   );
 

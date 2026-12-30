@@ -291,6 +291,13 @@ describe("after the review of #147", () => {
     for (const m of marks) expect(m.props.role).toBe("img");
   });
 
+  it("nothing written yet is not called fine", async () => {
+    await mount({ enabled: true, export: exportOf({ lastSuccessAt: null, lastHeartbeatAt: null }) });
+    const row = root.root.findByProps({ "data-testid": "look-audit-export" });
+    expect(row.props["data-state"]).toBe("none");
+    expect(JSON.stringify(root.toJSON())).toContain("Nothing has been copied yet to ");
+  });
+
   it("a new export waits for its first heartbeat; an older one without any is flagged", async () => {
     await mount({ enabled: true, export: exportOf({ createdAt: iso(10 * 60_000), lastHeartbeatAt: null }) });
     expect(text(one("audit-export-heartbeat"))).toContain("waiting for the first heartbeat");
@@ -406,7 +413,7 @@ describe("no export", () => {
     expect(text(one("look-audit-export"))).toContain("turned copies off");
     expect(all("look-audit-export-open")).toHaveLength(0);
     await mount({ enabled: true, export: exportOf({ state: "removed", removedAt: "2026-11-12T10:00:00.000Z", lag: null }) });
-    expect(text(one("look-audit-export"))).toContain("The last copy was removed on");
+    expect(text(one("look-audit-export"))).toContain("Copying stopped on");
   });
 });
 
