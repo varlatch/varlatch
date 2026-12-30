@@ -215,7 +215,7 @@ _Avoid_: cryptographic deletion, guaranteed erasure
 
 **Installation Configuration**:
 The small set of operator-chosen inputs an Installation is built from: its public URL, ingress mode, and optional integrations. Every other setting is generated or derived from it, never set independently.
-_Avoid_: env, settings (ambiguous with Installation settings in the dashboard)
+_Avoid_: env, settings (ambiguous with the Server page in the dashboard)
 
 **Installation Health**:
 Whether the whole Installation is operating as intended: its configuration, file modes, the disk and the clock, the certificate, the tailnet, backups, and custody. Distinct from Secret Plane readiness; degraded Installation Health never withholds secret retrieval.

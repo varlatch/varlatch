@@ -121,7 +121,7 @@ describe("Watcher tab", () => {
   it("shows a watched server's host facts and the service's answer apart, read-only, with no pair command", async () => {
     await show(WATCHED);
     expect(one("watcher-headline")).toBe("Being watched");
-    expect(one("watcher-coverage")).toContain("cannot be changed here");
+    expect(one("watcher-coverage")).toContain("on the server itself, not here");
     expect(one("watcher-host")).toContain("https://watch.example");
     expect(one("watcher-last-accepted")).not.toBe("Never");
     expect(one("watcher-service-said")).toBe("Watching");
@@ -182,7 +182,7 @@ describe("the Installation page's Watcher tab", () => {
 
   it("asks nothing when the admin-only backups read is refused, and says why", async () => {
     expect(await page(async () => Promise.reject(new Error("Installation Admin required")))).not.toHaveBeenCalled();
-    expect(one("watcher-error")).toContain("Installation Admin authority is required");
+    expect(one("watcher-error")).toContain("Only whoever administers this server can see this.");
   });
 
   it("asks once that read succeeded, lists the tab and shows the state", async () => {

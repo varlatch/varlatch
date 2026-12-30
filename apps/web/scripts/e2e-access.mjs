@@ -739,7 +739,7 @@ await page.goto(`${base}/credentials`);
 await page.waitForSelector('[data-testid="credentials-list"]', { timeout: 20000 });
 // The list renders before its rows load; wait for the marker, not the box.
 const marked = await page
-  .waitForFunction(() => document.querySelector('[data-testid="credentials-list"]')?.textContent?.includes("this session"), null, { timeout: 20000 })
+  .waitForFunction(() => document.querySelector('[data-testid="credentials-list"]')?.textContent?.includes("you are here"), null, { timeout: 20000 })
   .then(() => true, () => false);
 check("access.own-credential-listed-session-marker", "own credential listed with session marker", marked);
 

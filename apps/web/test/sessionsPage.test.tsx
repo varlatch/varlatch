@@ -107,11 +107,11 @@ it("says so when the server does not sign this browser out", async () => {
   expect(fake.toastError).toHaveBeenCalledWith("Could not sign out", { description: "sign-out failed: 503" });
 });
 
-it("calls the other browser bearers credentials, not sessions: this browser's earlier ones are among them", async () => {
+it("says that this browser's own tabs are among the other browser sign-ins", async () => {
   await mount();
   const text = JSON.stringify(root.toJSON());
-  expect(text).toContain("Other browser credentials · ");
-  expect(text).toContain("this browser's earlier ones included");
-  expect(text).toContain("Ended browser credentials · ");
+  expect(text).toContain("Earlier tabs and other browsers · ");
+  expect(text).toContain("so this browser has several");
+  expect(text).toContain("Browser sign-ins that ended · ");
   expect(text).not.toContain("browser sessions · ");
 });

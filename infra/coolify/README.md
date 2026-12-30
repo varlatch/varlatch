@@ -257,7 +257,7 @@ exercise explicit and audited rather than pretending to prevent it.
 
 ## Upgrades
 
-The dashboard's Installation settings → Release shows a newer release once
+The dashboard's Server → Updates shows a newer release once
 `varlatch upgrade --check --dir <the resource's directory>` has run on the
 host, for example after the scheduled backup. Here it only looks:
 `varlatch upgrade` itself does not apply to a Coolify deployment, which

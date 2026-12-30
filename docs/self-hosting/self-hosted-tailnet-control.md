@@ -79,7 +79,7 @@ If the node enrols using an untagged pre-auth key (a user key without `--tags`),
 
 - Tailnet access stays open; `varlatchd` does not close the tailnet listener for missing tags.
 - `varlatchd` logs a warning when it observes the untagged node on the self-hosted control server.
-- The listeners report (`GET /v1/installation/listeners`, under `observed.warnings`, and shown in the dashboard under **Installation settings > Tailnet**) displays a warning instructing you to re-enrol the node with a tagged pre-auth key (`headscale preauthkeys create --tags <tailnet_tags>`).
+- The listeners report (`GET /v1/installation/listeners`, under `observed.warnings`, and shown in the dashboard under **Server > Tailnet**) displays a warning instructing you to re-enrol the node with a tagged pre-auth key (`headscale preauthkeys create --tags <tailnet_tags>`).
 
 To clear the warning and ensure the node carries its tags, re-enrol the node using a tagged pre-auth key.
 
@@ -143,7 +143,7 @@ If you run separate self-hosted DERP servers instead of Headscale's embedded DER
 
 - **Enrolment pin:** When the node first reaches `Running`, `varlatchd` pins the canonical `controlUrl` and the MagicDNS suffix (Headscale's `dns.base_domain`) in `<data_dir>/tailnet-pin.json`. Because Headscale has no tailnet `StableID`, `tailnetId` is empty in the pin.
 - **Pin changes:** Changing `tailnet_control_url` to another server closes tailnet access (`control-url-changed`) and latches it closed; a different control server cannot be re-pinned in place and requires enrolling the node again. Changing only `dns.base_domain` under the same control server (`suffix-changed`) closes access until you re-pin on the host with `varlatchd admin tailnet repin`.
-- **Dashboard and API:** `GET /v1/installation/listeners` (and **Installation settings > Tailnet** in the dashboard) shows the configured `controlUrl` alongside the tailnet suffix, listener port, checks, and any untagged-node warning.
+- **Dashboard and API:** `GET /v1/installation/listeners` (and **Server > Tailnet** in the dashboard) shows the configured `controlUrl` alongside the tailnet suffix, listener port, checks, and any untagged-node warning.
 
 ## Related pages
 

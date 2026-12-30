@@ -602,7 +602,7 @@ func streamAndStageUpload(ctx context.Context, o uploadStageOpts, mr *multipart.
 		if cmp, ok := release.CompareVersions(o.RunningLauncher, *manifest.MinimumLauncher); !ok || cmp < 0 {
 			return uploadStageResult{}, &FetchError{
 				Reason:  "minimum-launcher",
-				Message: fmt.Sprintf("release %s requires launcher %s or newer (running %s); update the image using the verified digest in varlatchd-image.txt or the Release tab", o.Version, *manifest.MinimumLauncher, o.RunningLauncher),
+				Message: fmt.Sprintf("release %s requires launcher %s or newer (running %s); update the image using the verified digest in varlatchd-image.txt or the Updates tab", o.Version, *manifest.MinimumLauncher, o.RunningLauncher),
 			}
 		}
 	}

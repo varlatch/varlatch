@@ -354,7 +354,7 @@ describe("the Installation page's Release tab", () => {
 
   it("asks nothing when that read is refused, and says why", async () => {
     expect(await page(async () => Promise.reject(new Error("Installation Admin required")))).not.toHaveBeenCalled();
-    expect(one("release-error")).toContain("Installation Admin authority is required");
+    expect(one("release-error")).toContain("Only whoever administers this server can see its updates.");
   });
 
   it("asks once that read succeeded, and shows the release", async () => {

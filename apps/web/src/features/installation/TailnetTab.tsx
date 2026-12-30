@@ -64,8 +64,8 @@ function NotConfigured() {
     <SectionCard title="Tailnet listener" data-testid="tailnet-not-configured">
       <EmptyState
         icon={<Network size={20} />}
-        title="No tailnet listener configured in Varlatch"
-        description="varlatchd serves no tailnet listener. This does not tell whether Tailscale is installed or joined elsewhere on the host."
+        title="Varlatch has no Tailscale connection of its own"
+        description="Tailscale may still run on this server; Varlatch can't tell."
         className="py-8"
       />
     </SectionCard>
@@ -77,7 +77,7 @@ function Report({ report, now, deployment }: { report: TailnetListenerReport; no
   const summary = tailnetSummary(report, now);
   return (
     <>
-      <SectionCard title="Configured" description="From varlatchd's configuration. Not a sign that anything works." data-testid="tailnet-configured">
+      <SectionCard title="What is set" description="From varlatchd.conf on the server. Whether it works is below." data-testid="tailnet-configured">
         <dl className="grid gap-x-8 gap-y-3 px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]">
           <dt className="text-muted">Tailnet</dt>
           <dd className="font-mono text-[13px]">{configured.tailnet}</dd>
@@ -93,8 +93,8 @@ function Report({ report, now, deployment }: { report: TailnetListenerReport; no
       </SectionCard>
 
       <SectionCard
-        title="Observed"
-        description="What varlatchd last read of its node and checked itself, at start and every 60 seconds."
+        title="Does it work?"
+        description="The server checks this itself, when it starts and every 60 seconds."
         bodyClassName={table.wrap}
         data-testid="tailnet-checks"
         actions={
@@ -203,7 +203,7 @@ function Guidance({ report, deployment }: { report: TailnetListenerReport | null
   return (
     <SectionCard
       title={report ? (endpoint ? "Access rule" : "Turn on the browser endpoint") : "Set up Tailscale"}
-      description="For the operator: settings in varlatchd.conf on the host, access rules in the tailnet policy. The dashboard changes neither."
+      description="You do this in varlatchd.conf on the server and in your tailnet policy, not here."
       data-testid="tailnet-guidance"
     >
       <div className="space-y-4 px-5 py-4 text-[13px]">

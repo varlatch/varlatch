@@ -393,7 +393,7 @@ function OrgSwitcher({ org, collapsed }: { org: string | undefined; collapsed: b
           ...(admin
             ? [
                 {
-                  label: "Installation settings",
+                  label: "Server",
                   icon: <Server size={15} />,
                   hint: newerRelease ? <NewerReleaseDot /> : undefined,
                   onSelect: () => navigate(newerRelease ? RELEASE_TAB_PATH : "/installation/settings"),

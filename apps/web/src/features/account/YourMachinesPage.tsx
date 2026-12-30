@@ -49,13 +49,13 @@ export function YourMachinesPage() {
   const turnOff = useMutation({
     mutationFn: (m: MyMachine) => api.disableMyCredentialRemoteRenewal(m.credentialId),
     onSuccess: (_, m) => toast.success(`${m.name} can no longer ask`),
-    onError: (err, m) => toast.error(`Could not turn off ${m.name}`, { description: errorMessage(err) }),
+    onError: (err, m) => toast.error(`${m.name} can still ask`, { description: errorMessage(err) }),
     onSettled: changed,
   });
   const revoke = useMutation({
     mutationFn: (m: MyMachine) => api.revokeMyCredential(m.credentialId),
     onSuccess: (_, m) => toast.success(`${m.name} is signed out`),
-    onError: (err, m) => toast.error(`Could not revoke ${m.name}`, { description: errorMessage(err) }),
+    onError: (err, m) => toast.error(`Could not sign out ${m.name}`, { description: errorMessage(err) }),
     onSettled: changed,
   });
 
@@ -81,18 +81,18 @@ export function YourMachinesPage() {
   const askTurnOff = async (m: MyMachine) => {
     const live = new Date(m.sessionExpiresAt).getTime() > Date.now();
     const ok = await ask(m, {
-      title: `Turn off ${m.name}?`,
-      description: `It can no longer ask you for more time.${m.request ? " Its waiting request closes." : ""} ${live ? `Its session runs until ${formatMoment(m.sessionExpiresAt)}.` : "Its session has already ended."} To turn it on again, sign in at the machine and enable remote renewal there.`,
-      confirmLabel: "Turn off",
+      title: `Stop ${m.name} asking?`,
+      description: `It can no longer ask you for more time.${m.request ? " Its waiting request closes." : ""} ${live ? `It stays signed in until ${formatMoment(m.sessionExpiresAt)}.` : "It is no longer signed in."} To turn it on again, sign in there and run varlatch session remote-renewal enable.`,
+      confirmLabel: "Stop it asking",
     });
     if (ok) turnOff.mutate(m);
   };
   const askRevoke = async (m: MyMachine) => {
     const live = new Date(m.sessionExpiresAt).getTime() > Date.now();
     const ok = await ask(m, {
-      title: `Revoke ${m.name}?`,
-      description: `${live ? "Its session ends now, and it" : "It"} can no longer ask you for more time.${m.request ? " Its waiting request closes." : ""} Someone has to sign in at the machine again. It leaves this list.`,
-      confirmLabel: "Revoke",
+      title: `Sign out ${m.name}?`,
+      description: `${live ? "Commands there stop working at once, and it" : "It"} can no longer ask you for more time.${m.request ? " Its waiting request closes." : ""} You have to sign in there again. It leaves this list.`,
+      confirmLabel: "Sign out",
     });
     if (ok) revoke.mutate(m);
   };
@@ -106,10 +106,10 @@ export function YourMachinesPage() {
 
   const intro = (
     <p className="max-w-2xl text-[13.5px] leading-relaxed text-muted">
-      The machines you sign in at yourself. When a session runs out, the machine asks here and you decide.{" "}
+      The computers where you signed in with varlatch login. When the time is up, a computer asks here and you decide.{" "}
       {org && (
         <>
-          For CI, servers and agents that work unattended, see{" "}
+          For servers, CI and AI agents, see{" "}
           <Link to={`/o/${org}/access?tab=machines`} className="link" data-testid="access-machines-link">
             Access, Machines
           </Link>
@@ -175,8 +175,8 @@ export function YourMachinesPage() {
                 className="max-sm:px-4 max-sm:py-10"
                 icon={<Laptop size={22} />}
                 title="No computer can ask you yet"
-                description="Turn on remote renewal at a machine you are signed in at, then confirm it with your passkey. From then on you can give it more time from your phone."
-                />
+                description="Run this on a computer where you are signed in, then confirm with your passkey. From then on you can give it more time from your phone."
+              />
               <div className="-mt-6 flex justify-center px-4 pb-8 sm:px-6 sm:pb-10">
                 <EnableCommand />
               </div>
@@ -203,8 +203,8 @@ function MachineMenu({ machine: m, onRename, onTurnOff, onRevoke }: { machine: M
         { label: "Rename…", icon: <Pencil size={15} />, onSelect: onRename, "data-testid": `machine-rename-${m.id}` },
         ...(m.rule === "disabled"
           ? []
-          : [{ label: "Turn off…", icon: <PowerOff size={15} />, onSelect: onTurnOff, "data-testid": `machine-off-${m.id}` }]),
-        { label: "Revoke…", icon: <CircleSlash size={15} />, danger: true, separatorBefore: true, onSelect: onRevoke, "data-testid": `machine-revoke-${m.id}` },
+          : [{ label: "Stop it asking…", icon: <PowerOff size={15} />, onSelect: onTurnOff, "data-testid": `machine-off-${m.id}` }]),
+        { label: "Sign out…", icon: <CircleSlash size={15} />, danger: true, separatorBefore: true, onSelect: onRevoke, "data-testid": `machine-revoke-${m.id}` },
       ]}
     >
       <MoreVertical size={18} />
@@ -216,7 +216,7 @@ const STATES = {
   waiting: { label: "Waiting for you", dot: "warn", tile: "border-warn/40 bg-warn/10 text-warn" },
   "signed-in": { label: "Signed in", dot: "ok", tile: "border-accent/30 bg-accent/10 text-accent" },
   "can-ask": { label: "Can ask", dot: "muted", tile: "border-bd bg-inset text-fg" },
-  "sign-in": { label: "Sign in at the machine", dot: "muted", tile: "border-bd bg-inset text-subtle" },
+  "sign-in": { label: "Signed out", dot: "muted", tile: "border-bd bg-inset text-subtle" },
 } as const;
 
 function Tile({ state }: { state: MyMachine["state"] }) {
@@ -232,25 +232,25 @@ function nextLine(m: MyMachine, now: number): string {
   const live = new Date(m.sessionExpiresAt).getTime() > now;
   if (live) {
     const until = `Until ${formatMoment(m.sessionExpiresAt, now)}`;
-    if (!m.pickedUp) return `${until}. Approved; it switches to the new session when it next connects`;
+    if (!m.pickedUp) return `${until}. Approved; it gets the extra time when it next connects`;
     if (m.rule === "disabled") return `${until}, then it needs a sign-in: you turned asking off`;
-    if (m.rule === "blocked") return `${until}, then it needs a sign-in: an admin has blocked remote renewal`;
+    if (m.rule === "blocked") return `${until}, then it needs a sign-in: an admin turned this off for everyone`;
     // A chain's last session ends with the chain, after its last chance to ask.
     const last = m.askUntil !== null && m.askUntil < m.sessionExpiresAt;
-    if (m.rule === "chain-cap" || last) return `${until}, then it needs a sign-in: it has been renewed for as long as allowed`;
+    if (m.rule === "chain-cap" || last) return `${until}, then it needs a sign-in: it has had all the time allowed`;
     return m.rule ? `${until}, then it needs a sign-in` : `${until}, then it can ask you`;
   }
-  const ended = `Session ended ${timeAgo(m.sessionExpiresAt, now)}`;
+  const ended = `Signed out ${timeAgo(m.sessionExpiresAt, now)}`;
   if (m.askUntil && new Date(m.askUntil).getTime() > now) return `${ended}. It can ask until ${formatMoment(m.askUntil, now)}`;
   switch (m.rule) {
     case "disabled":
       return `${ended}. You turned asking off`;
     case "blocked":
-      return `${ended}. An admin has blocked remote renewal`;
+      return `${ended}. An admin turned this off for everyone`;
     case "chain-cap":
-      return `${ended}. It has been renewed for as long as allowed`;
+      return `${ended}. It has had all the time allowed`;
     case "not-activated":
-      return `${ended}. It never used the session you approved`;
+      return `${ended}. It never used the time you gave`;
     default:
       return ended;
   }
@@ -346,7 +346,7 @@ function WaitingMachine({ machine: m, request, actions }: { machine: MyMachine; 
         ) : (
           <>
             {page.capped ? (
-              <Callout tone="warn" icon={<TimerOff size={16} />} className="mt-4" title="No more renewals for this machine" data-testid="waiting-capped">
+              <Callout tone="warn" icon={<TimerOff size={16} />} className="mt-4" title="It has had all the time allowed" data-testid="waiting-capped">
                 {cappedText(page, now)}
               </Callout>
             ) : (
@@ -357,7 +357,7 @@ function WaitingMachine({ machine: m, request, actions }: { machine: MyMachine; 
                 </p>
                 <p className="mt-0.5 text-xs text-muted">
                   {duration(Math.max(60, Math.round((new Date(page.quotedExpiresAt).getTime() - now) / 1000)))} from now
-                  {page.shortensSource && `, sooner than its current session (${formatMoment(page.sourceExpiresAt, now)})`}
+                  {page.shortensSource && `, sooner than now (${formatMoment(page.sourceExpiresAt, now)})`}
                 </p>
               </div>
             )}
@@ -372,7 +372,7 @@ function WaitingMachine({ machine: m, request, actions }: { machine: MyMachine; 
                 <Detail label="Client" value={page.client ?? "not given"} />
                 <Detail label="User agent" value={page.requesterUserAgent ?? "not given"} />
               </dl>
-              <p className="pb-2 text-xs text-muted">The address and user agent are what the request came with; they are not proof of which machine sent it.</p>
+              <p className="pb-2 text-xs text-muted">The address and user agent are what the request came with; they are no proof of which computer sent it.</p>
             </details>
             {notice && (
               <p className="mt-1 text-[13px] text-warn" role="status" data-testid="waiting-notice">
@@ -412,7 +412,7 @@ function WaitingMachine({ machine: m, request, actions }: { machine: MyMachine; 
                       Deny
                     </Button>
                   </div>
-                  <p className="mt-2.5 text-xs text-muted">Approve only if you expect this machine to ask.</p>
+                  <p className="mt-2.5 text-xs text-muted">Approve only if you expect this computer to ask.</p>
                 </>
               )}
             </div>
@@ -449,8 +449,8 @@ function EnableCommand({ className }: { className?: string }) {
 function OtherSessions({ sessions, now }: { sessions: MyMachineSession[]; now: number }) {
   return (
     <SectionCard
-      title="Cannot ask yet"
-      description="CLI sessions without remote renewal. Run the command at the machine, then confirm with your passkey."
+      title="Can't ask yet"
+      description="Run the command on that computer, then confirm with your passkey."
       data-testid="machines-other-sessions"
     >
       <ul>
@@ -525,7 +525,7 @@ function RenameDialog({ machine: m, onClose, onRenamed }: { machine: MyMachine; 
           htmlFor="rename-name"
           helpId="rename-help"
           error={rename.error ? (nameRefusal(rename.error) ?? errorMessage(rename.error)) : undefined}
-          hint="You see this name when the machine asks for more time."
+          hint="You see this name when it asks for more time."
         >
           <Input
             id="rename-name"

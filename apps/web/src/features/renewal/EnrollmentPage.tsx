@@ -227,7 +227,7 @@ function Body({ page, now }: { page: RenewalEnrollmentPage; now: number }) {
           <p className="mt-2 text-[13px] text-muted">
             {machine} can ask you for more time from your phone, for up to {maxAge}. Turn it off under{" "}
             <Link to="/account/machines" className="link">
-              Your machines
+              My computers
             </Link>
             .
           </p>

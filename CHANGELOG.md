@@ -32,6 +32,16 @@ fixes.
 - **The audit log shows what you ask for**: everything, secrets shown, changes, or
   what was refused. The same thing again and again is one line that says how
   often. Finding a word, a person or a time is under **More filters**.
+- **Installation settings is now called Server.** Its Backups tab starts with
+  whether you have a backup and the one command that makes one, then keeping your
+  two keys elsewhere and testing a backup. Release is called **Updates**,
+  Outbound **Network** and Remote renewal **Phone approvals**. Links to the old
+  tabs still work.
+- **Account: My computers** is what was Your machines. Signing a computer or
+  another browser out now asks first, and says what stops.
+- **Settings** no longer repeats Security, Backups and Appearance. Deleting an
+  organization says what happens in three sentences, with what isn't erased under
+  **What this doesn't erase**.
 - **Webhooks moved to Settings**, for people who may manage the organization. You
   tick what to be told about instead of typing the names of events.
 - **The Security page is four protections in plain words**, off, on or only

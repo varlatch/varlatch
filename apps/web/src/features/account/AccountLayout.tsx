@@ -16,7 +16,7 @@ import { usePendingRenewals } from "../renewal/RenewalRequests";
 export function AccountLayout() {
   const { api, identityId } = useSession();
   const { pathname } = useLocation();
-  const section = pathname.endsWith("/security") ? "Security" : pathname.endsWith("/sessions") ? "Signed in" : pathname.endsWith("/machines") ? "My computers" : "Profile";
+  const section = pathname.endsWith("/security") ? "Security" : pathname.endsWith("/sessions") ? "Sessions" : pathname.endsWith("/machines") ? "My computers" : "Profile";
   const org = useCurrentOrg();
   const orgName = useOrgName(org);
   useMeRealtime(["credential"], [["me-credentials"]]);
@@ -70,7 +70,7 @@ export function AccountLayout() {
                 : []),
               {
                 key: "sessions",
-                label: "Signed in",
+                label: "Sessions",
                 to: "/account/sessions",
                 "data-testid": "account-tab-sessions",
               },

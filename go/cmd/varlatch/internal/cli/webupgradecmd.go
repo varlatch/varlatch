@@ -113,7 +113,7 @@ func (r *Run) upgradeWeb(ctx context.Context, form string, u *upgrade.Upgrader, 
 		if err := heartbeat(ctx, true); err != nil {
 			return r.warn("varlatch upgrade --enable-web: the helper's heartbeat was not recorded; the next release check records it: " + err.Error())
 		}
-		return r.println("Installation Admins can now ask for an upgrade to the next release in the web app (Installation settings, Release), when every line of its pre-flight passes. This host checks, verifies, backs up and upgrades; sudo varlatch upgrade --disable-web turns it off.")
+		return r.println("Installation Admins can now ask for an upgrade to the next release in the web app (Server, Updates), when every line of its pre-flight passes. This host checks, verifies, backs up and upgrades; sudo varlatch upgrade --disable-web turns it off.")
 	}
 	// --from-request: the path unit's service.
 	src := selfUpdateSource(r)

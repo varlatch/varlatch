@@ -182,7 +182,7 @@ the Root KEK later, see
 
 ## Upgrading by digest
 
-For containers in `managed` mode, upgrade from the Release tab or with
+For containers in `managed` mode, upgrade from the Updates tab or with
 `varlatch upgrade --remote` instead: see
 [Upgrading a container (managed mode)](../operations/upgrade.md#upgrading-a-container-managed-mode)
 (and [Moving an existing container to managed mode](../operations/upgrade.md#moving-an-existing-container-to-managed-mode)
@@ -191,7 +191,7 @@ to switch from `pinned` to `managed`).
 In `pinned` mode, the pinned image digest **is** the version. (In `managed` mode,
 you only update the image digest when a newer launcher is needed, for example
 when a release sets `minimumLauncher`, then run the release upgrade from the
-Release tab or `varlatch upgrade --remote`.)
+Updates tab or `varlatch upgrade --remote`.)
 
 1. Look up and verify the new release's digest ([Verifying a release](../operations/verify-release.md)).
 2. Take a fresh backup (`docker exec <container> varlatchd admin backup run`) and
@@ -208,7 +208,7 @@ you came from can still open the upgraded database. In `pinned` mode, check
 before you deploy by running the new image once, with the running container
 left as it is (in `managed` mode, one-off commands without
 `/var/lib/varlatch-runtime` refuse with `adoption-required`; upgrade through
-the Release tab or `varlatch upgrade --remote` instead):
+the Updates tab or `varlatch upgrade --remote` instead):
 
 ```sh
 docker run --rm --read-only -v /srv/varlatch/data:/var/lib/varlatch \
@@ -233,7 +233,7 @@ equivalent only on `0.60.0` and later.
 **A release that is not rollback-safe (`pinned` mode only).** Its release notes
 say so, and the new container does not start: it stops with a message that its
 schema upgrade is not rollback-safe and changes nothing. In `managed` mode,
-upgrade through the Release tab or `varlatch upgrade --remote` instead (see
+upgrade through the Updates tab or `varlatch upgrade --remote` instead (see
 [Approving an irreversible upgrade](../operations/upgrade.md#approving-an-irreversible-upgrade)).
 In `pinned` mode, upgrade by hand (these commands mount `varlatchd.conf`
 without `/var/lib/varlatch-runtime` and refuse with `adoption-required` when

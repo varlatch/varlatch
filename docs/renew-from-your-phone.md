@@ -129,9 +129,9 @@ machine that enrolled two keys: sign in there again.
 You can turn remote renewal off for a machine at any time:
 
 - **From the dashboard (works even after the session has expired):** open
-  **Account → Your machines**, open the machine's menu, and choose **Turn
-  off** (before **0.72.0**: **Account → Sessions**, **Turn off remote
-  renewal**, which still works). Use the dashboard if the machine's session has already expired
+  **Account → My computers**, open the computer's menu, and choose **Stop it
+  asking** (before **0.73.0**: **Your machines**, **Turn off**; before
+  **0.72.0**: **Account → Sessions**, where it can still be done). Use the dashboard if the machine's session has already expired
   (while still in its 24-hour grace window), because the CLI command below
   authenticates with the stored session and fails once it expires.
 - **From the machine (while the stored session is still valid):**
@@ -155,7 +155,7 @@ locally. To turn remote renewal back on, sign in again at the machine with
 `varlatch session remote-renewal enable`.
 
 If you want an **immediate server-side cutoff** of the machine's access as
-well, choose **Revoke** in the machine's menu under **Account → Your machines**,
+well, choose **Sign out** in the computer's menu under **Account → My computers**,
 or under **Account → Sessions** (which revokes the session
 and every renewal in its chain and closes pending requests). You can also run
 `varlatch logout` on the machine, but check its output to confirm it says the
@@ -169,8 +169,8 @@ under **Account → Sessions**.
 Varlatch sends no email. To get a push alert on your phone whenever a machine
 asks for more time, set a personal **Notification URL** on your account. Even
 without one, pending requests always appear in a banner at the top of the
-dashboard and under **Account → Your machines** (before **0.72.0**: **Account →
-Sessions → Renewal requests**).
+dashboard and under **Account → My computers** (before **0.73.0**: **Your machines**;
+before **0.72.0**: **Account → Sessions → Renewal requests**).
 
 ### Worked example with ntfy
 
@@ -240,7 +240,7 @@ Open the request page on your phone in any of four ways:
   on your phone (it must be on your installation's configured dashboard origin,
   `public_url` over `https://`);
 - click **Review** in the banner at the top of the dashboard;
-- open **Account → Your machines** in the dashboard, where you can also approve
+- open **Account → My computers** in the dashboard, where you can also approve
   or deny it directly.
 
 ### Check the account and details
@@ -282,7 +282,7 @@ renewed session, the old session is replaced.
 
 Tap **Deny** (no passkey needed). The machine is told the renewal was denied
 and cannot ask again for that session for **1 hour**. If you did not expect the
-machine to ask, also revoke it under **Account → Your machines**.
+machine to ask, also sign it out under **Account → My computers**.
 
 ### Expiry, the 24-hour grace window, and limits
 
@@ -299,21 +299,21 @@ machine to ask, also revoke it under **Account → Your machines**.
   (Before **0.72.0**: 3 pending requests and 10 in 24 hours across all your
   machines.)
 
-### Your machines
+### My computers
 
-**Account → Your machines** (from **0.72.0**) lists every machine that can ask
+**Account → My computers** (**Your machines** in **0.72.0**) lists every machine that can ask
 you for more time, the ones waiting for you first:
 
 - **Waiting for you:** approve or deny it there, at the exact time it shows.
 - **Signed in:** its session is valid, until the time shown.
 - **Can ask:** its session ended, and it can still ask for a new one.
-- **Sign in at the machine:** only a sign-in there helps. It leaves the list
+- **Signed out:** only signing in there helps. It leaves the list
   after 30 days, or when another machine takes its name.
 
 A machine keeps its name when its session is renewed. Two of your machines
 cannot have the same name while they are signed in or can still ask. The menu of
-a machine has **Rename**, **Turn off** (it can no longer ask; its session runs
-out) and **Revoke** (that, and its session ends now). CLI sessions without remote
+a machine has **Rename**, **Stop it asking** (it can no longer ask; its session
+runs out) and **Sign out** (that, and its session ends now). CLI sessions without remote
 renewal are listed below, with the command that turns it on.
 
 Machines that work unattended, such as CI jobs and servers, are under **Access →
@@ -497,7 +497,7 @@ phone allows background notifications for the ntfy app. If you use iOS with a
 self-hosted ntfy server, make sure
 [iOS instant notifications](https://docs.ntfy.sh/config/#ios-instant-notifications)
 are configured, or use `https://ntfy.sh`. You can always approve directly from
-the printed request link, the dashboard banner, or **Account → Your machines**
+the printed request link, the dashboard banner, or **Account → My computers**
 without waiting for an alert.
 
 **`enrollment-unconfirmed` after running `enable --no-wait`.**
@@ -513,9 +513,9 @@ Unset `VARLATCH_TOKEN` if it is set in your shell, sign in at the machine with
 
 **`disable` fails on an expired session.**
 `varlatch session remote-renewal disable` authenticates with the stored
-credential, so it fails once that session has expired. Open **Account → Your
-machines** in the dashboard and choose **Turn off** in the machine's menu (or
-**Revoke** to end the chain immediately).
+credential, so it fails once that session has expired. Open **Account → My
+computers** in the dashboard and choose **Stop it asking** in the computer's menu
+(or **Sign out** to end the chain immediately).
 
 **"Remote renewal was turned off for this session".**
 Turning remote renewal off cannot be undone on the same session. Sign in again

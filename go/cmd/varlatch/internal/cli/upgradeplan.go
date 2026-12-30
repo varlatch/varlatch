@@ -144,7 +144,7 @@ func (r *Run) waitRemotePlan(poller *apiclient.Client, id string, versions []str
 		default:
 			plan, _ := jsval.Get(st, "plan")
 			if strField(plan, "id") != id {
-				return Fail(cmd+": the server no longer has this upgrade (another one, or a restore, replaced it). See the Release tab.", ExitFailure)
+				return Fail(cmd+": the server no longer has this upgrade (another one, or a restore, replaced it). See the Updates tab.", ExitFailure)
 			}
 			reached := numField(plan, "reached")
 			ended := strField(plan, "ended")
@@ -162,10 +162,10 @@ func (r *Run) waitRemotePlan(poller *apiclient.Client, id string, versions []str
 		select {
 		case <-waitCtx.Done():
 			if wasInterrupted() {
-				_ = r.warn("Stopped waiting. The upgrade goes on without you: cancel it in the Release tab.")
+				_ = r.warn("Stopped waiting. The upgrade goes on without you: cancel it in the Updates tab.")
 				return ExitWith(ExitInterrupted)
 			}
-			return Fail(cmd+": stopped waiting after "+remotePlanWaitTimeout.String()+". See the Release tab for how far it got.", ExitTempfail)
+			return Fail(cmd+": stopped waiting after "+remotePlanWaitTimeout.String()+". See the Updates tab for how far it got.", ExitTempfail)
 		case <-time.After(remoteUpgradePollInterval):
 		}
 	}

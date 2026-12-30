@@ -172,7 +172,7 @@ func (r *Run) upgradeRemote(opts remoteUpgradeOptions) error {
 		return Fail("varlatch upgrade --remote: this container installation is running in pinned mode (not managed by the launcher); adopt managed mode or deploy a new image by digest.", ExitFailure)
 	}
 	if deployment == "systemd" {
-		return Fail("varlatch upgrade --remote: this installation runs on a systemd host; remote CLI upgrades are supported for launcher-managed containers (use the Release tab in the web app or sudo varlatch upgrade on the host).", ExitFailure)
+		return Fail("varlatch upgrade --remote: this installation runs on a systemd host; remote CLI upgrades are supported for launcher-managed containers (use the Updates tab in the web app or sudo varlatch upgrade on the host).", ExitFailure)
 	}
 
 	kind := upgraderequest.KindUpgrade
@@ -476,7 +476,7 @@ func (r *Run) waitRemoteUpgrade(ctx context.Context, poller, confirmer *apiclien
 				_ = r.warn("Stopped waiting (request " + reqID + " remains on the server).")
 				return ExitWith(ExitInterrupted)
 			}
-			return Fail("varlatch upgrade --remote: stopped waiting for request "+reqID+" after "+remoteUpgradeWaitTimeout.String()+"; it may still be running on the server (see the Release tab, or run varlatch upgrade --remote again to follow it).", ExitTempfail)
+			return Fail("varlatch upgrade --remote: stopped waiting for request "+reqID+" after "+remoteUpgradeWaitTimeout.String()+"; it may still be running on the server (see the Updates tab, or run varlatch upgrade --remote again to follow it).", ExitTempfail)
 		case <-time.After(remoteUpgradePollInterval):
 		}
 

@@ -302,7 +302,7 @@ The dashboard never upgrades Varlatch, and neither varlatchd nor the browser
 looks for releases. `varlatch upgrade --check` on the host does: when it
 asks GitHub for the latest release (no version, no `--release-dir`), it also
 records what it found in this installation, and Installation Admins see it
-under **Installation settings → Release**, with the command to run here.
+under **Server → Updates**, with the command to run here.
 
 ```sh
 varlatch upgrade --check --dir /srv/varlatch

@@ -186,8 +186,8 @@ const row = (key: string) => root.root.find((n) => n.type === "tr" && n.props["d
 describe("Tailnet tab", () => {
   it("without a tailnet listener, claims nothing about Tailscale on the host and shows how to add it", async () => {
     await mount(async () => ({ tailnet: null }));
-    expect(text(byTestId("tailnet-not-configured"))).toContain("No tailnet listener configured in Varlatch");
-    expect(text(byTestId("tailnet-not-configured"))).toContain("does not tell whether Tailscale is installed or joined elsewhere");
+    expect(text(byTestId("tailnet-not-configured"))).toContain("Varlatch has no Tailscale connection of its own");
+    expect(text(byTestId("tailnet-not-configured"))).toContain("Tailscale may still run on this server");
     expect(all("tailnet-checks")).toHaveLength(0);
     expect(text(byTestId("tailnet-add-lines"))).toContain("tailnet_https_port = 8688");
     expect(text(byTestId("tailnet-guidance"))).toContain("sudo systemctl restart varlatchd");

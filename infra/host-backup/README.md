@@ -30,7 +30,7 @@ scheduler; the underlying commands are documented in
   archive is a failure, never a quiet success.
 - **The release check comes last and never fails a run.** After a successful
   backup, the run looks for a newer release (`varlatch upgrade --check`) and
-  records what it found for the dashboard's Installation → Release tab. It
+  records what it found for the dashboard's **Server → Updates**. It
   is bounded (120 seconds) and advisory: a failed check is a line in the
   journal, never a failed unit, and a failed backup stops the run before it.
   Set `RELEASE_CHECK=off` in `config.env` on a host that cannot reach GitHub.
