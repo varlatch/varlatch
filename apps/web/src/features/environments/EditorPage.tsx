@@ -76,6 +76,9 @@ type Row = {
 };
 type Segment = "all" | "secrets";
 
+/** How long leaving for an app may take before this page counts as still in use. */
+const LEAVING_MS = 10_000;
+
 export function EditorPage() {
   const { org, project, environment, environments } = useEnvironmentContext();
   const slug = project.slug;
@@ -241,7 +244,14 @@ export function EditorPage() {
   const whatIsUnsaved = drafts.count > 0 ? `You have ${plural(drafts.count, "unsaved change")} in ${envName}.` : `You typed a new setting for ${envName} and did not add it.`;
   useUnsavedGuard(unsaved && leaving === null, whatIsUnsaved);
   useEffect(() => {
-    if (leaving) goBack(leaving);
+    if (!leaving) return;
+    const stay = goBack(leaving);
+    // Still here after this: the browser was stopped, or the app doesn't answer.
+    const timer = setTimeout(() => {
+      stay();
+      setLeaving(null);
+    }, LEAVING_MS);
+    return () => clearTimeout(timer);
   }, [leaving]);
   const backToApp = async (address: string) => {
     const go =

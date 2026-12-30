@@ -47,20 +47,23 @@ export function waitingAt(identityId: string | null, org: string, project: strin
   }
 }
 
-/** Leaves for the app. The answer is forgotten once the page is really gone. */
-export function goBack(address: string): void {
-  window.addEventListener(
-    "pagehide",
-    () => {
-      try {
-        sessionStorage.removeItem(KEY);
-      } catch {
-        // It ends with the tab.
-      }
-    },
-    { once: true },
-  );
+/**
+ * Leaves for the app. The answer that went with it is forgotten once the
+ * page is really gone; the function returned takes that back, for a page
+ * that stayed.
+ */
+export function goBack(address: string): () => void {
+  const gone = () => {
+    try {
+      const w = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as Partial<Waiting> | null;
+      if (w?.address === address) sessionStorage.removeItem(KEY);
+    } catch {
+      // It ends with the tab.
+    }
+  };
+  window.addEventListener("pagehide", gone, { once: true });
   location.replace(address);
+  return () => window.removeEventListener("pagehide", gone);
 }
 
 /** The host of an app's address, once the server says that the operator named it; null until then, and otherwise. */

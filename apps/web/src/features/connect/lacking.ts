@@ -15,7 +15,7 @@ export async function lackingIn(api: Reads, org: string, project: string, enviro
   const found = await Promise.all(
     environments.map(async (name) => {
       const environment = there.items.find((e) => e.name === name);
-      if (!environment) return { environment: name, names: [] };
+      if (!environment) throw new Error(`${name} is not listed`);
       const { items } = await api.effectiveConfiguration(org, project, name);
       const names = contractItemsOf(contract).filter((c) => cellStateOf(items.find((i) => i.name === c.name), c, environment) === "missing_required");
       return { environment: name, names: names.map((c) => c.name) };

@@ -205,7 +205,7 @@ func (s ConnectSignIn) words() string {
 }
 
 func (in ConnectTokensInput) binding(organizationID string) *auth.Binding {
-	may := "list the names there and in environments derived from it, and let its machines use every secret there, which gives them the values. It can't change anything"
+	may := "list the names, and let its machines use every secret, there and in environments derived from it, which gives the machines the values. It can't change anything"
 	if in.EntryLinks {
 		may += ", but it can ask members to enter missing values"
 	}
