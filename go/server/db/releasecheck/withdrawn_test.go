@@ -114,6 +114,7 @@ func TestTheFixKeepsWhatTheWithdrawnReleaseBrought(t *testing.T) {
 		{"the same step", sinceDecl(t, "0.70.0", last-1, "", ""), sinceDecl(t, "0.70.0", last-1, "", ""), same, ""},
 		{"an edited step", sinceDecl(t, "0.70.0", last-1, "", ""), sinceDecl(t, "0.70.0", last-1, "", ""), edited, fmt.Sprintf("the step to schema %d is not the one it ran", last)},
 		{"an unknown step", sinceDecl(t, "0.70.0", last-1, "", ""), sinceDecl(t, "0.70.0", last-1, "", ""), none, fmt.Sprintf("its step to schema %d is not known", last)},
+		{"an edited step, and a previous that hides it", sinceDecl(t, "0.70.0", last, "", ""), sinceDecl(t, "0.70.0", last-1, "", ""), edited, fmt.Sprintf("the step to schema %d is not the one it ran", last)},
 		{"no step of its own", sinceDecl(t, "0.70.0", last, "", ""), sinceDecl(t, "0.70.0", last, "", ""), none, ""},
 		{"the correction in a new step", sinceDecl(t, "0.70.0", last-2, "", ""), declOf(t, last-1, "0.70.0", last-2, "", ""), same, ""},
 		{"a dropped step", sinceDecl(t, "0.70.0", last, "", ""), declOf(t, last+1, "0.70.0", last, "", ""), same, "a database it wrote would be refused"},

@@ -38,7 +38,9 @@
 # one (go/release/withdrawn.json), given as <previous-varlatchd>: nothing
 # returns to it, so steps 3 and 4 become: the conformance suites write to an
 # installation with the withdrawn release, and the new release upgrades that,
-# opens its Root KEK and archives it. Step 5 follows as above.
+# opens its Root KEK, archives it and serves it. A suite that fails with the
+# withdrawn release is said, not a failure: what it wrote until then is used.
+# Step 5 follows as above.
 #
 # Docker is not needed; nothing here needs privileges. Exit 0 when every
 # step holds, 1 otherwise.
@@ -146,6 +148,25 @@ new_takes() {
     || fail "the new release cannot archive what the other release wrote"
 }
 
+# new_serves <installation directory>: the new release serves it until
+# /readyz answers, then stops.
+new_serves() {
+  port=$(node -e 'const s = require("node:net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })')
+  sed "s/^listen = .*/listen = 127.0.0.1:$port/" "$1/varlatchd.conf" > "$1/serve.conf"
+  "$new" serve --config "$1/serve.conf" > "$1/serve.log" 2>&1 &
+  pid=$!
+  ready=false tries=0
+  while [ "$tries" -lt 60 ] && kill -0 "$pid" 2> /dev/null; do
+    if curl -sf -m 5 "http://127.0.0.1:$port/readyz" > /dev/null; then ready=true; break; fi
+    tries=$((tries + 1))
+    sleep 1
+  done
+  kill "$pid" 2> /dev/null || true
+  wait "$pid" || true
+  [ "$ready" = true ] || { cat "$1/serve.log" >&2; fail "the new release does not serve what the other release wrote (its messages are above)"; }
+  echo "the new release serves it"
+}
+
 if [ "$G6_ROLLBACK_SAFE" = withdrawn ]; then
   written="$out/withdrawn"
   if [ "$conformance" = on ]; then
@@ -154,13 +175,14 @@ if [ "$G6_ROLLBACK_SAFE" = withdrawn ]; then
     # shellcheck disable=SC2086 # one word per --suite and suite name
     VARLATCH_GO_BINARY_FROM="$out/withdrawn" VARLATCH_GO_BINARY_KEEP="$written" \
       node scripts/conformance/run.mjs --target "go-binary:$previous" --cli "$cli" $suites --report "$out/withdrawn-report.json" \
-      || fail "the conformance suites fail with the withdrawn release"
+      || echo "::warning::conformance suites fail with the withdrawn release: what they wrote until then is used"
     [ -d "$written/data" ] || fail "the withdrawn release's run kept no data"
   fi
   step "the new release on what the withdrawn release wrote"
   new_takes "$written" "$out/upgrade-withdrawn.json"
   [ "$(jq -er '.to' "$out/upgrade-withdrawn.json")" = "$new_schema" ] \
     || fail "what the withdrawn release wrote is not at the new release's schema"
+  new_serves "$written"
 else
 step "the previous release on the upgraded database"
 previous_status "$out/upgraded/varlatchd.conf" "$out/rollback-status.json" "$previous_schema"

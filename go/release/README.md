@@ -122,17 +122,25 @@ To withdraw 0.71.0 in favor of 0.71.1, with 0.70.0 as the last good release:
 CI holds the fix to this. `releasecheck previous` refuses a `previous` that passes
 over a release `withdrawn.json` doesn't name, or that is itself named there.
 `check-withdrawn.sh` compares the steps and the two limits. `g6.sh` lets the
-withdrawn release write to an installation, then upgrades it with the fix, and
-runs the fix on it.
+withdrawn release write to an installation, upgrades that with the fix, and
+starts the fix on it. When the test suites fail on the withdrawn release itself,
+what they wrote until then is used.
 
-**An installation that runs 0.71.0** has no tested step to 0.71.1. It goes back
-to 0.70.0 first, which keeps its data, and then takes 0.71.1 like any other:
+**An installation that runs 0.71.0** has no tested step to 0.71.1. What it does
+depends on how it got there:
 
-```sh
-varlatch upgrade --remote --rollback   # a managed container
-sudo varlatch upgrade --rollback       # a systemd host
-```
+- **0.71.0 is rollback-safe for the release it came from:** go back first, which
+  keeps the data, then take 0.71.1 like any other release.
 
-Going back is refused when the step to 0.71.0 was irreversible. Such an
-installation takes 0.71.1 as an irreversible upgrade, with the confirmation that
-asks for.
+  ```sh
+  varlatch upgrade --remote --rollback   # a managed container
+  sudo varlatch upgrade --rollback       # a systemd host
+  ```
+
+- **It is not:** don't go back. A managed container refuses it, but a systemd host
+  offers to restore the snapshot from before the upgrade. That loses every
+  change made since, and credentials revoked since work again.
+
+An installation that shouldn't go back, one where going back is refused, and one
+first installed as 0.71.0 take 0.71.1 as an irreversible upgrade, with the
+confirmation that asks for. Write only what applies in the release notes.

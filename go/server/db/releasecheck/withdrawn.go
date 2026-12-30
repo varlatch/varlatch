@@ -115,9 +115,13 @@ func notCarried(d, withdrawn release.Declaration, withdrawnSteps []stepSum) []st
 	if d.SchemaVersion < withdrawn.SchemaVersion {
 		problems = append(problems, fmt.Sprintf("its schema is %d, this one's %d: a database it wrote would be refused", withdrawn.SchemaVersion, d.SchemaVersion))
 	}
-	from := int64(1)
-	if d.Previous != nil {
-		from = d.Previous.SchemaVersion
+	// The steps after the older of the two previous releases' schemas. (A
+	// release that passes one over names a previous.)
+	from := withdrawn.SchemaVersion
+	for _, p := range []*release.Previous{d.Previous, withdrawn.Previous} {
+		if p != nil {
+			from = min(from, p.SchemaVersion)
+		}
 	}
 	at := func(steps []stepSum, to int64) *stepSum {
 		if i := slices.IndexFunc(steps, func(s stepSum) bool { return s.To == to }); i >= 0 {
