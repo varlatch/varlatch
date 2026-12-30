@@ -3,6 +3,7 @@ import React from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { VarlatchApiError } from "@varlatch/sdk";
 
 /**
  * credential-lifetime in Access, Machines (ADR-0054 step 4.3): while the
@@ -195,7 +196,7 @@ describe("New machine", () => {
 
   it("still shows the token when the access was refused, and says so", async () => {
     fake.api.createGrant = vi.fn(async () => {
-      throw new Error("Not allowed");
+      throw new VarlatchApiError(403, { code: "PERMISSION_DENIED", message: "Not allowed", requestId: "r" });
     });
     await openNewMachine();
     await choose("machine-project", "prj_1");
@@ -204,5 +205,38 @@ describe("New machine", () => {
     expect(text(byTestId("one-time-credential")[0]!)).toContain("vlt_once");
     expect(text(byTestId("credential-not-given")[0]!)).toContain("Not allowed");
     expect(byTestId("credential-grant")).toHaveLength(1);
+  });
+
+  it("does not claim it can read nothing when the answer never arrived", async () => {
+    fake.api.createGrant = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    await openNewMachine();
+    await choose("machine-project", "prj_1");
+    await choose("machine-environment", "all");
+    await create();
+    const said = text(byTestId("one-time-credential")[0]!);
+    expect(said).toContain("vlt_once");
+    expect(said).toContain("may or may not have");
+    expect(said).not.toContain("can't read anything");
+    expect(byTestId("credential-grant")).toHaveLength(0);
+  });
+
+  it("offers no environment, not even all of them, while the list could not be loaded", async () => {
+    fake.api.listEnvironments = vi.fn(async () => {
+      throw new Error("Network error");
+    });
+    await openNewMachine();
+    await choose("machine-project", "prj_1");
+    await settle();
+    expect(chooser("machine-environment").props.disabled).toBe(true);
+    expect(text(byTestId("machine-choices-failed")[0]!)).toContain("Could not load the environments.");
+  });
+
+  it("waits for the organization's rule before a token can be asked for", async () => {
+    fake.api.listSecurityControls = vi.fn(() => new Promise(() => {}));
+    await openNewMachine();
+    await choose("machine-project", "none");
+    expect(createDisabled()).toBe(true);
   });
 });

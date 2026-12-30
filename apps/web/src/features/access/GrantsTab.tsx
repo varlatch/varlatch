@@ -510,7 +510,17 @@ function GrantRow({ org, grant: g, subjectName, canManage }: { org: string; gran
               Save
             </Button>
           </div>
-          {!editRoleId && !preset && <ActionPicker dataAttr="edit-grant-action" value={editActions} onChange={setEditActions} />}
+          {!editRoleId && !preset && (
+            <ActionPicker
+              dataAttr="edit-grant-action"
+              value={editActions}
+              onChange={(actions) => {
+                // Ticked one by one: it stays that way when the ticks happen to match a preset.
+                setOneByOne(true);
+                setEditActions(actions);
+              }}
+            />
+          )}
           {editImportRefused && <ImportScopeNote data-testid={`edit-grant-import-scope-${g.id}`} />}
           {replace.error && <p className="text-sm text-deny">{failureMessage(replace.error)}</p>}
         </div>

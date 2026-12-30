@@ -25,9 +25,9 @@ export function enforcedLifetime(list: Pick<SecurityControlList, "items"> | unde
 /**
  * The Organization's enforced lifetimes, read with the Security page's
  * query (every member may read the controls); null when the control is
- * not enforced, or the server has no controls, or they cannot be read.
+ * not enforced or the server has no controls, and while they are not read.
  */
-export function useEnforcedLifetime(org: string): CredentialLifetimeConfig | null {
+export function useLifetimeRule(org: string): { enforced: CredentialLifetimeConfig | null; state: "known" | "loading" | "failed" } {
   const { api } = useSession();
   const supported = useCapability("security.controls");
   const controls = useQuery({
@@ -36,7 +36,7 @@ export function useEnforcedLifetime(org: string): CredentialLifetimeConfig | nul
     enabled: supported,
     retry: false,
   });
-  return enforcedLifetime(controls.data);
+  return { enforced: enforcedLifetime(controls.data), state: !supported || controls.data ? "known" : controls.isError ? "failed" : "loading" };
 }
 
 const DAY = 86_400;
@@ -58,7 +58,7 @@ export type Lifetime = number | null | "wrong";
  * maximum say what can be chosen.
  */
 export function LifetimeField({ org, onChange, "data-testid": testId }: { org: string; onChange: (lifetime: Lifetime) => void; "data-testid": string }) {
-  const enforced = useEnforcedLifetime(org);
+  const { enforced, state } = useLifetimeRule(org);
   const [picked, setPicked] = useState<string | null>(null);
   const [days, setDays] = useState("");
   const options = [
@@ -73,12 +73,13 @@ export function LifetimeField({ org, onChange, "data-testid": testId }: { org: s
   // The organization's rule can arrive, or change, while the form is open.
   const value = picked !== null && options.some((o) => o.value === picked) ? picked : enforced ? "none" : "90";
   const error = value === "other" && days !== "" ? daysError(days, enforced) : undefined;
-  const lifetime: Lifetime = value === "none" ? null : value !== "other" ? Number(value) * DAY : daysError(days, enforced) ? "wrong" : Number(days) * DAY;
+  // Until the organization's rule is read, nothing is sent that could go around its default.
+  const lifetime: Lifetime = state === "loading" ? "wrong" : value === "none" ? null : value !== "other" ? Number(value) * DAY : daysError(days, enforced) ? "wrong" : Number(days) * DAY;
   useEffect(() => onChange(lifetime), [onChange, lifetime]);
   return (
     <Field
       label="When should its token stop working?"
-      hint={enforced ? `This organization allows at most ${durationWords(enforced.maxTtlSeconds)}.` : value === "none" ? undefined : "Varlatch shows a warning in its last 7 days."}
+      hint={state === "failed" ? "Could not check whether this organization sets a limit. The server still applies it." : enforced ? `This organization allows at most ${durationWords(enforced.maxTtlSeconds)}.` : value === "none" ? undefined : "Varlatch shows a warning in its last 7 days."}
       error={error}
     >
       <span className="flex flex-wrap items-center gap-2">

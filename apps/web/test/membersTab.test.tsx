@@ -327,6 +327,31 @@ describe("viewer badges and inviting with each role", () => {
     expect(text(all("access-of-idn_v")[0]!)).toBe("viewer. Sees names, never values.");
   });
 
+  it("does not count what deleted groups and roles were given, and still knows everything else", async () => {
+    fake.api.listIdentities = vi.fn(async () => ({
+      items: [{ id: "idn_m", name: "Bob", kind: "human", disabled: false, orgRole: "member", removedAt: null }],
+      nextCursor: null,
+    }));
+    const grant = { scope: { kind: "project", projectId: "prj_1" }, roleId: null, subjectIdentityId: null, subjectGroupId: null, createdAt: "" };
+    fake.api.listGrants = vi.fn(async () => ({
+      items: [
+        { ...grant, id: "grt_gone", subjectGroupId: "grp_deleted", actions: ["secret.reveal"] },
+        { ...grant, id: "grt_role", subjectIdentityId: "idn_m", roleId: "rol_deleted", actions: [] },
+        { ...grant, id: "grt_1", subjectIdentityId: "idn_m", actions: ["policy.manage", "config.value.write"] },
+      ],
+      nextCursor: null,
+    }));
+    fake.api.listGroups = fake.api.listTeams = fake.api.listRoles = vi.fn(async () => ({ items: [], nextCursor: null }));
+    fake.api.listGroupMembers = vi.fn(async () => {
+      throw new VarlatchApiError(404, { code: "RESOURCE_NOT_FOUND", message: "Group not found", requestId: "r" });
+    });
+    await mount(<MembersTab org="acme" onGrant={() => {}} />);
+    await settle();
+    // Deciding who has access holds for the organization only, so a project grant does not say it.
+    expect(text(all("access-of-idn_m")[0]!)).toMatch(/Can also change values in a project\.$/);
+    expect(fake.api.listGroupMembers).not.toHaveBeenCalled();
+  });
+
   it("says what someone has on top of their role, through a group too, and when that could not be read", async () => {
     fake.api.listIdentities = vi.fn(async () => ({
       items: [{ id: "idn_m", name: "Bob", kind: "human", disabled: false, orgRole: "member", removedAt: null }],
@@ -335,7 +360,7 @@ describe("viewer badges and inviting with each role", () => {
     const grant = { id: "grt_1", scope: { kind: "organization" }, roleId: null, subjectIdentityId: null, subjectGroupId: "oncall", createdAt: "" };
     fake.api.listGrants = vi.fn(async () => ({ items: [{ ...grant, actions: ["config.value.write", "secret.reveal"] }], nextCursor: null }));
     fake.api.listGroups = vi.fn(async () => ({ items: [{ id: "oncall", name: "oncall" }], nextCursor: null }));
-    fake.api.listRoles = vi.fn(async () => ({ items: [], nextCursor: null }));
+    fake.api.listTeams = fake.api.listRoles = vi.fn(async () => ({ items: [], nextCursor: null }));
     fake.api.listGroupMembers = vi.fn(async () => ({ items: [{ identityId: "idn_m" }], nextCursor: null }));
     await mount(<MembersTab org="acme" onGrant={() => {}} />);
     await settle();
@@ -346,7 +371,8 @@ describe("viewer badges and inviting with each role", () => {
     });
     await mount(<MembersTab org="acme" onGrant={() => {}} />);
     await settle();
-    expect(text(all("access-of-idn_m")[0]!)).toContain("Could not check what else they were given.");  });
+    expect(text(all("access-of-idn_m")[0]!)).toContain("Could not check what else they were given.");
+  });
 
   it.each<OrgRole>(["member", "viewer", "admin"])("invites a person with the %s role", async (role) => {
     const createInvitation = vi.fn(async () => ({ id: "inv_1", token: "invite-link-1" }));

@@ -76,7 +76,7 @@ export function AccessPage() {
       <Tabs
         aria-label="Access sections"
         className="mb-6"
-        active={advanced ? "grants" : tab}
+        active={tab === "members" || tab === "machines" ? tab : "grants"}
         onSelect={select}
         items={[
           { key: "members", label: "People", "data-testid": "access-tab-members" },

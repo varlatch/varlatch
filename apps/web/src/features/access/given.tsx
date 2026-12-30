@@ -37,10 +37,14 @@ const MOST = 3;
 
 const list = (words: string[]) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
 
-/** What a set of actions lets someone do. */
-export function abilityWords(actions: readonly string[]): string {
+/** These hold for a whole organization or not at all: the server does not apply them to a project. */
+const ORGANIZATION_ONLY = ["organization.manage", "policy.manage"];
+
+/** What a set of actions lets someone do, where they were given. */
+export function abilityWords(all: readonly string[], scope: Grant["scope"]["kind"] = "organization"): string {
+  const actions = scope === "organization" ? all : all.filter((a) => !ORGANIZATION_ONLY.includes(a));
   const said = ABILITIES.flatMap((row) => row.find(([action]) => actions.includes(action))?.[1] ?? []);
-  if (said.length === 0) return actions.length > 0 ? "look around, without seeing values" : "do what a role allows";
+  if (said.length === 0) return "look around, without seeing values";
   return said.length > MOST ? list([...said.slice(0, MOST - 1), "more"]) : list(said);
 }
 
@@ -66,33 +70,45 @@ export function useGiven(org: string, enabled = true): { known: boolean; failed:
   const { names, nameOf } = useAccessNames(org);
   const grants = useQuery({ queryKey: ["grants", org], queryFn: () => api.listGrants(org), enabled, retry: false });
   const roles = useQuery({ queryKey: ["roles", org], queryFn: () => api.listRoles(org), enabled, retry: false });
+  const groups = useQuery({ queryKey: ["groups", org], queryFn: () => api.listGroups(org), enabled, retry: false });
+  const teams = useQuery({ queryKey: ["teams", org], queryFn: () => api.listTeams(org), enabled, retry: false });
   const items = grants.data?.items;
-  const groupIds = useMemo(() => [...new Set((items ?? []).flatMap((g) => g.subjectGroupId ?? []))], [items]);
+  // A deleted group's grant stays in the list, and gives nobody anything.
+  const groupIds = useMemo(() => {
+    const live = new Set([...(groups.data?.items ?? []), ...(teams.data?.items ?? [])].map((g) => g.id));
+    return [...new Set((items ?? []).flatMap((g) => g.subjectGroupId ?? []))].filter((id) => live.has(id));
+  }, [items, groups.data, teams.data]);
   const members = useQueries({
     queries: groupIds.map((id) => ({ queryKey: ["group-members", org, id], queryFn: () => api.listGroupMembers(org, id), enabled, retry: false })),
   });
-  // A grant through a role may leave what it allows to the role.
-  const unnamed = (items ?? []).some((g) => !g.actions?.length);
+  // A grant through a role leaves what it allows to the role; through a deleted one it allows nothing.
+  const roleOf = (g: Grant) => roles.data?.items.find((r) => r.id === g.roleId);
+  const unnamed = (items ?? []).filter((g) => !g.actions?.length);
+  // A role made a moment ago may not be in the list yet: not known, rather than nothing.
+  const rolesKnown = unnamed.length === 0 || (roles.isSuccess && (!roles.isFetching || unnamed.every(roleOf)));
+  const viaGroups = (items ?? []).some((g) => g.subjectGroupId);
+  const groupsKnown = !viaGroups || (groups.isSuccess && teams.isSuccess);
   const byIdentity = new Map<string, Given[]>();
   const add = (id: string, given: Given) => byIdentity.set(id, [...(byIdentity.get(id) ?? []), given]);
   for (const grant of items ?? []) {
+    if (!grant.actions?.length && !roleOf(grant)) continue;
     if (grant.subjectIdentityId) add(grant.subjectIdentityId, { grant, via: null });
     const at = grant.subjectGroupId ? groupIds.indexOf(grant.subjectGroupId) : -1;
     if (at >= 0) for (const m of members[at]?.data?.items ?? []) add(m.identityId, { grant, via: nameOf(grant.subjectGroupId) });
   }
   return {
-    known: grants.isSuccess && members.every((m) => m.isSuccess) && (roles.isSuccess || !unnamed),
-    failed: grants.isError || members.some((m) => m.isError) || (roles.isError && unnamed),
+    known: grants.isSuccess && groupsKnown && members.every((m) => m.isSuccess) && rolesKnown,
+    failed: grants.isError || (viaGroups && (groups.isError || teams.isError)) || members.some((m) => m.isError) || (roles.isError && unnamed.length > 0),
     of: (id) => byIdentity.get(id) ?? [],
     names,
-    actionsOf: (g) => (g.actions?.length ? g.actions : (roles.data?.items.find((r) => r.id === g.roleId)?.actions ?? [])),
+    actionsOf: (g) => (g.actions?.length ? g.actions : (roleOf(g)?.actions ?? [])),
   };
 }
 
 /** "Can also change values in Shop, production." for up to two grants, and how many more there are. */
 export function givenSentence(given: Given[], start: string, names: Names, actionsOf: (g: Grant) => string[]): string {
   const said = given.slice(0, 2).map(({ grant, via }) => {
-    const what = `${abilityWords(actionsOf(grant))} ${placeWords(grant.scope, names)}`;
+    const what = `${abilityWords(actionsOf(grant), grant.scope.kind)} ${placeWords(grant.scope, names)}`;
     return via ? `${what} (through ${via})` : what;
   });
   if (said.length === 0) return "";

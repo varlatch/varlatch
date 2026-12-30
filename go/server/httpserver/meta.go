@@ -97,6 +97,8 @@ var Capabilities = []string{
 // targets). And ADR-0065's installation.upgrade, on a systemd host: the
 // web upgrade's request route. And ADR-0068's projects.permissions: the
 // caller's own permissions on one Project and each of its live Environments.
+// organizations.permissions.sync: the caller's organization-level permissions
+// also say whether they hold config.sync.manage.
 // And invitations.groups: an invitation names groups and teams the invitee
 // joins on accepting (schema version 12). And sync.coolify-exposure: a
 // Coolify application Target's runtimeOnly and buildOnly are settable on
@@ -118,7 +120,7 @@ var Capabilities = []string{
 // …/connected-apps); apps.connect-tokens is the same for an app that signs in
 // with its own OIDC tokens (POST …/projects/{project}/connected-apps).
 // The TypeScript server lists none of them.
-var GoCapabilities = []string{"installation.upgrade", "installation.upgrade-plan", "installation.release-check", "installation.watcher", "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "values.entry-links-several", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65", "auth.remote-renewal.machine-name", "account.notification-url", "apps.connect", "apps.connect-tokens", "auth.session", "realtime.sse"}
+var GoCapabilities = []string{"installation.upgrade", "installation.upgrade-plan", "installation.release-check", "installation.watcher", "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "values.entry-links-several", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "organizations.permissions.sync", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65", "auth.remote-renewal.machine-name", "account.notification-url", "apps.connect", "apps.connect-tokens", "auth.session", "realtime.sse"}
 
 // SemanticsVersions are the Contract Semantics versions the server
 // evaluates (packages/contract/src/semantics.ts SEMANTICS_VERSIONS).
@@ -156,7 +158,7 @@ func (o *operations) GetMeta(ctx context.Context, _ api.GetMetaRequestObject) (a
 		hidden["auth.device"] = true
 	}
 	caps := slices.DeleteFunc(slices.Clone(Capabilities), func(c string) bool { return hidden[c] })
-	caps = append(caps, "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "values.entry-links-several", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65", "auth.remote-renewal.machine-name")
+	caps = append(caps, "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "values.entry-links-several", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "organizations.permissions.sync", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65", "auth.remote-renewal.machine-name")
 	if s.opts.UpgradeRequests != nil && s.opts.UpgradeRequests.Available() {
 		caps = append(caps, "installation.upgrade")
 		if s.opts.UpgradeRequests.PlansAvailable() {

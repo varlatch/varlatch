@@ -15,7 +15,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import type { GrantScope, IssuedMachineCredential, OidcBinding, Tier } from "@varlatch/protocol";
-import type { IdentityCredential, OrgIdentity } from "@varlatch/sdk";
+import { VarlatchApiError, type IdentityCredential, type OrgIdentity } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { formatDate, formatDateTime, timeAgo, timeUntil, useNow } from "../../lib/time";
 import {
@@ -82,7 +82,8 @@ type OneTime = {
   /** What it may do, in words; null when it was given nothing. */
   may: string | null;
   /** Why it could not be given what was asked. */
-  notGiven: string | null;
+  /** Why it was not given what was chosen; `sure` only when the server refused it. */
+  notGiven: { sure: boolean; why: string } | null;
 };
 
 export function MachinesTab({ org, onGrant }: { org: string; onGrant: (identityId: string) => void }) {
@@ -350,7 +351,14 @@ function SignsInWith({ org, identity, now }: { org: string; identity: OrgIdentit
     .map((c) => machineCredentialExpiry(c, now))
     .filter((e): e is CredentialExpiry => e !== null && e.state !== "later")
     .sort((a, b) => a.expiresAt.localeCompare(b.expiresAt))[0];
-  const text = !soonest ? "Its token never stops working." : Date.parse(soonest) <= now ? "A token of it stopped working." : `Its token stops working ${timeUntil(soonest, now)}.`;
+  const which = active.length === 1 ? "Its token" : "One of its tokens";
+  // One without an end date keeps its access going, whatever the others do.
+  const text =
+    !soonest || (!marked && active.some((c) => !c.expiresAt))
+      ? `${which} never stops working.`
+      : Date.parse(soonest) <= now
+        ? `${which} stopped working.`
+        : `${which} stops working ${timeUntil(soonest, now)}.`;
   return marked ? (
     <Status tone={expiryTone(marked)} className="text-[13px]">
       {text}
@@ -832,6 +840,15 @@ const OTHER_KINDS: { kind: MachineKind; label: string }[] = [
   { kind: "workload", label: "A job or container" },
   { kind: "broker", label: "A broker for AI agents" },
 ];
+/** What went wrong giving a machine its access, told beside the machine that was made. */
+function grantFailure(err: unknown): { sure: boolean; why: string } {
+  if (!(err instanceof VarlatchApiError) || err.status >= 500) {
+    return { sure: false, why: "The server's answer did not arrive. Look at the machine in the list before you give it access again." };
+  }
+  if (err.code === "STEP_UP_REQUIRED" || err.code === "APPROVAL_INVALID") return { sure: true, why: "Giving it access needs your passkey, and that did not happen." };
+  return { sure: true, why: failureMessage(err) };
+}
+
 /** Reading for running software; an AI agent gets the same through its broker. */
 const READS = { machine: PRESETS.find((p) => p.key === "use-secrets")!.actions, agent: PRESETS.find((p) => p.key === "agent")!.actions };
 
@@ -862,6 +879,14 @@ function NewMachineDialog({
   const issues = TOKEN_KINDS.includes(kind);
   // A broker reads nothing itself; what it may hand out is set under Advanced.
   const asksAccess = mayGive && kind !== "broker";
+  // The lists behind the choices: one not read yet, or not at all, is said, never shown as short.
+  const projectList = useQuery({ queryKey: ["projects", org], queryFn: () => api.listProjects(org) });
+  const project = projects.find((p) => p.id === projectId);
+  const envList = useQuery({
+    queryKey: ["environments", org, project?.slug ?? ""],
+    queryFn: () => api.listEnvironments(org, project!.slug),
+    enabled: project !== undefined,
+  });
   const envs = environments.filter((e) => e.projectId === projectId && !e.parentEnvironmentId);
   const scope: GrantScope | null =
     !asksAccess || projectId === "" || projectId === "none" || environmentId === ""
@@ -880,21 +905,21 @@ function NewMachineDialog({
       });
       const actions = kind === "agent" ? READS.agent : READS.machine;
       let may: string | null = null;
-      let notGiven: string | null = null;
+      let notGiven: OneTime["notGiven"] = null;
       if (scope) {
         // It exists by now, and its token is shown once: a refusal here is
         // told next to the token, never instead of it.
         try {
           await api.createGrant(org, { subjectIdentityId: r.id, scope, actions });
-          may = `${abilityWords(actions)} ${placeWords(scope, names)}`;
+          may = `${abilityWords(actions, scope.kind)} ${placeWords(scope, names)}`;
         } catch (err) {
-          notGiven = failureMessage(err);
+          notGiven = grantFailure(err);
         }
       }
       return { r, may, notGiven };
     },
     onSuccess: ({ r, may, notGiven }) => {
-      if (!r.credential && notGiven) toast.error(`${r.name} was created, but can't read anything yet`, { description: notGiven });
+      if (!r.credential && notGiven) toast.error(notGiven.sure ? `${r.name} was created, but can't read anything yet` : `${r.name} was created, but may not have its access`, { description: notGiven.why });
       onCreated(
         r.credential
           ? { id: r.id, name: r.name, credential: r.credential, expiresAt: r.credentialExpiresAt ?? null, maxUses: maxUses ? Number(maxUses) : null, may, notGiven }
@@ -906,6 +931,10 @@ function NewMachineDialog({
       setMaxUses("");
     },
   });
+  // Its answer holds the token, shown once: nothing may close the form meanwhile.
+  const close = () => {
+    if (!create.isPending) onClose();
+  };
   const ready =
     name.trim() !== "" && (!issues || (lifetime !== "wrong" && usesValid)) && (!asksAccess || projectId === "none" || scope !== null);
   const choice = (label: string, on: boolean, choose: () => void, testId: string) => (
@@ -927,12 +956,12 @@ function NewMachineDialog({
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={close}
       title="New machine"
       data-testid="new-machine-dialog"
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" disabled={create.isPending} onClick={close}>
             Cancel
           </Button>
           <Button variant="primary" data-testid="create-machine" loading={create.isPending} disabled={!ready} onClick={() => create.mutate()}>
@@ -987,7 +1016,7 @@ function NewMachineDialog({
                 data-testid="machine-project"
                 aria-label="Project it may read"
                 className="w-full"
-                placeholder="Choose a project"
+                placeholder={projectList.isLoading ? "Loading…" : "Choose a project"}
                 value={projectId}
                 onChange={(v) => {
                   setProjectId(v);
@@ -1000,7 +1029,8 @@ function NewMachineDialog({
                   data-testid="machine-environment"
                   aria-label="Environment it may read"
                   className="w-full"
-                  placeholder="Choose an environment"
+                  placeholder={envList.isLoading ? "Loading…" : "Choose an environment"}
+                  disabled={!envList.isSuccess}
                   value={environmentId}
                   onChange={setEnvironmentId}
                   options={[
@@ -1010,6 +1040,17 @@ function NewMachineDialog({
                 />
               )}
             </div>
+            {[projectList, envList].map(
+              (q, i) =>
+                q.isError && (
+                  <p key={i} className="mt-2 flex items-center gap-2 text-[13px] text-deny" role="alert" data-testid="machine-choices-failed">
+                    Could not load the {i === 0 ? "projects" : "environments"}.
+                    <Button size="sm" variant="secondary" loading={q.isFetching} onClick={() => void q.refetch()}>
+                      Try again
+                    </Button>
+                  </p>
+                ),
+            )}
           </Field>
         )}
         {issues && <LifetimeField org={org} onChange={setLifetime} data-testid="machine-ttl" />}
@@ -1046,7 +1087,7 @@ function MachineTokenDialog({ oneTime, onClose, onGrant }: { oneTime: OneTime; o
       onClose={onClose}
       dismissable={false}
       title={`${oneTime.name} is ready`}
-      description={oneTime.may ? `It can ${oneTime.may}.` : "It can't read anything yet."}
+      description={oneTime.may ? `It can ${oneTime.may}.` : oneTime.notGiven && !oneTime.notGiven.sure ? "Varlatch could not confirm what it can read." : "It can't read anything yet."}
       icon={
         <span className="flex size-9 items-center justify-center rounded-full border border-accent/50 text-accent">
           <ShieldCheck size={18} />
@@ -1055,7 +1096,7 @@ function MachineTokenDialog({ oneTime, onClose, onGrant }: { oneTime: OneTime; o
       data-testid="one-time-credential"
       footer={
         <>
-          {!oneTime.may && onGrant && (
+          {!oneTime.may && oneTime.notGiven?.sure !== false && onGrant && (
             <Button variant="secondary" data-testid="credential-grant" onClick={onGrant}>
               Give it access…
             </Button>
@@ -1068,8 +1109,8 @@ function MachineTokenDialog({ oneTime, onClose, onGrant }: { oneTime: OneTime; o
     >
       <div className="space-y-5">
         {oneTime.notGiven && (
-          <Callout tone="danger" data-testid="credential-not-given" title="Varlatch could not give it what you chose">
-            {oneTime.notGiven}
+          <Callout tone="danger" data-testid="credential-not-given" title={oneTime.notGiven.sure ? "It was not given what you chose" : "It may or may not have what you chose"}>
+            {oneTime.notGiven.why}
           </Callout>
         )}
         <OneTimeToken token={oneTime.credential} tokenTestId="one-time-credential-token" copyTestId="copy-credential" />

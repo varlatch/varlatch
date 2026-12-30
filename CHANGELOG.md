@@ -39,7 +39,7 @@ fixes.
   there that they have no access.
 - A **network requirement** is now called a **network rule** in the dashboard.
 - `GET /v1/organizations/{organization}/me/permissions` also reports
-  `config.sync.manage`.
+  `config.sync.manage` (capability `organizations.permissions.sync`).
 - **The contract editor** shows each setting as a sentence, such as "Secret URL,
   always required", and asks four questions about the one you open. Defaults and
   how to replace a value are under "More". It works on a phone, and leaving with
