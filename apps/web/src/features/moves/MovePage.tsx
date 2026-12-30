@@ -6,7 +6,7 @@ import { ArrowLeft, ArrowDownToLine } from "lucide-react";
 import type { SyncMove } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
-import { Button, Callout, EmptyState, Skeleton, Status } from "../../components/ui";
+import { Button, Callout, EmptyState, Fold, Skeleton, Status } from "../../components/ui";
 import { errorMessage } from "../../shell/Shell";
 import { isDefinitiveDenial, useDefinitiveAnswer } from "../access/shared";
 import { useProjectContext } from "../projects/hooks";
@@ -20,7 +20,7 @@ import { useMovesWritable } from "./ProjectMoves";
 import { moveStateBadge, moveKeys, type MoveResult } from "./model";
 
 /** A move not handed over yet is a plan; after that, the badge says what became of it. */
-const title = (state: string | undefined) => (state === "staged" || state === "invalidated" ? "Planned move" : "Move");
+const title = (state: string | undefined, app: string | undefined) => (state === "staged" || state === "invalidated" ? `Move ${app ?? "an app"} in` : `The move of ${app ?? "an app"}`);
 
 /**
  * What the caller may do with a move, from what the dashboard knows: the
@@ -59,13 +59,13 @@ export function moveAbilities(input: {
   const adminUndo = orgSync && env !== null && perms.canEnv(env, "config.value.write");
   let handoverBlocked: string | null = null;
   if (move.state === "staged") {
-    if (!mine) handoverBlocked = "Only the person who planned this move can hand it over.";
-    else if (frozen) handoverBlocked = "Frozen for an incident: the handover waits until the freeze is lifted.";
-    else if (syncOff) handoverBlocked = "Outbound sync with Coolify is off on this installation: the handover waits until an operator turns it on.";
+    if (!mine) handoverBlocked = "Only the person who planned this move can move the app in.";
+    else if (frozen) handoverBlocked = "Everything is frozen: the move waits until the freeze is lifted.";
+    else if (syncOff) handoverBlocked = "Outbound sync with Coolify is off on this server: the move waits until whoever runs it turns it on.";
     else if (!pathAllows && perms.known)
       handoverBlocked = memberMove
-        ? "Handing it over needs Move apps in (config.sync.import) on this project."
-        : "Handing it over needs config.sync.manage on the whole organization and project.manage on this project.";
+        ? "Moving it in needs Move apps in (config.sync.import) on this project."
+        : "Moving it in needs config.sync.manage on the whole organization and project.manage on this project.";
   }
   return {
     handover: move.state === "staged" && mine && pathAllows && writable,
@@ -208,7 +208,7 @@ export function MovePage() {
             title={gone ? "This move is not available" : "The move could not be loaded"}
             description={
               gone
-                ? "A move is kept for 30 days (a handed-over one also while its environment lives), and only people who may plan a move in this project, or the member who planned it, can read it. Plan the move again to see it."
+                ? "A plan is kept for 30 days (a finished move as long as its environment lives), and only people who may plan a move in this project, or the member who planned it, can read it. Plan the move again to see it."
                 : errorMessage(move.error)
             }
             // A refusal stays in force until a read succeeds, but a read that
@@ -250,19 +250,28 @@ export function MovePage() {
         discard: false,
         undo: false,
         removeEnvironment: false,
-        handoverBlocked: known.handover ? "Reading the move again before it can be handed over…" : known.handoverBlocked,
+        handoverBlocked: known.handover ? "Reading the plan again before the app can move in…" : known.handoverBlocked,
       }
     : known;
+  const plan = (
+    <MovePlanView
+      move={data}
+      org={org}
+      applicationLabel={applicationLabel}
+      canReplaceCredential={perms.canProject("config.sync.manage")}
+      staged={data.state === "staged"}
+    />
+  );
   return (
     <div className="space-y-4" data-testid="move-page" data-state={data.state}>
       {back}
       <div className="space-y-5 rounded-xl border border-bd bg-raised p-5">
         <div className="flex flex-wrap items-center gap-3">
-          <h2 className="text-[17px] font-semibold text-fg">{title(data.state)}</h2>
+          <h2 className="text-[17px] font-semibold text-fg">{title(data.state, applicationLabel ?? data.applicationUuid)}</h2>
           {state && <Status tone={state.tone}>{state.label}</Status>}
-          {data.allowanceId && <span className="text-xs text-muted">through an import allowance</span>}
+          {data.allowanceId && <span className="text-xs text-muted">allowed by an admin</span>}
         </div>
-        {outcome && !detailsBack && <MoveOutcomeCallout org={org} project={slug} move={data} outcome={outcome} />}
+        {outcome && !detailsBack && !(outcome.kind === "published" && data.state === "adopted") && <MoveOutcomeCallout org={org} project={slug} move={data} outcome={outcome} />}
         {rereading && (
           <p className="text-[13px] text-muted" data-testid="move-rereading">
             Reading the move again before anything else is offered…
@@ -274,6 +283,7 @@ export function MovePage() {
             project={slug}
             move={data}
             abilities={abilities}
+            justNow={outcome?.kind === "published"}
             undoUnsettled={undoUnsettled}
             undoRefused={undoRefusedAt !== null && undoRefusedAt === authority}
             onOutcome={onOutcome}
@@ -301,23 +311,24 @@ export function MovePage() {
           />
         )}
         {(data.state === "discarded" || data.state === "expired") && (
-          <Callout tone="neutral" title={data.state === "discarded" ? "Discarded" : "Expired"} data-testid="move-closed">
+          <Callout tone="neutral" title={data.state === "discarded" ? "This plan was thrown away" : "This plan expired"} data-testid="move-closed">
             {data.state === "discarded"
-              ? "What it staged was dropped. Nothing was created, and Coolify is unchanged."
-              : "It was not handed over within 30 days, so what it staged was dropped. Nothing was created, and Coolify is unchanged."}{" "}
+              ? "Nothing was created, and Coolify is unchanged."
+              : "A plan lasts 30 days. Nothing was created, and Coolify is unchanged."}{" "}
             <Link to={`/o/${org}/p/${slug}/integrations`} className="font-medium text-fg underline-offset-2 hover:underline">
               Plan the move again
             </Link>{" "}
             to move this application in.
           </Callout>
         )}
-        <MovePlanView
-          move={data}
-          org={org}
-          applicationLabel={applicationLabel}
-          canReplaceCredential={perms.canProject("config.sync.manage")}
-          staged={data.state === "staged"}
-        />
+        {data.state === "staged" ? (
+          plan
+        ) : (
+          // What it is now comes first; the plan is history.
+          <Fold title="What the plan was" data-testid="move-old-plan">
+            {plan}
+          </Fold>
+        )}
         {data.state === "staged" && (
           <MoveReview
             org={org}

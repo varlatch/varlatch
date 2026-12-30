@@ -51,23 +51,17 @@ export function MoveList({
   }, [answer, qc, org, project]);
   if (!enabled || answer === "denied") return null;
   const items = moves.data?.pages.flatMap((p) => p.items) ?? [];
+  // Nothing to list, nothing to say.
+  if (items.length === 0 && !moves.isError) return null;
   return (
     <div className="mt-4" data-testid="project-move-list">
       <h3 className="mb-2 text-[13px] font-semibold text-fg">Moves</h3>
-      {moves.isPending ? (
-        <p className="text-[13px] text-muted">Loading moves…</p>
-      ) : items.length === 0 && !moves.isError ? (
-        <p className="text-[13px] text-muted" data-testid="moves-empty">
-          No moves yet. A planned move shows here until it is handed over, discarded or expires after 30 days.
-        </p>
-      ) : (
-        items.length > 0 && (
-          <ul className="divide-y divide-bd rounded-lg border border-bd">
-            {items.map((m) => (
-              <MoveRow key={m.id} move={m} now={now} to={movePath(m.id ?? "")} />
-            ))}
-          </ul>
-        )
+      {items.length > 0 && (
+        <ul className="divide-y divide-bd rounded-lg border border-bd">
+          {items.map((m) => (
+            <MoveRow key={m.id} move={m} now={now} to={movePath(m.id ?? "")} />
+          ))}
+        </ul>
       )}
       {moves.isError && (
         <p className="mt-2 text-[13px] text-deny" data-testid="moves-load-failed">
@@ -108,8 +102,8 @@ function MoveRow({ move, now, to }: { move: SyncMove; now: number; to: string })
           {move.environmentTier && <TierChip tier={move.environmentTier as Tier} />}
         </span>
         <span className="min-w-0 truncate text-xs text-muted" title={move.applicationUuid}>
-          from <Mono>{move.applicationUuid}</Mono>, {move.adoptable} to take over
-          {move.allowanceId ? ", through an import allowance" : ""}
+          from <Mono>{move.applicationUuid}</Mono>, {move.adoptable} setting{move.adoptable === 1 ? "" : "s"}
+          {move.allowanceId ? ", allowed by an admin" : ""}
         </span>
         <span className="flex-1" />
         <span className="text-xs text-muted">planned {timeAgo(move.createdAt, now)}</span>

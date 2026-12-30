@@ -9,7 +9,7 @@ import { outboundRefusalText } from "../../lib/outbound";
  */
 export function deliveryStatus(w: Pick<Webhook, "failureCount" | "lastStatus">): { tone: "ok" | "warn" | "error"; label: string; refusal?: string } {
   const refused = outboundRefusalOfStatus(w.lastStatus);
-  if (refused) return { tone: "warn", label: "Refused by this installation", refusal: outboundRefusalText(refused) };
+  if (refused) return { tone: "warn", label: "Blocked by this server", refusal: outboundRefusalText(refused) };
   if (w.failureCount > 0) return { tone: "error", label: `${w.failureCount} failing` };
   return { tone: "ok", label: w.lastStatus ?? "delivered" };
 }

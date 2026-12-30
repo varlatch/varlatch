@@ -105,6 +105,15 @@ func (q *Queries) DeleteOrganizationCounters(ctx context.Context, organizationID
 	return err
 }
 
+const deleteOrganizationDestinationNames = `-- name: DeleteOrganizationDestinationNames :exec
+DELETE FROM sync_destination_names WHERE organization_id = ?1
+`
+
+func (q *Queries) DeleteOrganizationDestinationNames(ctx context.Context, organizationID string) error {
+	_, err := q.db.ExecContext(ctx, deleteOrganizationDestinationNames, organizationID)
+	return err
+}
+
 const deleteOrganizationEnvironments = `-- name: DeleteOrganizationEnvironments :exec
 UPDATE environments SET deleted_at = ?1
 WHERE deleted_at IS NULL AND project_id IN (SELECT p.id FROM projects p WHERE p.organization_id = ?2)

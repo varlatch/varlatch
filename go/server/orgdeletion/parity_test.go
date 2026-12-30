@@ -272,6 +272,21 @@ func replayFixture(t *testing.T, wall func() time.Time) {
 			h.ServeHTTP(rw, r)
 		}
 	})
+	// Names of destinations (schema 23), which the fixture's server did not
+	// keep: a completed deletion takes its Organization's, and no other's.
+	names := func(where string) (n int) {
+		t.Helper()
+		if err := store.Reader().QueryRow(`SELECT count(*) FROM sync_destination_names n WHERE ` + where).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if err := store.Write(context.Background(), func(tx *storage.Tx) error {
+		_, err := tx.ExecContext(context.Background(), `INSERT INTO sync_destination_names (organization_id, canonical_destination, name, seen_at) SELECT id, 'd', 'web', 1 FROM organizations`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	paritytest.Replay(t, paritytest.Target{
 		Handler: handler, Store: store, Settled: vs.Settled, Path: fillPath(f), Now: now,
 		Check: func(t testing.TB, req *http.Request, body []byte, rec *httptest.ResponseRecorder) {
@@ -280,4 +295,8 @@ func replayFixture(t *testing.T, wall func() time.Time) {
 			}
 		},
 	}, f)
+	const deleted = `n.organization_id IN (SELECT organization_id FROM organization_deletions WHERE completed_at IS NOT NULL)`
+	if gone, kept := names(deleted), names("NOT "+deleted); gone != 0 || kept == 0 {
+		t.Errorf("%d names of deleted Organizations are left, and %d of the others", gone, kept)
+	}
 }

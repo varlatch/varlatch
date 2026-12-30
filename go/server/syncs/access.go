@@ -292,9 +292,9 @@ type called[T any] struct {
 
 // Check is checkConnectionAccess (ADR-0031, amendment 2026-10-09): does a
 // credential reach its base identity, and the destination when one is
-// named? Nothing is stored but an expiry the platform reports for a stored
-// credential, no Value is read, and no platform text comes back; the
-// outcome is audited.
+// named? For a stored credential, an expiry the platform reports and the
+// name it gives the destination are stored, and nothing else; no Value is
+// read, and no platform text comes back; the outcome is audited.
 func (s *Service) Check(ctx context.Context, req Request, org authz.Organization, in CredentialInput, destination jsvalue.Object) (jsvalue.Object, []auth.PendingReport, error) {
 	actor := req.Principal.Identity.ID
 	if err := write.RefuseIfDeleting(ctx, s.store().Reader(), org.ID); err != nil {
@@ -354,6 +354,14 @@ func (s *Service) Check(ctx context.Context, req Request, org authz.Organization
 				return nil, err
 			}
 			check := got.answer
+			// Only through a Connection of the Organization: a check of a
+			// supplied base identity says nothing of a Target's destination.
+			if c.connectionID != "" && dest != nil && check.Status == vsync.StatusOK && c.adapter.Platform() == vsync.Coolify {
+				canonical := vsync.CanonicalDestinationIdentity(c.adapter.Platform(), c.baseIdentity, dest.Key)
+				if err := rememberNames(ctx, tx, org.ID, map[string]string{canonical: check.DestinationName}, now); err != nil {
+					return nil, err
+				}
+			}
 			switch {
 			case got.r.isApp:
 				// A minted token's expiry is not the Connection's (ADR-0047 Decision 4).
@@ -468,13 +476,24 @@ func (s *Service) Destinations(ctx context.Context, req Request, org authz.Organ
 				return nil, err
 			}
 			items := []any{}
+			names := map[string]string{}
 			for _, it := range listing.Items {
 				raw := make(vsync.Object, len(it.Destination))
 				for i, f := range it.Destination {
 					raw[i] = vsync.Member{Key: f.Key, Value: f.Value}
 				}
-				if _, err := c.adapter.CanonicalizeDestination(raw); err != nil {
+				to, err := c.adapter.CanonicalizeDestination(raw)
+				if err != nil {
 					continue
+				}
+				// A repository's name is its destination already, and an
+				// application without one is listed by its UUID.
+				if c.adapter.Platform() == vsync.Coolify {
+					name := vsync.DestinationName(it.Label)
+					if name == it.Destination[0].Value {
+						name = ""
+					}
+					names[vsync.CanonicalDestinationIdentity(c.adapter.Platform(), c.baseIdentity, to.Key)] = name
 				}
 				dest := jsvalue.Object{}
 				for _, f := range it.Destination {
@@ -485,6 +504,11 @@ func (s *Service) Destinations(ctx context.Context, req Request, org authz.Organ
 					item = append(item, jsvalue.Member{Key: "detail", Value: it.Detail})
 				}
 				items = append(items, item)
+			}
+			if c.connectionID != "" {
+				if err := rememberNames(ctx, tx, org.ID, names, now); err != nil {
+					return nil, err
+				}
 			}
 			action := "config.sync.manage"
 			if _, err := audit.Record(ctx, tx, audit.Event{

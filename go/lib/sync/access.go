@@ -48,6 +48,9 @@ type AccessCheck struct {
 	// CredentialExpiresAt is when the credential expires, if the platform
 	// said (ISO 8601), else "".
 	CredentialExpiresAt string
+	// DestinationName is what the platform calls the destination the check
+	// read, when it named one: platform text, never part of the answer.
+	DestinationName string
 }
 
 // MarshalJSON writes the check as the TypeScript objects are built:
