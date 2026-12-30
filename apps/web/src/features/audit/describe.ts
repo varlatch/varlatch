@@ -207,10 +207,10 @@ export function authorizationSummary(event: AuditEventLike): string | undefined 
       const reqs = Array.isArray(authz.requirements) ? (authz.requirements as Rec[]) : [];
       const failed = reqs.find((r) => r.satisfied === false);
       const reason = str(failed?.reason);
-      if (reason === "no-tailnet-context") return "A network requirement applies and the request did not come from the tailnet.";
-      if (reason === "tailnet-mismatch") return "A network requirement applies and the request came from a different tailnet.";
-      if (reason === "selector-mismatch") return "A network requirement applies and the device does not match it.";
-      return "A network requirement was not met.";
+      if (reason === "no-tailnet-context") return "A network rule applies and the request did not come from the tailnet.";
+      if (reason === "tailnet-mismatch") return "A network rule applies and the request came from a different tailnet.";
+      if (reason === "selector-mismatch") return "A network rule applies and the device does not match it.";
+      return "A network rule was not met.";
     }
     const metaReason = str(rec(event.metadata).reason);
     if (metaReason) return `Refused: ${metaReason.replace(/[-_]/g, " ")}.`;
@@ -486,11 +486,11 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
     case "team.project_removed":
       return { icon: "folder", title: "Team project removed", segments: ["removed project ", { kind: "place", text: names.project(str(r.projectId)) ?? "a project" }, " from team ", { kind: "name", text: names.group(str(r.groupId)) ?? "a team" }] };
     case "requirement.created":
-      return { icon: "network", title: "Network requirement added", segments: ["added a network requirement", ...(str(m.tailnet) ? [" for tailnet ", { kind: "mono" as const, text: str(m.tailnet)! }] : [])] };
+      return { icon: "network", title: "Network rule added", segments: ["added a network rule", ...(str(m.tailnet) ? [" for tailnet ", { kind: "mono" as const, text: str(m.tailnet)! }] : [])] };
     case "requirement.updated":
-      return { icon: "network", title: "Network requirement changed", segments: ["changed a network requirement"] };
+      return { icon: "network", title: "Network rule changed", segments: ["changed a network rule"] };
     case "requirement.revoked":
-      return { icon: "trash", title: "Network requirement removed", segments: ["removed a network requirement"] };
+      return { icon: "trash", title: "Network rule removed", segments: ["removed a network rule"] };
 
     // ---- identities and invitations
     case "identity.created":

@@ -5315,7 +5315,7 @@ export interface components {
              */
             role: "admin" | "member" | "viewer" | null;
             /** @description The organization-scoped actions the caller is allowed here. */
-            actions: ("organization.read" | "organization.manage" | "project.read" | "project.manage" | "identity.read" | "identity.manage" | "policy.read" | "policy.manage" | "audit.read")[];
+            actions: ("organization.read" | "organization.manage" | "project.read" | "project.manage" | "identity.read" | "identity.manage" | "policy.read" | "policy.manage" | "audit.read" | "config.sync.manage")[];
         };
         EnvironmentPermissions: {
             id: string;

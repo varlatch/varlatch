@@ -26,7 +26,7 @@ import { useOrgRealtime } from "../lib/realtime";
 import { useSession } from "../lib/session";
 import { applyTheme } from "../lib/theme";
 import { modKey } from "../lib/hotkeys";
-import { useOrganizationPermission } from "../features/access/shared";
+import { inMenu, useAccessView, useOrganizationPermission } from "../features/access/shared";
 import { keys, useCapability } from "../features/projects/hooks";
 import { environmentCreationAccess, useProjectPermissions } from "../features/projects/permissions";
 import { isTailnetOnly } from "../lib/tailnet";
@@ -135,6 +135,7 @@ export function CommandPalette() {
   useOrgRealtime(org, ["project", "environment"], [["projects", org], ["environments", org]]);
   // Creating is offered only while the Organization's view can show the dialog (PaletteDialogs).
   const canCreate = usePaletteHost(org);
+  const sees = useAccessView(org);
 
   const [open, setOpen] = useState(false);
   const mayManageOrgProjects = useOrganizationPermission(org, "project.manage", open && canCreate) !== "denied";
@@ -231,7 +232,7 @@ export function CommandPalette() {
     const base = org ? `/o/${org}` : "";
     const pages: Entry[] = [
       ...(org
-        ? PAGES.map((p) => ({
+        ? PAGES.filter((p) => inMenu(p.key, sees)).map((p) => ({
             id: `page:${p.key}`,
             group: "pages" as const,
             label: p.label,

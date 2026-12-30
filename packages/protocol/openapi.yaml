@@ -11002,7 +11002,7 @@ components:
           description: The organization-scoped actions the caller is allowed here.
           items:
             type: string
-            enum: [organization.read, organization.manage, project.read, project.manage, identity.read, identity.manage, policy.read, policy.manage, audit.read]
+            enum: [organization.read, organization.manage, project.read, project.manage, identity.read, identity.manage, policy.read, policy.manage, audit.read, config.sync.manage]
 
     EnvironmentPermissions:
       type: object

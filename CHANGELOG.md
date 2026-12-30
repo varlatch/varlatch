@@ -27,6 +27,19 @@ fixes.
 
 ### Changed
 
+- **Access says in a sentence what each person and machine can do**, what they
+  got through a group included. Roles, groups, exact grants and network rules are
+  together under **Advanced**. Links to the old tabs still work.
+- **A new machine is made in one go**: what it is, what it may read, and when its
+  token stops working, in days. That is after 90 days unless you choose otherwise;
+  it used to be never. An organization's own default and maximum still win.
+- **End access**, on a machine's row, is what used to be "Retire" in its menu.
+- **Giving access asks where.** It used to start at the whole organization.
+- The menu leaves out Access, Audit and Connections for people who could only read
+  there that they have no access.
+- A **network requirement** is now called a **network rule** in the dashboard.
+- `GET /v1/organizations/{organization}/me/permissions` also reports
+  `config.sync.manage`.
 - **The contract editor** shows each setting as a sentence, such as "Secret URL,
   always required", and asks four questions about the one you open. Defaults and
   how to replace a value are under "More". It works on a phone, and leaving with

@@ -16,8 +16,8 @@ export const TIERS: Tier[] = ["development", "staging", "production"];
 export const PRESETS: { key: string; label: string; hint: string; actions: string[] }[] = [
   {
     key: "read-config",
-    label: "Read configuration",
-    hint: "See projects, environments, contracts, and non-sensitive values",
+    label: "See settings, not secrets",
+    hint: "Projects, environments, contracts and values that are not secret",
     actions: [
       "organization.read",
       "project.read",
@@ -29,8 +29,8 @@ export const PRESETS: { key: string; label: string; hint: string; actions: strin
   },
   {
     key: "write-config",
-    label: "Write configuration",
-    hint: "Read configuration plus set/delete values and manage environments",
+    label: "Change values",
+    hint: "Set and remove values, secrets too, and manage environments. Does not show secrets",
     actions: [
       "organization.read",
       "project.read",
@@ -44,8 +44,8 @@ export const PRESETS: { key: string; label: string; hint: string; actions: strin
   },
   {
     key: "use-secrets",
-    label: "Use secrets (runtime)",
-    hint: "Retrieve secret material for running software; never shown in tools",
+    label: "Read values, for running software",
+    hint: "Servers, apps and pipelines. Never shown in the dashboard",
     actions: [
       "organization.read",
       "project.read",
@@ -58,14 +58,14 @@ export const PRESETS: { key: string; label: string; hint: string; actions: strin
   },
   {
     key: "agent",
-    label: "AI agent (broker-mediated)",
-    hint: "Metadata and non-sensitive values; secret material only through broker-mediated use, never shown",
+    label: "Use secrets as an AI agent",
+    hint: "Names and settings; secrets only through a broker, never shown",
     actions: ["config.metadata.read", "config.value.read", "secret.use"],
   },
   {
     key: "reveal-secrets",
     label: "Show secrets",
-    hint: "Use secrets plus seeing the secret itself, recorded each time",
+    hint: "In the dashboard and the command line. Each time is recorded",
     actions: [
       "organization.read",
       "project.read",
@@ -80,7 +80,7 @@ export const PRESETS: { key: string; label: string; hint: string; actions: strin
   {
     key: "move-apps-in",
     label: "Move apps in",
-    hint: "Move an application an admin allowed into a project; item names only, no values",
+    hint: "Move an app an admin allowed into a project. Names only, no values",
     actions: ["project.read", "environment.read", "config.metadata.read", "config.sync.import"],
   },
 ];
@@ -159,6 +159,36 @@ export function useOrganizationPermission(
   // isSuccess, not data: an answer kept from before a failed check is not one.
   if (!enabled || !org || !supported || !permissions.isSuccess) return "unknown";
   return permissions.data.actions.includes(action) ? "allowed" : "denied";
+}
+
+/**
+ * Which parts of Access, and of the menu, are closed to the caller. Only a
+ * refusal the server stated closes one: while it has not answered, or on a
+ * server that cannot be asked, everything shows and each part says for
+ * itself what it cannot show.
+ */
+export type AccessView = { identities: boolean; policy: boolean; audit: boolean; integrations: boolean };
+
+export function useAccessView(org: string | undefined): AccessView {
+  const { api } = useSession();
+  // Reads what the shell and the pages were told; it asks nothing itself.
+  const permissions = useQuery({ queryKey: myPermissionsKey(org ?? ""), queryFn: () => api.myOrganizationPermissions(org as string), enabled: false });
+  const may = (...actions: OrganizationPermissions["actions"][number][]) =>
+    !permissions.isSuccess || actions.some((a) => permissions.data.actions.includes(a));
+  return {
+    identities: may("identity.read", "identity.manage"),
+    policy: may("policy.read", "policy.manage"),
+    audit: may("audit.read"),
+    integrations: may("config.sync.manage"),
+  };
+}
+
+/** Whether a page belongs in the caller's menu: not when it could only say that it is closed. */
+export function inMenu(page: string, sees: AccessView): boolean {
+  if (page === "access") return sees.identities || sees.policy;
+  if (page === "audit") return sees.audit;
+  if (page === "connections") return sees.integrations;
+  return true;
 }
 
 /**

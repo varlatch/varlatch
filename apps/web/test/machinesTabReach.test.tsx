@@ -98,8 +98,7 @@ const click = async (node: ReactTestInstance) => {
   await settle();
 };
 const expand = async () => {
-  const row = root.root.find((n) => n.type === "tr" && n.props["data-identity-id"] === "idn_svc");
-  await click(row);
+  await click(byTestId("machine-credentials-idn_svc")[0]!);
 };
 const reachState = () => text(byTestId("reach-state")[0]!);
 

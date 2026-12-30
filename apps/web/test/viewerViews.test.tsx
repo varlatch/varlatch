@@ -943,6 +943,9 @@ describe("review round 2", () => {
     await mount(<GrantsTab org="acme" />, url);
     await settle();
     expect(byProp("grant-subject").props.value).toBe("idn:idn_eve");
+    // Where is hers to choose too: never the whole organization by itself.
+    expect(byProp("create-grant").props.disabled).toBe(true);
+    await act(async () => byProp("grant-scope").props.onChange("org"));
     expect(byProp("create-grant").props.disabled).toBe(false);
   });
 
@@ -960,12 +963,12 @@ describe("review round 2", () => {
 
     await mount(<GrantsTab org="acme" />);
     expect(all("grants-load-failed")).toHaveLength(1);
-    expect(text(root.root)).not.toContain("No grants yet");
+    expect(text(root.root)).not.toContain("Nothing given yet");
     fake.api.listGrants = vi.fn(async () => ({ items: [], nextCursor: null }));
     await act(async () => byProp("grants-load-failed-retry").props.onClick());
     await settle();
     expect(all("grants-load-failed")).toHaveLength(0);
-    expect(text(root.root)).toContain("No grants yet");
+    expect(text(root.root)).toContain("Nothing given yet");
     await act(async () => root.unmount());
 
     await mount(<RolesTab org="acme" />);

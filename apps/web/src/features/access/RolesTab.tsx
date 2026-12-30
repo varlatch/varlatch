@@ -3,15 +3,15 @@ import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, FolderClosed, MoreHorizontal, Plus, X } from "lucide-react";
 import { useSession } from "../../lib/session";
-import { Avatar, Badge, Button, Field, IconButton, Input, Menu, Select, Spinner, cn } from "../../components/ui";
+import { Avatar, Badge, Button, Field, Fold, IconButton, Input, Menu, Select, Spinner, cn } from "../../components/ui";
 import { Dialog, useConfirm, usePrompt } from "../../components/Dialog";
 import { Drawer } from "../../components/Drawer";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
 import { approvalOutcomeMessage } from "../security-controls/approval";
-import { LoadFailed, isPermissionDeniedError, useIdentities, useOrganizationPermission } from "./shared";
+import { LoadFailed, PRESETS, isPermissionDeniedError, useIdentities, useOrganizationPermission } from "./shared";
 import { ActionPicker } from "./GrantsTab";
-import { KIND_LABEL, actionLabel } from "./model";
+import { KIND_LABEL, actionLabel, presetOf } from "./model";
 
 /**
  * An error for the person. With admin-step-up enforced (ADR-0054), every
@@ -92,7 +92,7 @@ function RolesColumn({ org, canRead, canManage }: { org: string; canRead: boolea
   return (
     <Column
       title="Roles"
-      description="Named bundles of actions."
+      description="A name for what someone may do."
       onNew={canManage ? () => setEditing({ id: null }) : undefined}
       newTestId="new-role"
       testId="roles-section"
@@ -106,7 +106,7 @@ function RolesColumn({ org, canRead, canManage }: { org: string; canRead: boolea
         <LoadFailed data-testid="roles-load-failed" what="Roles" compact onRetry={() => void roles.refetch()} />
       ) : null}
       {items.length === 0 && roles.isSuccess && (
-        <p className="px-1 py-2 text-[13px] text-muted">No roles yet. A role names a set of actions, so grants can cite it instead of listing them.</p>
+        <p className="px-1 py-2 text-[13px] text-muted">No roles yet. With a role you choose once what someone may do, and give it to as many people as you like.</p>
       )}
       {items.map((r) => {
         const n = usedBy(r.id);
@@ -211,12 +211,12 @@ function RoleDrawer({
       width="w-[560px]"
       data-testid="role-drawer"
       title={role ? `Edit role · ${role.name}` : "New role"}
-      subtitle="A role is a named, reusable bundle of actions. Grants cite it; editing it updates every grant that does, on the next request."
+      subtitle="Changing a role changes it for everyone who has it, from their next request on."
       footer={
         <>
           {role && (
             <span className="mr-auto text-[13px] text-muted">
-              {grantCount} grant{grantCount === 1 ? "" : "s"} follow this role
+              Given {grantCount} time{grantCount === 1 ? "" : "s"}
             </span>
           )}
           <Button variant="secondary" onClick={onClose}>
@@ -239,8 +239,19 @@ function RoleDrawer({
           <Input data-autofocus data-testid="role-name" mono className="w-full" placeholder="deployer" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <div>
-          <p className="text-[13px] font-medium">Permissions</p>
-          <ActionPicker dataAttr={role ? "edit-action" : "role-action"} value={actions} onChange={setActions} />
+          <p className="mb-1.5 text-[13px] font-medium">What may they do?</p>
+          <Select
+            data-testid="role-preset"
+            aria-label="Start from"
+            className="w-full"
+            placeholder="Choose what comes closest"
+            value={presetOf(actions)?.key ?? ""}
+            onChange={(key) => setActions(PRESETS.find((p) => p.key === key)!.actions)}
+            options={PRESETS.map((p) => ({ value: p.key, label: p.label, description: p.hint }))}
+          />
+          <Fold title={`The exact actions (${actions.length})`} className="mt-3" startOpen={actions.length > 0 && !presetOf(actions)} data-testid="role-actions">
+            <ActionPicker dataAttr={role ? "edit-action" : "role-action"} value={actions} onChange={setActions} />
+          </Fold>
         </div>
         {save.error && <p className="text-sm text-deny">{failureMessage(save.error)}</p>}
       </div>
@@ -279,7 +290,7 @@ function GroupsColumn({ org, kind, canRead, canManage }: { org: string; kind: "g
   return (
     <Column
       title={isTeam ? "Teams" : "Groups"}
-      description={isTeam ? "Groups that also own projects." : "Grant once, cover every member."}
+      description={isTeam ? "A group that also has projects of its own." : "Give access once, to everyone in it."}
       onNew={canManage ? () => setCreating(true) : undefined}
       newTestId={`new-${kind}`}
       testId={isTeam ? "teams-section" : "groups-section"}
@@ -294,8 +305,8 @@ function GroupsColumn({ org, kind, canRead, canManage }: { org: string; kind: "g
       {items.length === 0 && list.isSuccess && (
         <p className="px-1 py-2 text-[13px] text-muted">
           {isTeam
-            ? "No teams yet. A team owns projects, so one grant can cover everything it owns, now and later."
-            : "No groups yet. Grant a group and every member inherits it; membership changes never touch grants."}
+            ? "No teams yet. Give someone access to a team's projects, and they have the ones it gets later too."
+            : "No groups yet. Everyone you put in a group gets what the group was given."}
         </p>
       )}
       {items.map((g) => {
@@ -399,7 +410,7 @@ function NewGroupDialog({
       onClose={onClose}
       size="sm"
       title={kind === "team" ? "New team" : "New group"}
-      description={kind === "team" ? "A team is a group that also owns projects." : "Grant a group and every member inherits it."}
+      description={kind === "team" ? "A team is a group that also has projects of its own." : "Everyone in a group gets what the group was given."}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>

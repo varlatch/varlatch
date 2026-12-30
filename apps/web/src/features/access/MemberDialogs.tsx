@@ -31,13 +31,13 @@ export interface RoleMemberRef extends MemberRef {
 
 /** Built-in grants of the organization roles, in words. */
 export const ROLE_ACCESS: Record<OrgRole, { short: string; long: string }> = {
-  admin: { short: "Everything in the organization", long: "Admins can do every organization action, but network requirements still apply." },
+  admin: { short: "Can do everything.", long: "Admins can do every organization action, but network rules still apply." },
   member: {
-    short: "Member defaults",
+    short: "Can change development and read staging. In production, sees names but no values.",
     long: "Development: read, write and show secrets. Staging: read and show secrets. Production: item names only; anything more needs a grant.",
   },
   viewer: {
-    short: "Viewer defaults",
+    short: "Sees names, never values.",
     long: "By default, a viewer sees names and structure, never values. Anything more needs a grant.",
   },
 };

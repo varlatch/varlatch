@@ -2777,6 +2777,7 @@ func (e OneTimeCodePeriodSeconds) Valid() bool {
 // Defines values for OrganizationPermissionsActions.
 const (
 	OrganizationPermissionsActionsAuditRead          OrganizationPermissionsActions = "audit.read"
+	OrganizationPermissionsActionsConfigSyncManage   OrganizationPermissionsActions = "config.sync.manage"
 	OrganizationPermissionsActionsIdentityManage     OrganizationPermissionsActions = "identity.manage"
 	OrganizationPermissionsActionsIdentityRead       OrganizationPermissionsActions = "identity.read"
 	OrganizationPermissionsActionsOrganizationManage OrganizationPermissionsActions = "organization.manage"
@@ -2791,6 +2792,8 @@ const (
 func (e OrganizationPermissionsActions) Valid() bool {
 	switch e {
 	case OrganizationPermissionsActionsAuditRead:
+		return true
+	case OrganizationPermissionsActionsConfigSyncManage:
 		return true
 	case OrganizationPermissionsActionsIdentityManage:
 		return true

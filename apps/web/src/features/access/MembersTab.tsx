@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CircleCheck, Lock, Mail, MoreHorizontal, RefreshCw, ShieldAlert, UserPlus } from "lucide-react";
-import type { Grant, Group, InvitationGroup } from "@varlatch/protocol";
+import { CircleCheck, Lock, Mail, RefreshCw, ShieldAlert, UserPlus } from "lucide-react";
+import type { Group, InvitationGroup } from "@varlatch/protocol";
 import { VarlatchApiError, type OrgRole } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { displayEmail } from "../../lib/identity";
 import { timeAgo, timeUntil, useNow } from "../../lib/time";
 import {
   Avatar,
-  Badge,
   Button,
   Callout,
   Checkbox,
@@ -21,9 +20,6 @@ import {
   SectionCard,
   Segmented,
   Skeleton,
-  StatusDot,
-  table,
-  cn,
 } from "../../components/ui";
 import { CopyButton } from "../../components/CodeBlock";
 import { Dialog, useConfirm } from "../../components/Dialog";
@@ -35,7 +31,7 @@ import { useCapability } from "../projects/hooks";
 import { CLI_DOWNLOAD_CAPABILITY, installLine } from "../../lib/installCli";
 import { useIdentities, useOrganizationPermission } from "./shared";
 import { myPermissionsKey } from "../security-controls/keys";
-import { permissionPhrase, scopeParts, type Names } from "./model";
+import { givenSentence, useGiven } from "./given";
 import { useAccessNames } from "./useAccessNames";
 import { ChangeRoleDialog, ROLE_ACCESS, RemoveMemberDialog, type MemberRef, type RoleMemberRef, type RoleRead } from "./MemberDialogs";
 import { ExposureDialog, canReadAudit } from "./ExposureDialog";
@@ -45,7 +41,7 @@ export { ROLE_ACCESS };
 /**
  * People: every human in the organization and the invite flow. Enrollment is
  * passkey-only: an invite is a one-time link, never an email with a secret.
- * The Access column sums up the built-in grants of each person's role plus their explicit grants.
+ * A sentence sums up what each person can do: by role, and by what they were given on top.
  */
 export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId: string) => void }) {
   const { api, identityId: me } = useSession();
@@ -68,6 +64,7 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
   // said this person has it: not while that is on its way, not when the
   // question failed, not on a server that cannot be asked.
   const mayInvite = useOrganizationPermission(org, "identity.manage") === "allowed";
+  const given = useGiven(org, !peopleDenied);
   const mayManagePolicy = useOrganizationPermission(org, "policy.manage") !== "denied";
   const [filter, setFilter] = useState("");
   const [inviting, setInviting] = useState(false);
@@ -103,7 +100,7 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
     const ref = { id: p.id, name: p.name };
     const items: MenuItem[] = [];
     if (mayManagePolicy) {
-      items.push({ label: "Add a grant…", onSelect: () => onGrant(p.id) });
+      items.push({ label: "Give more access…", onSelect: () => onGrant(p.id) });
     }
     if (!lifecycle) return items;
     if (myRole === "admin" && p.orgRole) {
@@ -128,20 +125,11 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
     }
     return items;
   };
-  const grantsBySubject = useMemo(() => {
-    const map = new Map<string, Grant[]>();
-    for (const g of grants.data?.items ?? []) {
-      if (!g.subjectIdentityId) continue;
-      map.set(g.subjectIdentityId, [...(map.get(g.subjectIdentityId) ?? []), g]);
-    }
-    return map;
-  }, [grants.data]);
-
   return (
     <div className="space-y-6">
       {(!peopleDenied || mayInvite) && (
         <div className="flex flex-wrap items-center gap-3">
-          {!peopleDenied && (
+          {!peopleDenied && people.length > 8 && (
             <FilterInput
               className="min-w-64 flex-1"
               value={filter}
@@ -154,8 +142,8 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
             />
           )}
           {mayInvite && (
-            <Button variant="primary" icon={<UserPlus size={15} />} data-testid="open-invite" onClick={() => setInviting(true)}>
-              Invite
+            <Button variant="primary" className="ml-auto" icon={<UserPlus size={15} />} data-testid="open-invite" onClick={() => setInviting(true)}>
+              Invite someone
             </Button>
           )}
         </div>
@@ -182,7 +170,7 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
         </Callout>
       )}
 
-      <SectionCard title="Members" data-testid="people-section" bodyClassName={table.wrap}>
+      <SectionCard title="People" data-testid="people-section">
         {peopleDenied ? (
           <EmptyState
             data-testid="people-denied"
@@ -211,85 +199,61 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
         ) : people.length === 0 ? (
           <EmptyState
             title="No members yet"
-            description={mayInvite ? "Invite the first person: they open a one-time link on their own device and enroll a passkey." : undefined}
+            description={mayInvite ? "Invite the first person: they open a link on their own device and make a passkey." : undefined}
           />
         ) : (
-          <table className={table.table}>
-            <thead>
-              <tr>
-                <th className={table.th}>Member</th>
-                <th className={table.th}>Org role</th>
-                <th className={table.th}>Access</th>
-                <th className={table.th}>Last seen</th>
-                <th className={cn(table.th, table.pinned, "w-12")} aria-label="Actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((p) => {
-                const own = grantsBySubject.get(p.id) ?? [];
-                const actions = actionsFor(p);
-                return (
-                  <tr key={p.id} data-identity={p.name} data-identity-id={p.id} className={cn(table.tr, table.trHover)}>
-                    <td className={table.td}>
-                      <span className="flex items-center gap-3">
-                        <Avatar name={p.name} image={p.image ?? null} size="md" />
-                        <span className="min-w-0">
-                          <span className="flex items-center gap-2 font-medium">
-                            <Highlight text={p.name} needle={filter} />
-                            {p.id === me && <Badge tone="accent">you</Badge>}
-                            {p.disabled && <Badge tone="danger">retired</Badge>}
+          <ul>
+            {shown.map((p) => {
+              const actions = actionsFor(p);
+              const extra = given.known ? givenSentence(given.of(p.id), p.orgRole ? "Can also" : "Can", given.names, given.actionsOf) : "";
+              return (
+                <li key={p.id} data-identity={p.name} data-identity-id={p.id} className="flex items-start gap-x-4 border-b border-bd px-5 py-4 last:border-b-0 sm:items-center">
+                  <Avatar name={p.name} image={p.image ?? null} size="md" />
+                  <div className="min-w-0 flex-1">
+                    <p className="break-words text-[14.5px] font-medium">
+                      <Highlight text={p.name} needle={filter} />
+                      {p.id === me && <span className="text-muted"> (you)</span>}
+                    </p>
+                    {displayEmail(p.email) && (
+                      <p className="truncate text-[13px] text-muted">
+                        <Highlight text={displayEmail(p.email)!} needle={filter} />
+                      </p>
+                    )}
+                    <p className="mt-0.5 text-[13px] text-muted" title={p.orgRole ? ROLE_ACCESS[p.orgRole].long : undefined} data-testid={`access-of-${p.id}`}>
+                      {p.disabled ? (
+                        "Can no longer sign in."
+                      ) : p.orgRole ? (
+                        <>
+                          <span className="capitalize text-fg" data-testid={`role-badge-${p.id}`} data-role={p.orgRole}>
+                            {p.orgRole}
                           </span>
-                          {displayEmail(p.email) && (
-                            <span className="block truncate text-xs text-muted">
-                              <Highlight text={displayEmail(p.email)!} needle={filter} />
-                            </span>
-                          )}
-                        </span>
-                      </span>
-                    </td>
-                    <td className={table.td}>
-                      {p.orgRole ? (
-                        <Badge
-                          tone={p.orgRole === "admin" ? "accent" : p.orgRole === "viewer" ? "info" : "mono"}
-                          className="font-mono"
-                          data-testid={`role-badge-${p.id}`}
-                          data-role={p.orgRole}
-                          title={ROLE_ACCESS[p.orgRole].long}
-                        >
-                          {p.orgRole}
-                        </Badge>
+                          {`. ${ROLE_ACCESS[p.orgRole].short}`}
+                        </>
                       ) : (
-                        <span className="text-subtle">—</span>
+                        given.known && !extra && "Can't do anything yet."
                       )}
-                    </td>
-                    <td className={table.td}>
-                      <AccessSummary orgRole={p.orgRole} grants={own} names={names} roleName={roleName} onGrant={mayManagePolicy ? () => onGrant(p.id) : undefined} />
-                    </td>
-                    <td className={cn(table.td, "whitespace-nowrap text-muted")} title={p.lastSeenAt ? new Date(p.lastSeenAt).toLocaleString() : "Never signed in"}>
-                      <span className="inline-flex items-center gap-2">
-                        <StatusDot tone={p.lastSeenAt && now - new Date(p.lastSeenAt).getTime() < 10 * 60_000 ? "ok" : "muted"} />
-                        {timeAgo(p.lastSeenAt, now)}
-                      </span>
-                    </td>
-                    <td className={cn(table.td, table.pinned, "text-right")}>
-                      {actions.length > 0 && (
-                        <Menu label={`Actions for ${p.name}`} items={actions}>
-                          <MoreHorizontal size={16} />
-                        </Menu>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-              {shown.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="px-4 py-6 text-center text-[13px] text-muted">
-                    Nobody matches “{filter}”.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+                      {/* An admin already can do everything; more would only read as less. */}
+                      {!p.disabled && p.orgRole !== "admin" && (extra ? ` ${extra}` : given.failed && " Could not check what else they were given.")}
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted" title={p.lastSeenAt ? new Date(p.lastSeenAt).toLocaleString() : undefined}>
+                      {p.lastSeenAt ? `Last seen ${timeAgo(p.lastSeenAt, now)}` : "Not signed in yet"}
+                    </p>
+                  </div>
+                  {actions.length > 0 && (
+                    <Menu
+                      label={`Change ${p.name}`}
+                      items={actions}
+                      width="w-60"
+                      buttonClassName="h-8 rounded-lg border border-bd bg-raised px-3 text-[13px] font-medium text-fg hover:border-bd-strong hover:bg-hover"
+                    >
+                      Change
+                    </Menu>
+                  )}
+                </li>
+              );
+            })}
+            {shown.length === 0 && <li className="px-4 py-6 text-center text-[13px] text-muted">Nobody matches “{filter}”.</li>}
+          </ul>
         )}
       </SectionCard>
 
@@ -363,47 +327,6 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
 
 const isDenied = (err: unknown) => err instanceof VarlatchApiError && err.status === 403;
 
-function AccessSummary({
-  orgRole,
-  grants,
-  names,
-  roleName,
-  onGrant,
-}: {
-  orgRole: OrgRole | null;
-  grants: Grant[];
-  names: Names;
-  roleName: (id: string | null | undefined) => string | null;
-  onGrant: (() => void) | undefined;
-}) {
-  const g = grants[0];
-  const base = orgRole ? ROLE_ACCESS[orgRole] : null;
-  return (
-    <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
-      {base && (
-        <span className="rounded-md border border-bd bg-inset px-2 py-0.5" title={base.long}>
-          {base.short}
-        </span>
-      )}
-      {g && (
-        <span title={`${grants.length} explicit grant${grants.length === 1 ? "" : "s"}`}>
-          {base && <span className="text-muted">+ </span>}
-          {permissionPhrase(g.actions, roleName(g.roleId))}
-          <span className="text-muted"> on </span>
-          {scopeParts(g.scope, names).map((p) => p.label).join(" · ")}
-          {grants.length > 1 && <span className="text-muted"> +{grants.length - 1} more</span>}
-        </span>
-      )}
-      {!g && !base && <span className="text-deny">No access yet</span>}
-      {!g && orgRole !== "admin" && onGrant && (
-        <Button size="sm" variant="ghost" onClick={onGrant}>
-          Grant…
-        </Button>
-      )}
-    </span>
-  );
-}
-
 /**
  * An invite link just made, shown once. groups names what the server
  * confirmed the person joins on accepting; groupsMissing names what was
@@ -460,7 +383,7 @@ type InviteRequest = { name: string; role: OrgRole; groups: { id: string; name: 
 /** Why "New link" is refused when the invitation's groups are not known for certain. */
 export const REISSUE_NEEDS_GROUPS =
   "The server did not report invitations' groups in this list, so a new link could leave out the groups this invitation names. " +
-  "The invitation was left as it is: revoke it and invite the person again.";
+  "The invitation was left as it is: cancel it and invite the person again.";
 
 export function InviteDialog({
   org,
@@ -515,15 +438,15 @@ export function InviteDialog({
       ? ROLE_ACCESS.admin.long
       : role === "viewer"
         ? ROLE_ACCESS.viewer.long
-        : `${ROLE_ACCESS.member.long} You can add grants later.`;
+        : `${ROLE_ACCESS.member.long} You can give more later.`;
   return (
     <Dialog
       open={open}
       onClose={onClose}
       size="sm"
       data-testid="invite-dialog"
-      title="Invite a person"
-      description="Varlatch sends no email. You get a one-time link to share through a channel you trust; they enroll a passkey on their own device."
+      title="Invite someone"
+      description="You get a link to send them yourself. It works once."
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -545,11 +468,11 @@ export function InviteDialog({
         <Field label="Name">
           <Input data-autofocus data-testid="invite-name" className="w-full" placeholder="Mia Verhoeven" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Field label="Organization role" hint={roleHint}>
+        <Field label="What may they do?" hint={roleHint}>
           <Segmented
             value={role}
             onChange={setRole}
-            aria-label="Organization role"
+            aria-label="What may they do?"
             options={[
               { value: "viewer", label: "Viewer", "data-testid": "invite-role-viewer" },
               { value: "member", label: "Member", "data-testid": "invite-role-member" },
@@ -650,7 +573,7 @@ function PendingInvitations({
   const revoke = useMutation({
     mutationFn: (id: string) => api.revokeInvitation(org, id),
     onSuccess: () => void invalidate(),
-    onError: (err) => toast.error("Could not revoke the invitation", { description: errorMessage(err) }),
+    onError: (err) => toast.error("Could not cancel the invitation", { description: errorMessage(err) }),
   });
   const reissue = useMutation({
     mutationFn: async (inv: { id: string; name: string; orgRole: OrgRole; groups?: InvitationGroup[]; groupsKnown: boolean }) => {
@@ -680,7 +603,7 @@ function PendingInvitations({
           }
           throw new Error(
             `The server did not keep the groups on the new link (${missing.join(", ")}), so the original invitation still stands.` +
-              (undone ? " The new link was revoked." : " Revoke the new link under Pending invitations."),
+              (undone ? " The new link was revoked." : " Cancel the new link under Invited."),
           );
         }
         link.groups = names;
@@ -706,7 +629,7 @@ function PendingInvitations({
     <SectionCard
       title={
         <span>
-          Pending invitations{manage && <span className="font-normal text-muted"> · {pending.length}</span>}
+          Invited, not joined yet{manage && <span className="font-normal text-muted"> · {pending.length}</span>}
         </span>
       }
       data-testid="invitations-section"
@@ -759,20 +682,19 @@ function PendingInvitations({
       {manage && pending.length > 0 && (
         <ul>
           {pending.map((inv) => (
-            <li key={inv.id} data-invitation={inv.name} className="flex flex-wrap items-center gap-4 border-b border-bd px-5 py-3 last:border-b-0">
+            <li key={inv.id} data-invitation={inv.name} className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-bd px-5 py-3 last:border-b-0">
               <span className="flex size-9 items-center justify-center rounded-lg border border-bd bg-inset text-muted">
                 <Mail size={16} />
               </span>
-              <span className="min-w-0 flex-1">
+              <span className="min-w-0 flex-1 basis-56">
                 <span className="font-medium">{inv.name}</span>
-                <span className="font-mono text-xs text-muted"> · {inv.orgRole}</span>
-                <span className="block text-xs text-muted">
-                  {inv.createdByIdentityId ? `invited by ${nameOf(inv.createdByIdentityId)} · ` : ""}
-                  expires {timeUntil(inv.expiresAt, now)}
+                <span className="block text-[13px] text-muted">
+                  <span className="capitalize">{inv.orgRole}</span>. {inv.createdByIdentityId ? `Invited by ${nameOf(inv.createdByIdentityId)}. ` : ""}
+                  The link stops working {timeUntil(inv.expiresAt, now)}.
                 </span>
                 {invitationGroupsLabel(inv.groups) && (
                   <span className="block text-xs text-muted" data-testid={`invitation-groups-${inv.id}`}>
-                    joins {invitationGroupsLabel(inv.groups)}
+                    Joins {invitationGroupsLabel(inv.groups)}.
                   </span>
                 )}
               </span>
@@ -791,15 +713,15 @@ function PendingInvitations({
                 data-testid={`revoke-invitation-${inv.id}`}
                 onClick={async () => {
                   const ok = await confirm({
-                    title: `Revoke the invitation for ${inv.name}?`,
+                    title: `Cancel the invitation for ${inv.name}?`,
                     description: "The link stops working immediately. You can invite them again later.",
-                    confirmLabel: "Revoke invitation",
+                    confirmLabel: "Cancel the invitation",
                     tone: "danger",
                   });
                   if (ok) revoke.mutate(inv.id);
                 }}
               >
-                Revoke
+                Cancel
               </Button>
             </li>
           ))}

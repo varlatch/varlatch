@@ -60,11 +60,17 @@ export function actionLabel(action: string): string {
   return ACTION_INFO[action]?.label ?? action;
 }
 
+/** The preset that holds exactly these actions. */
+export function presetOf(actions: readonly string[]) {
+  const set = new Set(actions);
+  return PRESETS.find((p) => p.actions.length === set.size && p.actions.every((a) => set.has(a)));
+}
+
 /** A short phrase for a permission: a preset name when it matches one exactly. */
 export function permissionPhrase(actions: string[] | null | undefined, roleName?: string | null): string {
   if (roleName) return roleName;
   const set = new Set(actions ?? []);
-  const preset = PRESETS.find((p) => p.actions.length === set.size && p.actions.every((a) => set.has(a)));
+  const preset = presetOf([...set]);
   if (preset) return preset.label;
   if (set.size === 0) return "No actions";
   // Lead with the strongest abilities a reader cares about.
@@ -137,19 +143,22 @@ export const KIND_LABEL: Record<SubjectKind, string> = {
   team: "team",
 };
 
-/** How a machine kind authenticates, in words. */
-export const KIND_AUTH: Record<Exclude<OrgIdentity["kind"], "human">, string> = {
-  service: "Long-lived token",
-  workload: "Long-lived token",
-  ci: "OIDC federation, no stored secret",
-  broker: "Token; mediates secret use for agents",
-  agent: "Secrets via a broker only",
+type MachineKind = Exclude<OrgIdentity["kind"], "human">;
+
+/** What a machine is, in words. */
+export const MACHINE_WORDS: Record<MachineKind, string> = {
+  service: "Server or app",
+  workload: "Job or container",
+  ci: "CI pipeline",
+  broker: "Broker for AI agents",
+  agent: "AI agent",
 };
 
-export const KIND_HELP: Record<Exclude<OrgIdentity["kind"], "human">, string> = {
-  service: "A server or app that runs continuously. Gets a token, shown once.",
-  workload: "A job or container. Gets a token, shown once; give it an expiry or use budget.",
-  ci: "A CI pipeline that signs in with its platform's OIDC token. No stored secret at all.",
-  broker: "Issues short-lived capabilities so AI agents can use secrets without seeing them.",
-  agent: "An AI agent. Never holds a token; uses secrets only through a broker.",
+/** How each kind gets in, for whoever is choosing one. */
+export const KIND_HELP: Record<MachineKind, string> = {
+  service: "It gets a token, which you see once.",
+  workload: "It gets a token, which you see once.",
+  ci: "It signs in with the identity its platform gives it. There is no token to store.",
+  broker: "It gets a token, and lets AI agents use secrets without seeing them.",
+  agent: "It never holds a token. It uses secrets through a broker.",
 };

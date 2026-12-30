@@ -425,7 +425,7 @@ func CredentialReview(ctx context.Context, db query.DBTX, organizationID string,
 // Organization-scoped actions the caller's own permissions report.
 var organizationPermissionActions = []string{
 	"organization.read", "organization.manage", "project.read", "project.manage", "identity.read",
-	"identity.manage", "policy.read", "policy.manage", "audit.read",
+	"identity.manage", "policy.read", "policy.manage", "audit.read", "config.sync.manage",
 }
 
 // MyPermissions is GET …/me/permissions: which Organization-scoped actions
