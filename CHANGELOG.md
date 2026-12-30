@@ -9,8 +9,9 @@ fixes.
 
 ### Changed
 
-- **Projects** says in a sentence what each project is missing, puts those first,
-  and has a button that takes you there. The filter appears from 13 projects on.
+- **Projects** says in a sentence what each project is missing, with a button that
+  takes you there, and puts those projects first. From 13 projects on the list is
+  alphabetical and has a filter instead.
 - **A project's Values** says how many values are missing and where, with a button
   that opens the first one. Environment names show in full, with their state below
   them, and an empty cell says "Not needed", "Not set" or the default that applies

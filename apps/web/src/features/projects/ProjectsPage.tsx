@@ -161,7 +161,7 @@ const PLACE_WITHIN_MS = 1500;
 /**
  * What each project's row found out, once every row has: the groups change
  * together, so a row does not move under the pointer as its neighbours load.
- * Null until then.
+ * Null until then, or until it has taken too long: then what is known counts.
  */
 function usePlacement(projects: Project[]) {
   const [kinds, setKinds] = useState<ReadonlyMap<string, ProjectKind>>(new Map());
@@ -170,11 +170,13 @@ function usePlacement(projects: Project[]) {
     setKinds((m) => (m.get(id) === kind ? m : new Map(m).set(id, kind)));
   }, []);
   const settled = projects.every((p) => (kinds.get(p.id) ?? "loading") !== "loading");
+  const known = useRef(kinds);
+  known.current = kinds;
   useLayoutEffect(() => {
     if (settled) setPlaced(kinds);
   }, [settled, kinds]);
   useEffect(() => {
-    const t = window.setTimeout(() => setPlaced((p) => p ?? new Map()), PLACE_WITHIN_MS);
+    const t = window.setTimeout(() => setPlaced((p) => p ?? known.current), PLACE_WITHIN_MS);
     return () => window.clearTimeout(t);
   }, []);
   return { placed, report };
@@ -435,7 +437,7 @@ function ProjectRow({
         </span>
       )}
       {step && (
-        <Button className="max-sm:order-last max-sm:mt-1 max-sm:w-full" data-testid="project-step" onClick={step.run}>
+        <Button className="max-sm:order-last max-sm:mt-1 max-sm:w-full" data-testid="project-step" aria-label={`${step.label}: ${project.name}`} onClick={step.run}>
           {step.label}
         </Button>
       )}
@@ -513,11 +515,28 @@ function ProjectSentence({ summary }: { summary: ReturnType<typeof useProjectSum
   // Production first: it is what the project needs most.
   const missing = of("missing").sort((a, b) => Number(b.env.tier === "production") - Number(a.env.tier === "production"));
   const others = of("ok");
+  const failed = summary.health.filter((h) => h.health.state === "unknown" && h.health.failed);
+  const refused = of("unknown").filter((h) => !failed.includes(h));
   const derived =
     summary.derived > 0 ? (
       <span title={`${summary.derived} personal or preview environment${summary.derived === 1 ? "" : "s"}`}> And {summary.derived} based on {summary.derived === 1 ? "one of them" : "them"}.</span>
     ) : null;
-  if (summary.empty) {
+  // By name, beside environments that do have an answer.
+  const unchecked = (
+    <>
+      {refused.length > 0 && (
+        <span data-testid="project-health-unavailable">
+          You can't see what is missing in <EnvNames of={refused} />.{" "}
+        </span>
+      )}
+      {failed.length > 0 && (
+        <span data-testid="project-health-unavailable">
+          Could not check <EnvNames of={failed} />.
+        </span>
+      )}
+    </>
+  );
+  if (summary.empty && missing.length === 0) {
     return (
       <>
         <EnvNames of={summary.health} />: nothing in {summary.roots.length === 1 ? "it" : "them"} yet.{derived}
@@ -543,6 +562,7 @@ function ProjectSentence({ summary }: { summary: ReturnType<typeof useProjectSum
             {env.name} is all set.
           </span>
         ))}
+        {unchecked}
       </>
     );
   }
@@ -554,17 +574,27 @@ function ProjectSentence({ summary }: { summary: ReturnType<typeof useProjectSum
       </>
     );
   }
-  if (summary.kind === "unknown") {
+  if (refused.length === summary.health.length || failed.length === summary.health.length) {
     return (
       <>
         <EnvNames of={summary.health} />
-        <span
-          data-testid="project-health-unavailable"
-          title={summary.contractErrorKind === "error" ? "The contract, the list of settings this app needs, could not be loaded" : undefined}
-        >
+        <span data-testid="project-health-unavailable">
           {summary.items ? `, ${plural(summary.items, "setting")}` : ""}.{" "}
-          {summary.contractErrorKind === "error" ? "Could not check what is missing." : "You can't see whether something is missing."}
+          {failed.length > 0 ? "Could not check what is missing." : "You can't see whether something is missing."}
         </span>
+        {derived}
+      </>
+    );
+  }
+  if (summary.kind === "unknown") {
+    return (
+      <>
+        {others.length > 0 && (
+          <>
+            All set in <EnvNames of={others} />.{" "}
+          </>
+        )}
+        {unchecked}
         {derived}
       </>
     );

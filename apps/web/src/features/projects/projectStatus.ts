@@ -4,22 +4,25 @@ import type { EnvHealth } from "./health";
 
 /**
  * Which part of the projects list a project belongs in, from metadata only.
- * "unknown" is a caller who may not see what is missing, never "all set".
+ * "ok" only where every environment was checked against a contract; "unknown"
+ * is all that cannot be said of: refused, not loaded, or no contract yet.
  */
 export type ProjectKind = "loading" | "gap" | "empty" | "ok" | "unknown";
 
 export function projectKind(input: {
   loading: boolean;
+  /** The environments could not be loaded. */
+  failed: boolean;
   /** Every environment's metadata could be read and none holds a value. */
   empty: boolean;
   health: { health: EnvHealth }[];
 }): ProjectKind {
+  if (input.failed) return "unknown";
   if (input.loading) return "loading";
-  if (input.empty) return "empty";
   const states = input.health.map((h) => h.health.state);
   if (states.includes("missing")) return "gap";
-  if (states.includes("unknown")) return "unknown";
-  return "ok";
+  if (input.empty) return "empty";
+  return states.every((s) => s === "ok") ? "ok" : "unknown";
 }
 
 const GROUPS: { kind: ProjectKind; title: string }[] = [

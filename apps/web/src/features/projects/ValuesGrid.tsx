@@ -117,7 +117,7 @@ export function ValuesGrid() {
 
   const [filter, setFilter] = useState("");
   const [segment, setSegment] = useState<Segment>("all");
-  const [active, setActive] = useState<Pos | null>(null);
+  const [active, setActivePos] = useState<Pos | null>(null);
   const [editing, setEditing] = useState<Pos | null>(null);
   const [importRows, setImportRows] = useState<{ rows: { name: string; value: string }[]; env: string } | null>(null);
   // Values pasted into drafts, by environment and name, for the checklist after saving.
@@ -129,7 +129,16 @@ export function ValuesGrid() {
   const [newEnvOpen, setNewEnvOpen] = useState(false);
   const phone = useMedia(PHONE);
   // The environment a phone shows, by id; until it is picked, the one that needs something.
+  // It follows the active cell, so that one stays in view when the window gets narrow.
   const [picked, setPicked] = useState<string | null>(null);
+  const setActive = useCallback(
+    (p: Pos | null) => {
+      setActivePos(p);
+      const env = p && roots[p.col];
+      if (env) setPicked(env.id);
+    },
+    [roots],
+  );
   const tableRef = useRef<HTMLTableElement>(null);
   const pendingFocus = useRef<Pos | null>(null);
 
@@ -159,7 +168,8 @@ export function ValuesGrid() {
     () =>
       roots.map((env, i) => {
         const col = columns[i];
-        const byName = col?.data?.byName;
+        // A refused or failed refetch wins over the answer kept from before it.
+        const byName = col?.isError ? undefined : col?.data?.byName;
         const missing: string[] = [];
         const secrets: string[] = [];
         for (const r of rows) {
@@ -170,7 +180,7 @@ export function ValuesGrid() {
         return {
           missing,
           secrets,
-          loading: col?.isLoading ?? true,
+          loading: col?.isPending ?? true,
           error: col?.isError ?? false,
           // A Tailnet Requirement covers the column: no value can be read here.
           tailnetOnly: restricted.has(env.name),
@@ -185,7 +195,7 @@ export function ValuesGrid() {
         stats[col]!.missing.filter((n) => drafts.drafts.get(env.name)?.get(n)?.op !== "set").map((row) => ({ row, col, env })),
       )
     : [];
-  const loadingAll = contract.isLoading || columns.some((c) => c.isLoading);
+  const loadingAll = contract.isLoading || columns.some((c) => c.isPending);
   const needy = (gaps.find((g) => g.env.tier === "production") ?? gaps[0])?.env.id;
   useEffect(() => {
     if (phone && !loadingAll && picked === null && roots.length > 0) setPicked(needy ?? roots[0]!.id);
@@ -206,9 +216,14 @@ export function ValuesGrid() {
       (activeSegment === "all" || (activeSegment === "missing" ? missingRows.includes(r) : r.sensitive)),
   );
 
+  const nothingMissing = shownCols.some((i) => stats[i]!.loading)
+    ? "Still checking what is missing."
+    : shownCols.some((i) => stats[i]!.error)
+      ? "Could not check everything: not every environment could be loaded."
+      : "Nothing is missing.";
   const shownGaps = gaps.filter((g) => shownCols.includes(g.col));
-  // A new setting on a phone goes where the page is looking.
-  const addable = phone ? writableRoots.filter((env) => env.id === roots[pickedCol]?.id) : writableRoots;
+  // A new setting on a phone starts where the page is looking.
+  const addable = !phone || writableRoots.some((env) => env.id === roots[pickedCol]?.id) ? writableRoots : [];
   // From the top of the grid down.
   const fillable = missingRows
     .flatMap((r) => shownGaps.filter((g) => g.row === r.name))
@@ -232,22 +247,23 @@ export function ValuesGrid() {
   const focusCell = useCallback((p: Pos) => {
     setActive(p);
     pendingFocus.current = p;
-  }, []);
+  }, [setActive]);
 
   const move = (from: Pos, dRow: number, dCol: number, wrap = false) => {
     let r = visible.findIndex((x) => x.name === from.row);
-    let c = from.col + dCol;
-    if (wrap && c >= roots.length) {
+    // Among the columns shown: a phone has one.
+    let c = shownCols.indexOf(from.col) + dCol;
+    if (wrap && c >= shownCols.length) {
       c = 0;
       r++;
     } else if (wrap && c < 0) {
-      c = roots.length - 1;
+      c = shownCols.length - 1;
       r--;
     }
     r = Math.max(0, Math.min(visible.length - 1, r + dRow));
-    c = Math.max(0, Math.min(roots.length - 1, c));
+    const col = shownCols[Math.max(0, Math.min(shownCols.length - 1, c))];
     const row = visible[r];
-    if (row) focusCell({ row: row.name, col: c });
+    if (row && col !== undefined) focusCell({ row: row.name, col });
   };
 
   const review = useReviewSave({
@@ -388,10 +404,10 @@ export function ValuesGrid() {
       if (env && perms.canEnv(env.id, "config.value.write") && col?.data && !held?.totp && !held?.oauth) setEditing(active);
     } else if (e.key === "Home") {
       e.preventDefault();
-      focusCell({ ...active, col: 0 });
+      focusCell({ ...active, col: shownCols[0]! });
     } else if (e.key === "End") {
       e.preventDefault();
-      focusCell({ ...active, col: roots.length - 1 });
+      focusCell({ ...active, col: shownCols.at(-1)! });
     }
   };
 
@@ -591,7 +607,11 @@ export function ValuesGrid() {
         </Callout>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-bd bg-raised">
+      <div
+        className="overflow-x-auto rounded-xl border border-bd bg-raised"
+        // Whoever has started here is not moved to another environment when a slow one loads.
+        onFocus={() => phone && setPicked((p) => p ?? roots[pickedCol]!.id)}
+      >
         <table
           ref={tableRef}
           data-testid="matrix"
@@ -623,6 +643,7 @@ export function ValuesGrid() {
                   derived={derived}
                   stacked={phone}
                   stat={stats[i]!}
+                  open={gaps.filter((g) => g.col === i).length}
                   contractStatus={contract.status}
                   tailnetBadge={
                     protectedEnvs.has(root.name) && (
@@ -673,7 +694,7 @@ export function ValuesGrid() {
             {rows.length > 0 && visible.length === 0 && (
               <tr className={phone ? "block" : undefined}>
                 <td colSpan={roots.length + 1} className={cn("border-b border-bd px-4 py-8 text-center text-[13px] text-muted", phone && "block")}>
-                  {filter ? `No setting matches “${filter}”.` : activeSegment === "missing" ? "Nothing is missing." : "No secrets."}
+                  {filter ? `No setting matches “${filter}”.` : activeSegment === "missing" ? nothingMissing : "No secrets."}
                 </td>
               </tr>
             )}
@@ -711,7 +732,7 @@ export function ValuesGrid() {
                       disclosed={disclosure.shown(env.name, row.name)}
                       withheld={column?.data?.withheld.has(row.name) ?? false}
                       tailnetOnly={stats[col]?.tailnetOnly ?? false}
-                      loading={column?.isLoading ?? true}
+                      loading={column?.isPending ?? true}
                       unavailable={column?.isError ?? false}
                       conflict={review.conflicts.has(`${env.name}\u0000${row.name}`)}
                       active={isActive}
@@ -733,7 +754,7 @@ export function ValuesGrid() {
                 <td colSpan={roots.length + 1} className={cn("bg-inset/30 px-4 py-3", phone && "block")}>
                   <AddItemForm
                     environments={addable}
-                    initialEnv={addable[0]!.name}
+                    initialEnv={(phone ? roots[pickedCol]! : addable[0]!).name}
                     exists={existsIn}
                     onAdd={(env, name, value) => drafts.setDraft(env, name, { op: "set", value })}
                     onPaste={handlePaste}
@@ -857,6 +878,7 @@ function ColumnHeader({
   derived,
   stacked,
   stat,
+  open,
   contractStatus,
   tailnetBadge,
   revealed,
@@ -872,6 +894,8 @@ function ColumnHeader({
   /** On a phone: the one environment shown, over its values. */
   stacked: boolean;
   stat: { missing: string[]; secrets: string[]; loading: boolean; error: boolean; tailnetOnly: boolean };
+  /** How many of the missing values no unsaved change fills in yet. */
+  open: number;
   contractStatus: ContractStatus;
   tailnetBadge: React.ReactNode;
   revealed: boolean;
@@ -924,8 +948,8 @@ function ColumnHeader({
               {contractStatus === "denied" ? "You can't see gaps" : contractStatus === "error" ? "Gaps not checked" : "Checking…"}
             </span>
           ) : stat.missing.length > 0 ? (
-            <span className="font-medium text-deny" data-testid={`column-status-${env.name}`}>
-              {stat.missing.length} missing
+            <span className={cn("font-medium", open > 0 && "text-deny")} data-testid={`column-status-${env.name}`}>
+              {open > 0 ? `${open} missing` : "Not saved yet"}
             </span>
           ) : contractStatus === "none" ? null : (
             <span data-testid={`column-status-${env.name}`} title="Everything this app needs has a value or a default">

@@ -11,12 +11,20 @@ const unknown: EnvHealth = { state: "unknown" };
 
 describe("the projects list", () => {
   it("never calls a project all set when the caller cannot see what is missing", () => {
-    const kind = (...h: EnvHealth[]) => projectKind({ loading: false, empty: false, health: h.map((health) => ({ health })) });
+    const kind = (...h: EnvHealth[]) => projectKind({ loading: false, failed: false, empty: false, health: h.map((health) => ({ health })) });
     expect(kind(ok, ok)).toBe("ok");
     expect(kind(ok, unknown)).toBe("unknown");
     expect(kind(unknown, missing("A"))).toBe("gap");
-    expect(projectKind({ loading: false, empty: true, health: [{ health: missing("A") }] })).toBe("empty");
-    expect(projectKind({ loading: true, empty: false, health: [{ health: ok }] })).toBe("loading");
+    expect(kind({ state: "no-contract" }, { state: "no-contract" })).toBe("unknown");
+    expect(projectKind({ loading: false, failed: true, empty: false, health: [] })).toBe("unknown");
+    expect(projectKind({ loading: true, failed: false, empty: false, health: [{ health: ok }] })).toBe("loading");
+  });
+
+  it("asks for values where some are required, and otherwise calls an empty project not set up", () => {
+    const empty = (health: EnvHealth) => projectKind({ loading: false, failed: false, empty: true, health: [{ health }] });
+    expect(empty(missing("A"))).toBe("gap");
+    expect(empty({ state: "no-contract" })).toBe("empty");
+    expect(empty(ok)).toBe("empty");
   });
 
   it("puts projects with gaps first and loses none, whatever is known", () => {

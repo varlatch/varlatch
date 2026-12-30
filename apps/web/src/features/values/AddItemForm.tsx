@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import type { Environment, Tier } from "@varlatch/protocol";
 import { Button, Input, Select, TierDot, cn } from "../../components/ui";
@@ -31,8 +31,16 @@ export function AddItemForm({
   const [name, setName] = useState("");
   const [env, setEnv] = useState(initialEnv);
   const [value, setValue] = useState("");
+  // What was typed was meant for one environment: it never follows to another.
+  const blank = useRef(true);
+  blank.current = name === "" && value === "";
   useEffect(() => {
-    if (!environments.some((e) => e.name === env)) setEnv(initialEnv);
+    if (blank.current) setEnv(initialEnv);
+  }, [initialEnv]);
+  useEffect(() => {
+    if (environments.some((e) => e.name === env)) return;
+    setEnv(initialEnv);
+    setValue("");
   }, [environments, env, initialEnv]);
   const taken = name !== "" && exists(env, name);
   const valid = ITEM_NAME_PATTERN.test(name) && !taken;

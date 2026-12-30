@@ -1028,6 +1028,131 @@ describe("filling in what is missing", () => {
     await act(async () => all("fill-missing")[0]!.props.onClick());
     expect(editors().map((n) => n.props["aria-label"])).toEqual(["A_NEW in development"]);
   });
+
+  const key = (key: string) => {
+    const table = root.root.find((n) => n.props["data-testid"] === "matrix");
+    return act(async () => table.props.onKeyDown({ key, preventDefault: () => {}, target: { hasAttribute: () => true } }));
+  };
+  const tabbable = () => root.root.findAll((n) => typeof n.type === "string" && n.props["data-pos"] !== undefined && n.props.tabIndex === 0).map((n) => n.props["data-pos"]);
+
+  it("keeps the keyboard in the environment a phone shows", async () => {
+    fake.phone = true;
+    fake.api.myOrganizationPermissions = adminPerms();
+    await grid();
+    await act(async () => all("fill-missing")[0]!.props.onClick());
+    await act(async () => editors()[0]!.props.onKeyDown({ key: "Escape", preventDefault: () => {}, stopPropagation: () => {} }));
+    for (const k of ["ArrowLeft", "ArrowRight", "Home", "End"]) {
+      await key(k);
+      expect(tabbable()).toEqual(["A_NEW:1"]);
+    }
+    await key("Enter");
+    expect(editors().map((n) => n.props["aria-label"])).toEqual(["A_NEW in production"]);
+  });
+
+  it("does not take a value typed for one environment to another", async () => {
+    fake.phone = true;
+    fake.api.myOrganizationPermissions = adminPerms();
+    await grid();
+    await act(async () => all("pick-development")[0]!.props.onClick());
+    const field = (id: string) => root.root.find((n) => n.type === "input" && n.props["data-testid"] === id);
+    const target = () => root.root.find((n) => n.props["data-testid"] === "add-env" && n.props.options).props.value;
+    expect(target()).toBe("development");
+    await act(async () => field("add-value").props.onChange({ target: { value: "dev-secret" } }));
+    await act(async () => all("pick-production")[0]!.props.onClick());
+    expect(target()).toBe("development");
+    await act(async () => field("add-value").props.onChange({ target: { value: "" } }));
+    await act(async () => all("pick-development")[0]!.props.onClick());
+    await act(async () => all("pick-production")[0]!.props.onClick());
+    expect(target()).toBe("production");
+  });
+
+  it("does not move a phone to production once somebody has started in development", async () => {
+    fake.phone = true;
+    fake.api.myOrganizationPermissions = adminPerms();
+    const load = fake.api.effectiveConfiguration!;
+    let finish = () => {};
+    const slow = new Promise<void>((resolve) => (finish = resolve));
+    fake.api.effectiveConfiguration = vi.fn(async (...args: unknown[]) => {
+      if (args[2] === "production") await slow;
+      return load(...args);
+    });
+    await grid();
+    const box = root.root.find((n) => n.type === "div" && typeof n.props.onFocus === "function" && String(n.props.className).includes("rounded-xl"));
+    await act(async () => box.props.onFocus());
+    finish();
+    await settle();
+    expect(all("missing-notice")).toHaveLength(1);
+    expect(cells().every((c) => c.includes(":development:"))).toBe(true);
+  });
+
+  it("counts nothing from an answer that was refused afterwards", async () => {
+    fake.api.myOrganizationPermissions = adminPerms();
+    await grid();
+    expect(all("missing-notice")).toHaveLength(1);
+    fake.api.effectiveConfiguration = denyFn();
+    await act(async () => client.invalidateQueries());
+    await settle();
+    expect(all("missing-notice")).toHaveLength(0);
+    await act(async () => all("segment-missing")[0]!.props.onClick());
+    expect(text(all("matrix")[0]!)).toContain("Could not check everything");
+  });
+});
+
+describe("the projects list", () => {
+  const list = async (presence: Record<string, () => unknown>, contract: boolean | "none" = true) => {
+    fake.api.listProjects = vi.fn(async () => ({
+      items: [{ ...PROJECT, activeContractRevisionId: contract === "none" ? null : "rev_1" }],
+      nextCursor: null,
+    }));
+    fake.api.myOrganizationPermissions = adminPerms();
+    fake.api.getActiveContract = vi.fn(async () => ({
+      id: "rev_1",
+      semanticsVersion: 3,
+      contract: { items: [{ name: "NEEDED", type: "string", sensitive: false, required: { kind: "always" } }] },
+    }));
+    fake.api.effectiveConfiguration = vi.fn(async (_o: string, _p: string, env: string) => presence[env]!());
+    await mount(
+      <Routes>
+        <Route path="/o/:org/projects" element={<ProjectsPage />} />
+      </Routes>,
+      ["/o/acme/projects"],
+    );
+    for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+    const row = all("project-row")[0]!;
+    return { kind: row.props["data-kind"], says: text(row) };
+  };
+  const has = (...names: string[]) => () => ({ items: names.map((name) => ({ name })) });
+  const refuse = () => {
+    throw denied();
+  };
+  const busy = () => {
+    throw new VarlatchApiError(429, "RATE_LIMITED", "Too many requests");
+  };
+
+  it("names an environment it cannot check beside one with a gap", async () => {
+    const { kind, says } = await list({ development: has("OTHER"), production: refuse });
+    expect(kind).toBe("gap");
+    expect(says).toContain("development is missing 1 value.");
+    expect(says).toContain("You can't see what is missing in production.");
+  });
+
+  it("does not blame access for an answer that did not come", async () => {
+    const { kind, says } = await list({ development: busy, production: busy });
+    expect(kind).toBe("unknown");
+    expect(says).toContain("Could not check what is missing.");
+    expect(says).not.toContain("You can't see");
+  });
+
+  it("does not call a project all set when its environments did not load or nothing says what it needs", async () => {
+    expect((await list({ development: has("NEEDED"), production: has("NEEDED") })).kind).toBe("ok");
+    await act(async () => root.unmount());
+    expect((await list({ development: has("A"), production: has("A") }, "none")).kind).toBe("unknown");
+    await act(async () => root.unmount());
+    fake.api.listEnvironments = denyFn();
+    const { kind, says } = await list({});
+    expect(kind).toBe("unknown");
+    expect(says).toContain("could not be loaded");
+  });
 });
 
 describe("a page's own state", () => {
