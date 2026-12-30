@@ -72,8 +72,8 @@ export function ReviewDialog({
       title={title}
       description={
         single
-          ? "Saved together as one atomic change set."
-          : "Each environment is saved as its own atomic change set, in the order shown."
+          ? "All of it is saved together, or none of it."
+          : "Each environment is saved by itself, in the order shown: all of its changes, or none."
       }
       footer={
         <>
@@ -88,7 +88,7 @@ export function ReviewDialog({
             onClick={onSave}
           >
             {production.length > 0 && groups.length === 1 ? `Save to ${single?.env.name}` : "Save changes"}
-            <Kbd className="border-accent-fg/20 bg-accent-fg/10 text-accent-fg/80">{mod === "⌘" ? "⌘↵" : "Ctrl ↵"}</Kbd>
+            <Kbd className="max-sm:hidden border-accent-fg/20 bg-accent-fg/10 text-accent-fg/80">{mod === "⌘" ? "⌘↵" : "Ctrl ↵"}</Kbd>
           </Button>
         </>
       }
