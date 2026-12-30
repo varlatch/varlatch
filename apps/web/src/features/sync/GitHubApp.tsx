@@ -123,9 +123,11 @@ export function GitHubAppPanel({
   const nextStep = app.data === undefined ? null : app.data ? "connect" : "register";
   useEffect(() => {
     if (!adding) return;
-    if (nextStep) setDialog(nextStep);
+    if (app.isError) toast.error("Could not load the GitHub App", { description: "Try again, or add the connection with an access token." });
+    // Never over a failed read: the dialog would open by itself once it succeeds.
+    else if (nextStep) setDialog(nextStep);
     if (nextStep || app.isError) onAddingDone();
-  }, [adding, nextStep, app.isError, onAddingDone]);
+  }, [adding, nextStep, app.isError, onAddingDone, toast]);
   const appConnections = connections.filter((c) => c.credentialKind === "github-app");
   const appTargets = targets.filter((t) => appConnections.some((c) => c.id === t.connectionId));
   // The App's integrations are known only when both lists are.
@@ -158,7 +160,16 @@ export function GitHubAppPanel({
   if (app.isLoading) return <Skeleton className="mb-6 h-28 rounded-xl" />;
   if (app.error) {
     return (
-      <Callout tone="warn" className="mb-6" title="Could not load the GitHub App">
+      <Callout
+        tone="warn"
+        className="mb-6"
+        title="Could not load the GitHub App"
+        actions={
+          <Button size="sm" loading={app.isFetching} onClick={() => void app.refetch()} data-testid="github-app-reload">
+            Try again
+          </Button>
+        }
+      >
         {errorText(app.error)}
       </Callout>
     );

@@ -489,7 +489,8 @@ describe("reviewing a planned move", () => {
     const after = text(one("move-review-after"));
     expect(after).toMatch(/may write there from the first moment, also when you change nothing/);
     expect(after).toMatch(/every six hours/i);
-    expect(after).toMatch(/deletes in Coolify comes back/);
+    expect(after).toMatch(/deletes one of them in Coolify, it comes back/);
+    expect(after).toMatch(/settings that stay in Coolify are left alone/);
     expect(review).toMatch(/passkey/i);
     expect(all("move-handover")).toHaveLength(1);
     expect(all("move-discard")).toHaveLength(1);
@@ -632,9 +633,9 @@ describe("handing a move over", () => {
     await openMove();
     await click("move-handover");
     expect(fake.api.handoverMove).toHaveBeenCalledWith("acme", "api", "smv_1");
-    expect(text(one("handover-published"))).toMatch(/3 secrets now live in production.*keeps k4s8w0c0o4kw up to date/);
+    expect(text(one("handover-published"))).toMatch(/3 secrets moved into production.*keeps k4s8w0c0o4kw up to date/);
     // One box says it, not one for the result and one for the state.
-    expect(text(one("move-page")).match(/now lives? in/g)).toHaveLength(1);
+    expect(text(one("move-page")).match(/moved into/g)).toHaveLength(1);
     expect(one("moved-environment-link").props.to).toBe("/o/acme/p/api/e/production");
     expect(one("moved-target-link").props.to).toBe("/o/acme/p/api/e/production/integrations");
     expect(one("move-page").props["data-state"]).toBe("adopted");

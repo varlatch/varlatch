@@ -15,6 +15,7 @@ import { AudienceTable } from "./AllowanceList";
 import {
   AFTER_HANDOVER,
   LAST_OUTCOME_TEXT,
+  STAYS_ALONE,
   UNDO_AGAIN,
   allowanceState,
   answeredUnreadable,
@@ -161,6 +162,7 @@ export function MoveReview({
           {AFTER_HANDOVER.map((line) => (
             <li key={line}>{line}</li>
           ))}
+          {move.excluded > 0 && <li>{STAYS_ALONE}</li>}
         </ul>
       </div>
 
@@ -347,7 +349,7 @@ export function MoveAdopted({
         onOutcome({ ...answeredUnreadable("undo"), action: "undo" });
         return;
       }
-      toast.success("Move undone", { description: `${move.environmentName}: Varlatch no longer sends to the application` });
+      toast.success("Move undone", { description: `${move.environmentName}: its integration no longer sends to the application` });
       onOutcome(null);
     },
     onError: (err) => {
@@ -387,8 +389,8 @@ export function MoveAdopted({
         </Callout>
       ) : (
         <Callout tone="success" icon={<CircleCheck size={16} />} title="Moved in" data-testid={justNow ? "handover-published" : undefined}>
-          {move.adoptable} secret{move.adoptable === 1 ? "" : "s"} now live{move.adoptable === 1 ? "s" : ""} in <span className="font-mono">{move.environmentName}</span>, and Varlatch keeps{" "}
-          <span className="font-mono">{move.applicationUuid}</span> up to date with them.{justNow && " The move itself changed nothing in Coolify."}
+          {move.adoptable} secret{move.adoptable === 1 ? "" : "s"} moved into <span className="font-mono">{move.environmentName}</span>, and Varlatch keeps{" "}
+          <span className="font-mono">{move.applicationUuid}</span> up to date.{justNow && " The move itself changed nothing in Coolify."}
           <MovedInLinks org={org} project={project} move={move} />
         </Callout>
       )}
@@ -472,7 +474,7 @@ export function MoveUndone({
   return (
     <div className="space-y-3" data-testid="move-undone">
       <Callout tone="neutral" title="Undone">
-        Varlatch no longer sends anything to the application. Undo deleted and changed nothing in Coolify.
+        The move's integration no longer sends to the application. Undo deleted and changed nothing in Coolify.
         {!report && " The report of what Undo removed and kept shows only right after the Undo; the audit log records it."}
       </Callout>
       {report && <UndoReport report={report} />}
@@ -618,7 +620,7 @@ function DiscardButton({
       title: "Throw this plan away?",
       tone: "danger",
       confirmLabel: "Throw it away",
-      description: "Nothing was created, and Coolify does not change. You can plan the move again.",
+      description: `Nothing was created, and Coolify does not change. ${move.allowanceId ? "Planning it again needs an open allowance." : "You can plan the move again."}`,
     });
     if (ok) discard.mutate();
   };

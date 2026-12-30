@@ -130,8 +130,8 @@ export function OAuthPanel({
       <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-[13px]">
         <dt className="text-muted">Account</dt>
         <dd data-testid="oauth-account">{c.account?.label ?? (personal ? "Not known" : "The client's own")}</dd>
-        <dt className="text-muted">It may</dt>
-        <dd className="min-w-0 break-words font-mono text-[12.5px]">{(c.grantedScopes ?? c.scopes).join(" ") || "None"}</dd>
+        <dt className="text-muted">{c.grantedScopes ? "It may" : "Asks for"}</dt>
+        <dd className="min-w-0 break-words font-mono text-[12.5px]">{(c.grantedScopes ?? c.scopes).join(" ") || <span className="font-sans text-muted">{c.grantedScopes ? "Nothing named" : "What the provider gives by default"}</span>}</dd>
         {held && (
           <>
             <dt className="text-muted">Access token</dt>

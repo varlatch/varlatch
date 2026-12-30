@@ -110,7 +110,7 @@ Coolify, with its reason:
 | --- | --- |
 | Invalid name | Not a name Varlatch can hold as an item. |
 | Set by Coolify | A `SERVICE_` or `COOLIFY_` name. |
-| Empty | Empty in Coolify: there is nothing to take over. |
+| Empty | Empty in Coolify: there is nothing to move. |
 | No value | Coolify holds no value for it. |
 | Hidden from Varlatch | Coolify did not show its value to the connection's token: see [Before you start](#before-you-start). |
 | Locked | Locked in Coolify (shown once), so its value cannot be read back. |
@@ -390,8 +390,8 @@ admin approves each move with an **import allowance**, one application
 into one new environment, once.
 
 **Create one.** On the project's Integrations tab press **Let
-someone else do this…**, or on the **Connections** page open a Coolify connection's
-import allowances and press **Let someone else move an app in…**. Pick
+someone else do this…**, or on the **Connections** page press **View** at the
+foot of a Coolify connection's card, then **Let someone else move an app in…**. Pick
 the connection, the application, and the new environment's name and tier
 (the tier is the admin's choice, not the member's), then **Approve and
 create**. Only an organization admin can create one, whatever another

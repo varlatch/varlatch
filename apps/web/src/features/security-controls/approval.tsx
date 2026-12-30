@@ -242,9 +242,10 @@ function ChangeRow({ change }: { change: ApprovalChange }) {
       </span>
       {/* pre-wrap: a name's spaces (quoted by the server) are shown as they are, never collapsed. */}
       <span className="min-w-0 whitespace-pre-wrap break-words font-mono text-[12.5px]">
-        {/* Something new has no "before" to compare with. */}
-        {change.from !== null && change.from !== "" && <>{changeValue(change.field, change.from)} {"→"} </>}
-        {changeValue(change.field, change.to)}
+        {/* Something new has no "before" to compare with. An empty one does: it was set to nothing. */}
+        {change.from !== null && <>{changeValue(change.field, change.from)} {"→"} </>}
+        {/* Neither side: a change the server does not spell out, such as a replaced key. */}
+        {change.from === null && change.to === null ? "changed (not shown here)" : changeValue(change.field, change.to)}
       </span>
       {change.loosens && <span className="sr-only">(gives more access or weakens a protection)</span>}
     </li>

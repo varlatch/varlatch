@@ -4,7 +4,7 @@ import { CircleCheck, CircleMinus, EyeOff } from "lucide-react";
 import type { SyncMove, Tier } from "@varlatch/protocol";
 import { Badge, Callout, Mono, TierChip } from "../../components/ui";
 import { formatDate } from "../../lib/time";
-import { EXPOSURE_LABEL, OBSERVED_LABEL, REASON_LABEL, REASON_TEXT, observedSummary, planSummary, splitRows } from "./model";
+import { EXPOSURE_LABEL, OBSERVED_LABEL, REASON_LABEL, REASON_TEXT, planSummary, splitRows } from "./model";
 
 /**
  * A planned move's projection: what the move takes over, what it leaves in
@@ -52,7 +52,7 @@ export function MovePlanView({
             Nothing has changed yet. This is what will happen:
           </p>
         )}
-        <p className="text-[17px] font-semibold text-fg" data-testid="move-summary" title={observedSummary(move)}>
+        <p className="text-[17px] font-semibold text-fg" data-testid="move-summary">
           {planSummary(move)}
         </p>
       </div>

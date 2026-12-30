@@ -238,15 +238,19 @@ describe("what an approval leaves out", () => {
   });
 
   it("shows every other none: a credential that never expires, a rule taken away", async () => {
-    const changes = [change({}), change({ field: "expiresAt" }), change({ field: "tailnetRequirement", from: "tag:ci", to: null, loosens: true })];
+    const changes = [change({}), change({ field: "expiresAt" }), change({ field: "credential", to: null, loosens: true }), change({ field: "prefix", from: "", to: "logs/", loosens: true }), change({ field: "tailnetRequirement", from: "tag:ci", to: null, loosens: true })];
     fake.api.getApproval = vi.fn(async () => approval({ summary: { title: "Issue a credential", changes } }));
     await mount(<ApprovalPage />);
     const rows = byTestId("approval-change");
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(4);
     // Something new shows only its value; a change shows both sides.
     expect(text(rows[0]!)).not.toContain("→");
     expect(text(rows[0]!)).toMatch(/none/i);
-    expect(text(rows[1]!)).toMatch(/tag:ci → /);
+    // A replaced key names neither side, and never reads as taken away.
+    expect(text(rows[1]!)).toMatch(/changed/);
+    expect(text(rows[1]!)).not.toMatch(/none/);
+    expect(text(rows[2]!)).toMatch(/none → logs\//);
+    expect(text(rows[3]!)).toMatch(/tag:ci → /);
   });
 });
 

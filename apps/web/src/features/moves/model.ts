@@ -125,22 +125,6 @@ export function planSummary(move: SyncMove): string {
   return excluded === 0 ? `${moves}.` : `${moves}, ${excluded} ${excluded === 1 ? "stays" : "stay"} in Coolify.`;
 }
 
-/** What Coolify gave, by kind: "22 can move, 1 empty, 2 locked (shown once), 8 hidden from Varlatch". */
-export function observedSummary(move: SyncMove): string {
-  const o = move.observed;
-  if (!o) return `${move.adoptable} can move, ${move.excluded} stay in Coolify`;
-  const total = o.value + o.empty + o.null + o.withheld + o.locked;
-  if (total === 0) return "no variables";
-  const parts = [`${move.adoptable} can move`];
-  if (o.empty) parts.push(`${o.empty} empty`);
-  if (o.null) parts.push(`${o.null} null`);
-  if (o.locked) parts.push(`${o.locked} locked (shown once)`);
-  if (o.withheld) parts.push(`${o.withheld} hidden from Varlatch`);
-  const other = move.excluded - o.empty - o.null - o.locked - o.withheld;
-  if (other > 0) parts.push(`${other} stay in Coolify for another reason`);
-  return parts.join(", ");
-}
-
 /** Why a read of Coolify stopped (details.readReason), in words. */
 const READ_REASON_TEXT: Record<string, string> = {
   unreachable: "Varlatch could not reach Coolify. Check that the instance is up and reachable from this installation.",
@@ -358,10 +342,13 @@ export function invalidReasonText(reason: string | null | undefined): string {
 
 /** What the standing integration may do once the move is handed over, as the approval authorizes it. */
 export const AFTER_HANDOVER: string[] = [
-  "Change a value in Varlatch and it changes in Coolify too. Varlatch may write there from the first moment, also when you change nothing.",
-  "Every six hours Varlatch checks the application. What someone changed in Coolify is put back, so change it here from now on.",
-  "A setting someone deletes in Coolify comes back, as long as it is here. (Coolify adds a preview copy of it.)",
+  "Change a secret that moved in, and it changes in Coolify too. Varlatch may write there from the first moment, also when you change nothing.",
+  "Every six hours Varlatch checks those settings. What someone changed in Coolify is put back, so change them here from now on.",
+  "If someone deletes one of them in Coolify, it comes back, as long as you keep it here. (Coolify adds a preview copy of it.)",
 ];
+
+/** Said too when something stays: the lines above are not about it. */
+export const STAYS_ALONE = "The settings that stay in Coolify are left alone.";
 
 /** What can be done to a move from its page. */
 export type MoveAction = "handover" | "undo" | "discard" | "remove";

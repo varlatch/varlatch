@@ -656,7 +656,7 @@ export function NewConnectionDialog({
         {platform === "github-actions" && (
           <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="How Varlatch signs in to GitHub">
             {[
-              { token: false, id: "connection-via-app", title: "With a GitHub App", hint: "Nothing to renew, and it is not tied to one person. You need to own the GitHub account." },
+              { token: false, id: "connection-via-app", title: "With a GitHub App", hint: "Nothing to renew, and it is not tied to one person. An owner of the GitHub account sets it up once." },
               { token: true, id: "connection-via-token", title: "With an access token", hint: "Quick to try. It stops when the token expires." },
             ].map((o) => (
               <button

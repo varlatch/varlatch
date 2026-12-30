@@ -159,7 +159,7 @@ export function ImportAllowanceDialog({
     onSuccess: async (allowance, sent) => {
       await qc.invalidateQueries({ queryKey: moveKeys.all(org) });
       if (!scope.alive) return;
-      toast.success("They can move it in now", { description: `${sent.project} / ${allowance.environmentName}, open for 30 days` });
+      toast.success("Allowed", { description: `${sent.project} / ${allowance.environmentName}, open for 30 days` });
       if (!mounted.current) return;
       onCreated?.(allowance);
       onClose();
@@ -176,7 +176,7 @@ export function ImportAllowanceDialog({
       onClose={onClose}
       size="lg"
       title="Let someone else move an app in"
-      description="They can then make this one move, once, within 30 days. They need the Move apps in permission on the project."
+      description="Any member with the Move apps in permission on the project can then make this one move, once, within 30 days."
       data-testid="import-allowance-dialog"
       footer={
         <>

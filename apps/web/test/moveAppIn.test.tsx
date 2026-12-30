@@ -81,7 +81,7 @@ import { ProjectMoves } from "../src/features/moves/ProjectMoves";
 import { MovePlanView } from "../src/features/moves/MovePlanView";
 import { MovePage } from "../src/features/moves/MovePage";
 import { ConnectionAllowancesDrawer, ConnectionAllowancesLine } from "../src/features/moves/ConnectionAllowances";
-import { allowanceState, audienceSummary, moveKeys, observedSummary, openCount, planFailure, planSummary, splitRows, sortAllowances } from "../src/features/moves/model";
+import { allowanceState, audienceSummary, moveKeys, openCount, planFailure, planSummary, splitRows, sortAllowances } from "../src/features/moves/model";
 import { allowanceFailure } from "../src/features/moves/MoveDialogs";
 import { useMoveDestination, type MoveDestinationState } from "../src/features/moves/MoveFields";
 import { ProjectIntegrations } from "../src/features/projects/ProjectIntegrations";
@@ -272,14 +272,10 @@ describe("the action vocabulary", () => {
 });
 
 describe("the move model", () => {
-  it("splits rows into taken over and left in Coolify, by reason, and summarizes what Coolify gave", () => {
+  it("splits rows into taken over and left in Coolify, by reason", () => {
     const { adoptable, excluded } = splitRows(MOVE);
     expect(adoptable.map((r) => r.name)).toEqual(["DATABASE_URL", "GITHUB_TOKEN"]);
     expect(excluded.map((g) => g.reason)).toEqual(["invalid-name", "coolify-owned", "empty", "withheld"]);
-    expect(observedSummary(MOVE)).toBe("2 can move, 1 empty, 1 hidden from Varlatch, 2 stay in Coolify for another reason");
-    expect(observedSummary({ ...MOVE, rows: [], adoptable: 0, excluded: 0, observed: { value: 0, empty: 0, null: 0, withheld: 0, locked: 0 } })).toBe(
-      "no variables",
-    );
   });
 
   it("says in one line what moves in and what stays", () => {
@@ -794,7 +790,7 @@ describe("an allowance past its expiry", () => {
     expect(all("revoke-allowance-sia_1")).toEqual([]);
     await act(async () => root.unmount());
     await mount(<ConnectionAllowancesLine connectionId="pcn_c" items={[stale()]} onOpen={() => {}} />);
-    expect(text(one("connection-allowances-pcn_c"))).toMatch(/Nobody else may move an app in, 1 past/);
+    expect(text(one("connection-allowances-pcn_c"))).toMatch(/No moves allowed to others, 1 past/);
   });
 });
 

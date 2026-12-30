@@ -65,7 +65,7 @@ export function ConnectionAllowancesLine({ items, onOpen, connectionId }: { item
     >
       <ShieldCheck size={14} />
       <span className="flex-1">
-        {open === 0 ? "Nobody else may move an app in" : `${open} move${open === 1 ? "" : "s"} allowed to others`}
+        {open === 0 ? "No moves allowed to others" : `${open} move${open === 1 ? "" : "s"} allowed to others`}
         {items.length > open ? `, ${items.length - open} past` : ""}
       </span>
       <span className="text-xs">View</span>
@@ -127,7 +127,7 @@ export function ConnectionAllowancesDrawer({
       >
         {items.length === 0 ? (
           <p className="text-[13px] text-muted" data-testid="connection-allowances-empty">
-            Nobody yet, besides the admins.
+            None yet. Each one lets a member move one app in.
           </p>
         ) : (
           <AllowanceList
