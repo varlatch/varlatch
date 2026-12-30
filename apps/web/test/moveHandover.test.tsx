@@ -280,7 +280,7 @@ describe("the words for a move", () => {
     const allowanceGone = handoverFailure(apiError(410, "EXPIRED", { reason: "allowance-revoked" }), null, true);
     expect(allowanceGone.title).toMatch(/revoked/);
     expect(allowanceGone.body).toMatch(/Nothing changed/);
-    expect(handoverFailure(apiError(403, "PERMISSION_DENIED", { reason: "planned-by-another" }), null).title).toMatch(/planner/);
+    expect(handoverFailure(apiError(403, "PERMISSION_DENIED", { reason: "planned-by-another" }), null).title).toMatch(/Only the person who planned it/);
     const notApproved = apiError(403, "STEP_UP_REQUIRED");
     const skipped = handoverFailure(notApproved, approvalOutcomeMessage(notApproved));
     expect(skipped.kind).toBe("refused");
@@ -288,7 +288,7 @@ describe("the words for a move", () => {
     expect(handoverFailure(apiError(429, "RATE_LIMITED"), null).kind).toBe("refused");
     // Not found: the move may have expired or gone, so it is not called still planned, and it is read again.
     const gone = handoverFailure(apiError(404, "RESOURCE_NOT_FOUND"), null);
-    expect(gone).toMatchObject({ kind: "refused", title: "Nothing was handed over", reread: true });
+    expect(gone).toMatchObject({ kind: "refused", title: "Nothing was moved", reread: true });
     expect(gone.body).toMatch(/may have expired or been removed/);
     expect(gone.body).not.toMatch(/still planned/);
   });
@@ -298,7 +298,7 @@ describe("the words for a move", () => {
       const outcome = handoverFailure(err, null);
       expect(outcome.kind).toBe("unconfirmed");
       expect(outcome.title).toBe("The result could not be confirmed");
-      expect(outcome.body).toMatch(/may or may not have been handed over/);
+      expect(outcome.body).toMatch(/may or may not have happened/);
       expect(outcome.body).not.toMatch(/Nothing (was created|changed)/);
       expect(outcome.reread).toBe(true);
       const undo = undoFailure(err);
@@ -344,7 +344,7 @@ describe("the words for a move", () => {
     expect(holds("contract")).toMatch(/active contract names it/);
     expect(holds("environment-not-move-owned")).toMatch(/holds more than the move wrote/);
     expect(moveActionFailure(apiError(403, "PERMISSION_DENIED", { reason: "target-changed" }), "undo")).toMatch(/integration was changed.*Organization admin/);
-    expect(moveActionFailure(apiError(409, "STATE_CHANGED", { reason: "move-not-discardable" }), "discard")).toMatch(/undo it instead/);
+    expect(moveActionFailure(apiError(409, "STATE_CHANGED", { reason: "move-not-discardable" }), "discard")).toMatch(/undo the move instead/);
     expect(moveActionFailure(refused(), "discard")).toMatch(/discarded by the member who planned it, while they hold Move apps in.*anyone else.*admin's plan needs/);
   });
 });
@@ -370,7 +370,7 @@ describe("the project's moves", () => {
       ["smv_3", "discarded"],
     ]);
     expect(text(rows[0]!)).toContain("Moved in");
-    expect(text(rows[2]!)).toContain("Discarded");
+    expect(text(rows[2]!)).toContain("Thrown away");
     expect(text(one("move-invalid-smv_2"))).toMatch(/Another integration pushes to this application/);
     expect(linksTo("/o/acme/p/api/moves/smv_2").length).toBeGreaterThan(0);
   });
@@ -471,7 +471,7 @@ describe("the project's moves", () => {
     fake.api.listMoves = vi.fn(async () => ({ items: [MEMBER_MOVE], nextCursor: null }));
     await mount(<ProjectMoves org="acme" project={PROJECT} environments={ENVS} connections={undefined} />, "/o/acme/p/api/integrations");
     expect(all("project-move-list")).toHaveLength(1);
-    expect(text(one("project-move-list"))).toContain("through an import allowance");
+    expect(text(one("project-move-list"))).toContain("allowed by an admin");
   });
 });
 
@@ -485,12 +485,12 @@ describe("reviewing a planned move", () => {
       ["runtime-only", expect.stringContaining("DATABASE_URL")],
       ["build-only", expect.stringContaining("VITE_KEY")],
     ]);
-    expect(text(one("move-review-audience"))).toMatch(/approval lists them by name and access mode/);
+    expect(text(one("move-review-audience"))).toMatch(/everyone by name before you approve/);
     const after = text(one("move-review-after"));
-    expect(after).toMatch(/Ordinary writes to Coolify can begin at once/);
+    expect(after).toMatch(/may write there from the first moment, also when you change nothing/);
     expect(after).toMatch(/every six hours/i);
-    expect(after).toMatch(/created again/);
-    expect(review).toMatch(/approve with your passkey/i);
+    expect(after).toMatch(/deletes in Coolify comes back/);
+    expect(review).toMatch(/passkey/i);
     expect(all("move-handover")).toHaveLength(1);
     expect(all("move-discard")).toHaveLength(1);
   });
@@ -632,8 +632,9 @@ describe("handing a move over", () => {
     await openMove();
     await click("move-handover");
     expect(fake.api.handoverMove).toHaveBeenCalledWith("acme", "api", "smv_1");
-    expect(text(one("handover-published"))).toMatch(/production.*created with 3 Secrets, and an integration was created for k4s8w0c0o4kw/);
-    expect(text(one("handover-published"))).not.toMatch(/keeps/);
+    expect(text(one("handover-published"))).toMatch(/3 secrets now live in production.*keeps k4s8w0c0o4kw up to date/);
+    // One box says it, not one for the result and one for the state.
+    expect(text(one("move-page")).match(/now lives? in/g)).toHaveLength(1);
     expect(one("moved-environment-link").props.to).toBe("/o/acme/p/api/e/production");
     expect(one("moved-target-link").props.to).toBe("/o/acme/p/api/e/production/integrations");
     expect(one("move-page").props["data-state"]).toBe("adopted");
@@ -647,8 +648,8 @@ describe("handing a move over", () => {
     fake.api.getMove = vi.fn(async () => REPORT.move);
     await signal("sync");
     expect(one("move-page").props["data-state"]).toBe("undone");
-    expect(text(one("handover-published"))).toMatch(/was created with 3 Secrets, and an integration was created for/);
-    expect(text(one("move-page"))).not.toMatch(/keeps k4s8w0c0o4kw|integration keeps/);
+    expect(text(one("handover-published"))).toMatch(/was created with 3 secrets.*What the move is now shows below/);
+    expect(text(one("move-page"))).not.toMatch(/keeps k4s8w0c0o4kw/);
     expect(all("move-undone")).toHaveLength(1);
   });
 
@@ -701,13 +702,13 @@ describe("handing a move over", () => {
       const reread = deferred<SyncMove>();
       fake.api.getMove = vi.fn(() => reread.promise);
       await click("move-handover");
-      expect(text(one("handover-unconfirmed"))).toMatch(/may or may not have been handed over/);
+      expect(text(one("handover-unconfirmed"))).toMatch(/may or may not have happened/);
       expect(text(one("handover-unconfirmed"))).not.toMatch(/Nothing changed|still planned: you can try again/);
       expect(all("handover-refused")).toEqual([]);
       // Held while the move is read again.
       expect(fake.api.getMove).toHaveBeenCalledTimes(1);
       expect(all("move-handover")).toEqual([]);
-      expect(text(one("move-handover-blocked"))).toMatch(/Reading the move again/);
+      expect(text(one("move-handover-blocked"))).toMatch(/Reading the plan again/);
       await act(async () => reread.resolve(MOVE));
       await flush();
       expect(all("move-handover")).toHaveLength(1);
@@ -769,7 +770,7 @@ describe("handing a move over", () => {
     fake.api.getMove = vi.fn(() => reread.promise);
     await click("move-handover");
     const said = text(one("handover-refused"));
-    expect(said).toMatch(/Nothing was handed over/);
+    expect(said).toMatch(/Nothing was moved/);
     expect(said).toMatch(/may have expired or been removed/);
     expect(said).not.toMatch(/still planned/);
     expect(all("move-handover")).toEqual([]);
@@ -835,7 +836,7 @@ describe("who is offered what on a move", () => {
     fake.api.incidentFreeze = vi.fn(async () => ({ freeze: { id: "ofz_1" }, resumingTargets: null, history: [] }));
     await openMove();
     expect(all("move-handover")).toEqual([]);
-    expect(text(one("move-handover-blocked"))).toMatch(/Frozen/);
+    expect(text(one("move-handover-blocked"))).toMatch(/Everything is frozen/);
     expect(all("move-discard")).toHaveLength(1);
   });
 
@@ -886,7 +887,7 @@ describe("who is offered what on a move", () => {
       await openMove();
       expect(all("move-handover")).toEqual([]);
       expect(text(one("move-allowance-closed"))).toMatch(said);
-      expect(text(one("move-allowance-closed"))).toMatch(/cannot be handed over/);
+      expect(text(one("move-allowance-closed"))).toMatch(/cannot move in with it/);
       expect(all("move-discard")).toHaveLength(1);
     });
   }
@@ -950,9 +951,9 @@ describe("undoing a move", () => {
     expect(fake.api.undoMove).not.toHaveBeenCalled();
     const asked = fake.confirmed[0]!;
     const said = (asked.consequences as { text: string }[]).map((c) => c.text).join(" ");
-    expect(said).toMatch(/Revokes the integration/);
-    expect(said).toMatch(/Never deletes or changes anything in Coolify/);
-    expect(said).toMatch(/nobody changed since and that no other integration could push/);
+    expect(said).toMatch(/stops sending to the application/);
+    expect(said).toMatch(/Nothing changes in Coolify/);
+    expect(said).toMatch(/unless someone changed it since or another integration could send it/);
   });
 
   it("reports per name what was removed, kept and why, and pushes since, with unknown explained", async () => {
@@ -1101,7 +1102,7 @@ describe("undoing a move", () => {
       throw apiError(409, "STATE_CHANGED", { reason: "move-changed" });
     });
     await openMove();
-    expect(text(one("move-adopted"))).toMatch(/an integration keeps/);
+    expect(text(one("move-adopted"))).toMatch(/Varlatch keeps/);
     const reread = deferred<SyncMove>();
     fake.api.getMove = vi.fn(() => reread.promise);
     await click("move-undo");
@@ -1114,8 +1115,8 @@ describe("undoing a move", () => {
     expect(all("undo-partial")).toHaveLength(1);
     expect(all("move-undo")).toHaveLength(1);
     const adopted = text(one("move-adopted"));
-    expect(adopted).not.toMatch(/an integration keeps/);
-    expect(text(one("move-adopted-unsettled"))).toMatch(/It was handed over.*is not confirmed.*Running Undo again is safe/);
+    expect(adopted).not.toMatch(/Varlatch keeps/);
+    expect(text(one("move-adopted-unsettled"))).toMatch(/secrets were created.*is not confirmed.*Running Undo again is safe/);
     // A retry refused before anything ran does not make the integration's state known again.
     fake.api.undoMove = vi.fn(async () => {
       throw apiError(429, "RATE_LIMITED", undefined, "Too many requests");
@@ -1125,7 +1126,7 @@ describe("undoing a move", () => {
     expect(text(one("undo-refused"))).toMatch(/nothing ran/);
     expect(one("move-page").props["data-state"]).toBe("adopted");
     expect(all("move-adopted-unsettled")).toHaveLength(1);
-    expect(text(one("move-adopted"))).not.toMatch(/an integration keeps/);
+    expect(text(one("move-adopted"))).not.toMatch(/Varlatch keeps/);
     // An Undo that succeeds settles it.
     fake.api.undoMove = vi.fn(async () => REPORT);
     fake.api.getMove = vi.fn(async () => REPORT.move);
@@ -1225,7 +1226,7 @@ describe("discarding a move", () => {
   it("discards a planned move after a confirm", async () => {
     await openMove();
     await click("move-discard");
-    expect(String(fake.confirmed[0]!.title)).toMatch(/Discard this move/);
+    expect(String(fake.confirmed[0]!.title)).toMatch(/Throw this plan away/);
     expect(fake.api.discardMove).toHaveBeenCalledWith("acme", "api", "smv_1");
     expect(one("move-page").props["data-state"]).toBe("discarded");
     expect(text(one("move-closed"))).toMatch(/Nothing was created/);
@@ -1255,7 +1256,7 @@ describe("discarding a move", () => {
     fake.api.getMove = vi.fn(async () => ADOPTED);
     await click("move-discard");
     // The move reads as it is now: handed over, so the discard is gone with the review, and Undo is offered.
-    expect(text(one("discard-refused"))).toMatch(/undo it instead/);
+    expect(text(one("discard-refused"))).toMatch(/undo the move instead/);
     expect(one("move-page").props["data-state"]).toBe("adopted");
     expect(fake.api.getMove).toHaveBeenCalled();
     expect(all("move-discard")).toEqual([]);

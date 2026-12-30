@@ -55,19 +55,19 @@ export type RowReason = NonNullable<SyncMoveRow["reason"]>;
 export const REASON_TEXT: Record<RowReason, string> = {
   "invalid-name": "Not a name Varlatch can hold as an item.",
   "coolify-owned": "Set by Coolify itself (a SERVICE_ or COOLIFY_ name).",
-  empty: "Empty in Coolify: there is nothing to take over.",
+  empty: "Empty in Coolify: there is nothing to move.",
   null: "Coolify holds no value for it (null).",
   withheld:
     "Coolify did not show its value to this Connection's token. Coolify shows values only to a token with the Read sensitive (or root) permission, of a team admin or owner.",
   locked: "Locked in Coolify (shown once), so its value cannot be read back.",
-  "contract-plain": "The project's contract marks it non-sensitive; a move takes over Secrets only.",
+  "contract-plain": "The project's contract says it is not a secret; a move brings in secrets only.",
   "other-form":
-    "Stored in a form the integration would rewrite, or neither build-time nor runtime, so taking it over could change it.",
+    "Stored in a form the integration would rewrite, or neither build-time nor runtime, so moving it could change it.",
   "value-rule": "Its value breaks a rule Coolify's integration keeps for values, so the integration could not write it as it is.",
   "invalid-value": "Its value is not text Varlatch can store (not UTF-8, or too long).",
   "render-mismatch": "Written back from Varlatch, it would not be exactly the same value.",
   "expands-limit": "More than 100 variables would be left for Coolify to resolve; this one is over the limit.",
-  "mapping-limit": "More than 500 variables would be taken over; this one is over the limit.",
+  "mapping-limit": "More than 500 variables would move in; this one is over the limit.",
 };
 
 /** Short label for a reason, for a group heading. */
@@ -75,14 +75,14 @@ export const REASON_LABEL: Record<RowReason, string> = {
   "invalid-name": "Invalid name",
   "coolify-owned": "Set by Coolify",
   empty: "Empty",
-  null: "Null",
-  withheld: "Withheld from the token",
+  null: "No value",
+  withheld: "Hidden from Varlatch",
   locked: "Locked",
-  "contract-plain": "Non-sensitive in the contract",
-  "other-form": "Another form",
-  "value-rule": "Value rule",
-  "invalid-value": "Invalid value",
-  "render-mismatch": "Would not round-trip",
+  "contract-plain": "Not a secret in the contract",
+  "other-form": "Stored in a special form",
+  "value-rule": "Cannot be written back",
+  "invalid-value": "Not text",
+  "render-mismatch": "Would not stay the same",
   "expands-limit": "Over the resolve limit",
   "mapping-limit": "Over the item limit",
 };
@@ -116,19 +116,28 @@ export function splitRows(move: SyncMove): {
   return { adoptable, excluded };
 }
 
-/** "22 adoptable, 1 empty, 2 locked (shown once), 8 withheld from this token". */
+/** "22 settings move in, 3 stay in Coolify". */
+export function planSummary(move: SyncMove): string {
+  const settings = (n: number) => `${n} setting${n === 1 ? "" : "s"}`;
+  const { adoptable, excluded } = move;
+  if (adoptable === 0) return excluded === 0 ? "This application has no settings." : `Nothing moves in. ${settings(excluded)} ${excluded === 1 ? "stays" : "stay"} in Coolify.`;
+  const moves = `${settings(adoptable)} ${adoptable === 1 ? "moves" : "move"} in`;
+  return excluded === 0 ? `${moves}.` : `${moves}, ${excluded} ${excluded === 1 ? "stays" : "stay"} in Coolify.`;
+}
+
+/** What Coolify gave, by kind: "22 can move, 1 empty, 2 locked (shown once), 8 hidden from Varlatch". */
 export function observedSummary(move: SyncMove): string {
   const o = move.observed;
-  if (!o) return `${move.adoptable} adoptable, ${move.excluded} left in Coolify`;
+  if (!o) return `${move.adoptable} can move, ${move.excluded} stay in Coolify`;
   const total = o.value + o.empty + o.null + o.withheld + o.locked;
   if (total === 0) return "no variables";
-  const parts = [`${move.adoptable} adoptable`];
+  const parts = [`${move.adoptable} can move`];
   if (o.empty) parts.push(`${o.empty} empty`);
   if (o.null) parts.push(`${o.null} null`);
   if (o.locked) parts.push(`${o.locked} locked (shown once)`);
-  if (o.withheld) parts.push(`${o.withheld} withheld from this token`);
+  if (o.withheld) parts.push(`${o.withheld} hidden from Varlatch`);
   const other = move.excluded - o.empty - o.null - o.locked - o.withheld;
-  if (other > 0) parts.push(`${other} left in Coolify for another reason`);
+  if (other > 0) parts.push(`${other} stay in Coolify for another reason`);
   return parts.join(", ");
 }
 
@@ -149,7 +158,7 @@ const READ_REASON_TEXT: Record<string, string> = {
   "unsupported-version": "This Coolify version is not supported yet: moving an app in needs Coolify 4.7.",
   "wrong-application": "Coolify answered with another application than the one asked for.",
   malformed: "Coolify's list of variables could not be read exactly, so nothing was taken from it.",
-  "ambiguous-key": "Two production variables in Coolify share a name, so Varlatch cannot tell which one to take over. Remove the duplicate in Coolify first.",
+  "ambiguous-key": "Two production variables in Coolify share a name, so Varlatch cannot tell which one to move. Remove the duplicate in Coolify first.",
 };
 
 /** Read failures a member cannot fix: the Connection's credential or Coolify's settings. */
@@ -318,7 +327,7 @@ export const MOVE_STATE: Record<MoveState, { label: string; tone: "ok" | "warn" 
   adopted: { label: "Moved in", tone: "ok" },
   invalidated: { label: "No longer valid", tone: "warn" },
   undone: { label: "Undone", tone: "muted" },
-  discarded: { label: "Discarded", tone: "muted" },
+  discarded: { label: "Thrown away", tone: "muted" },
   expired: { label: "Expired", tone: "muted" },
 };
 
@@ -349,10 +358,9 @@ export function invalidReasonText(reason: string | null | undefined): string {
 
 /** What the standing integration may do once the move is handed over, as the approval authorizes it. */
 export const AFTER_HANDOVER: string[] = [
-  "Ordinary writes to Coolify can begin at once, with no edit in Varlatch: the integration stays and keeps the application matching this environment.",
-  "A Varlatch edit to a moved Secret is pushed to the application.",
-  "Every six hours a forced repair reads the application back and rewrites any variable whose value differs (shown as drift), or every value when that read fails.",
-  "A production variable someone deletes in Coolify is created again, with its build-time and runtime flags (Coolify adds a preview copy).",
+  "Change a value in Varlatch and it changes in Coolify too. Varlatch may write there from the first moment, also when you change nothing.",
+  "Every six hours Varlatch checks the application. What someone changed in Coolify is put back, so change it here from now on.",
+  "A setting someone deletes in Coolify comes back, as long as it is here. (Coolify adds a preview copy of it.)",
 ];
 
 /** What can be done to a move from its page. */
@@ -393,7 +401,7 @@ export const HANDOVER_UNCONFIRMED: MoveOutcome = {
   kind: "unconfirmed",
   reread: true,
   title: "The result could not be confirmed",
-  body: "No clear answer came back, so the move may or may not have been handed over. It shows as Varlatch reads it now: hand it over again only if it is still planned.",
+  body: "No clear answer came back, so the move may or may not have happened. It shows as Varlatch reads it now: try again only if it is still planned.",
 };
 
 const CHANGED_CODES = new Set(["MOVE_CHANGED", "STATE_CHANGED"]);
@@ -420,7 +428,7 @@ export function handoverFailure(err: unknown, approval: string | null, member = 
     // The move itself may have expired or gone: read it again before offering anything.
     return {
       kind: "refused",
-      title: "Nothing was handed over",
+      title: "Nothing was moved",
       body: "The move was not found: it may have expired or been removed. Varlatch reads it again before offering anything.",
       reread: true,
     };
@@ -430,7 +438,7 @@ export function handoverFailure(err: unknown, approval: string | null, member = 
 }
 
 function handoverFailureWords(err: unknown, approval: string | null, member: boolean): MoveOutcome {
-  if (approval) return { kind: "refused", title: "Nothing changed", body: `${approval} The move is still planned; you can hand it over again.` };
+  if (approval) return { kind: "refused", title: "Nothing changed", body: `${approval} The move is still planned; you can try again.` };
   const again = "Nothing was created, nothing was sent to Coolify, and the move is still planned: you can try again.";
   if (isRateLimited(err)) return { kind: "refused", title: "Too many requests", body: `${ASKED_TO_WAIT} ${again}` };
   if (!documented(err, PRE_WRITE_REFUSALS) && !documented(err, CHANGED_CODES)) return HANDOVER_UNCONFIRMED;
@@ -444,11 +452,11 @@ function handoverFailureWords(err: unknown, approval: string | null, member: boo
         body: `${invalidReasonText(reason)} Nothing was moved and Coolify is unchanged. Plan the move again.`,
       };
     case "STATE_CHANGED":
-      return { kind: "stale", title: "This move changed meanwhile", body: "Another request handed it over or invalidated it. It shows as it is now." };
+      return { kind: "stale", title: "This move changed meanwhile", body: "Another request moved it in or ended it. It shows as it is now." };
     case "PERMISSION_DENIED":
-      if (reason === "planned-by-another") return { kind: "refused", title: "Only its planner can hand it over", body: "This move was planned by someone else. Nothing changed." };
-      if (reason === "dashboard-only") return { kind: "refused", title: "Hand it over from the dashboard", body: "A move is handed over only from a dashboard session, with your passkey. Nothing changed." };
-      return { kind: "refused", title: "You cannot hand this move over", body: `${err.message.replace(/\.$/, "")}. ${again}` };
+      if (reason === "planned-by-another") return { kind: "refused", title: "Only the person who planned it can move it in", body: "This move was planned by someone else. Nothing changed." };
+      if (reason === "dashboard-only") return { kind: "refused", title: "Move it in from the dashboard", body: "An app is moved in only from a dashboard session, with your passkey. Nothing changed." };
+      return { kind: "refused", title: "You cannot move this app in", body: `${err.message.replace(/\.$/, "")}. ${again}` };
     case "ORGANIZATION_FROZEN":
       return { kind: "refused", title: "The organization is frozen", body: `Moves wait until the freeze is lifted. ${again}` };
     case "VALIDATION_FAILED":
@@ -461,7 +469,7 @@ function handoverFailureWords(err: unknown, approval: string | null, member: boo
         return {
           kind: "refused",
           title: "That environment exists already",
-          body: "An environment with this name exists in the project now, so this move cannot be handed over under it. Nothing changed. Discard it and plan the move again with another name.",
+          body: "An environment with this name exists in the project now, so this app cannot move in under it. Nothing changed. Throw this plan away and plan again with another name.",
         };
       break;
     case "ALLOWANCE_AUDIENCE_CHANGED":
@@ -471,7 +479,7 @@ function handoverFailureWords(err: unknown, approval: string | null, member: boo
       return { kind: "refused", title: allowance.title, body: `${allowance.body.replace(" No plan was staged.", "")} Nothing changed.` };
     }
   }
-  return { kind: "refused", title: "The move was not handed over", body: `${err.message.replace(/\.$/, "")}. ${again}` };
+  return { kind: "refused", title: "The app was not moved in", body: `${err.message.replace(/\.$/, "")}. ${again}` };
 }
 
 /** What an Undo did with one item, in words. */
@@ -521,11 +529,11 @@ export function moveActionFailure(err: unknown, action: "undo" | "remove" | "dis
           return `The environment was kept: ${holds ?? "it holds more than the move wrote"}. Nothing was removed. Review it and remove it as any environment if you still want it gone.`;
         }
         case "move-not-adopted":
-          return "This move is not handed over (any more), so there is nothing to undo. It shows as it is now.";
+          return "This app is not moved in (any more), so there is nothing to undo. It shows as it is now.";
         case "move-not-undone":
           return "Only the environment of an undone move can be removed here. It shows as it is now.";
         case "move-not-discardable":
-          return "This move was handed over meanwhile, so it cannot be discarded: undo it instead. It shows as it is now.";
+          return "This app was moved in meanwhile, so the plan cannot be thrown away: undo the move instead. It shows as it is now.";
         default:
           return "This move changed meanwhile. It shows as it is now; try again if you still want to.";
       }
@@ -596,7 +604,7 @@ export function undoFailure(err: unknown): MoveOutcome {
 
 /** A write the server answered as done while the move can no longer be read with the caller's access. */
 export function answeredUnreadable(action: MoveAction): MoveOutcome {
-  const title = { handover: "Handed over", undo: "Undone", discard: "Discarded", remove: "Environment removed" }[action];
+  const title = { handover: "Moved in", undo: "Undone", discard: "Plan thrown away", remove: "Environment removed" }[action];
   return {
     kind: "answered",
     title,

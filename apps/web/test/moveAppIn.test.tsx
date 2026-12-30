@@ -81,7 +81,7 @@ import { ProjectMoves } from "../src/features/moves/ProjectMoves";
 import { MovePlanView } from "../src/features/moves/MovePlanView";
 import { MovePage } from "../src/features/moves/MovePage";
 import { ConnectionAllowancesDrawer, ConnectionAllowancesLine } from "../src/features/moves/ConnectionAllowances";
-import { allowanceState, audienceSummary, moveKeys, observedSummary, openCount, planFailure, splitRows, sortAllowances } from "../src/features/moves/model";
+import { allowanceState, audienceSummary, moveKeys, observedSummary, openCount, planFailure, planSummary, splitRows, sortAllowances } from "../src/features/moves/model";
 import { allowanceFailure } from "../src/features/moves/MoveDialogs";
 import { useMoveDestination, type MoveDestinationState } from "../src/features/moves/MoveFields";
 import { ProjectIntegrations } from "../src/features/projects/ProjectIntegrations";
@@ -276,10 +276,19 @@ describe("the move model", () => {
     const { adoptable, excluded } = splitRows(MOVE);
     expect(adoptable.map((r) => r.name)).toEqual(["DATABASE_URL", "GITHUB_TOKEN"]);
     expect(excluded.map((g) => g.reason)).toEqual(["invalid-name", "coolify-owned", "empty", "withheld"]);
-    expect(observedSummary(MOVE)).toBe("2 adoptable, 1 empty, 1 withheld from this token, 2 left in Coolify for another reason");
+    expect(observedSummary(MOVE)).toBe("2 can move, 1 empty, 1 hidden from Varlatch, 2 stay in Coolify for another reason");
     expect(observedSummary({ ...MOVE, rows: [], adoptable: 0, excluded: 0, observed: { value: 0, empty: 0, null: 0, withheld: 0, locked: 0 } })).toBe(
       "no variables",
     );
+  });
+
+  it("says in one line what moves in and what stays", () => {
+    const say = (adoptable: number, excluded: number) => planSummary({ ...MOVE, adoptable, excluded });
+    expect(say(22, 3)).toBe("22 settings move in, 3 stay in Coolify.");
+    expect(say(1, 1)).toBe("1 setting moves in, 1 stays in Coolify.");
+    expect(say(2, 0)).toBe("2 settings move in.");
+    expect(say(0, 4)).toBe("Nothing moves in. 4 settings stay in Coolify.");
+    expect(say(0, 0)).toBe("This application has no settings.");
   });
 
   it("explains each refusal of a plan in words", () => {
@@ -317,9 +326,9 @@ describe("the move model", () => {
 
 describe("the planned move's projection", () => {
   it("shows names and reasons, never asks for a value, and says how withheld values become readable", async () => {
-    await mount(<MovePlanView move={MOVE} org="acme" applicationLabel="shop-api" canReplaceCredential />);
+    await mount(<MovePlanView move={MOVE} org="acme" applicationLabel="shop-api" canReplaceCredential staged />);
     const plan = text(one("move-plan"));
-    expect(text(one("move-summary"))).toMatch(/^2 adoptable/);
+    expect(text(one("move-summary"))).toBe("2 settings move in, 4 stay in Coolify.");
     expect(text(one("move-adoptable"))).toContain("DATABASE_URL");
     expect(text(one("move-adoptable"))).toContain("runtime only");
     expect(text(one("move-adoptable"))).toContain("Coolify resolves it");
@@ -329,7 +338,7 @@ describe("the planned move's projection", () => {
     expect(text(one("move-withheld"))).toMatch(/Read sensitive/);
     const replace = root.root.findAll((n) => typeof n.props.to === "string" && n.props.to.includes("replace=pcn_c"));
     expect(replace.length).toBeGreaterThan(0);
-    expect(text(one("move-next-step"))).toMatch(/Handing the move over creates the environment/);
+    expect(text(one("move-next-step"))).toMatch(/Nothing has changed yet/);
     expect(plan).not.toMatch(/value:/i);
   });
 
@@ -489,7 +498,7 @@ describe("Move an app in, on the project", () => {
 describe("import allowances on a Connection", () => {
   it("counts open allowances on the card", async () => {
     await mount(<ConnectionAllowancesLine connectionId="pcn_c" items={[allowance(), allowance({ id: "x", state: "expired" })]} onOpen={() => {}} />);
-    expect(text(one("connection-allowances-pcn_c"))).toMatch(/1 open import allowance, 1 past/);
+    expect(text(one("connection-allowances-pcn_c"))).toMatch(/1 move allowed to others, 1 past/);
   });
 
   it("lists them by project with the approved audience by identity, and lets an admin create one", async () => {
@@ -785,7 +794,7 @@ describe("an allowance past its expiry", () => {
     expect(all("revoke-allowance-sia_1")).toEqual([]);
     await act(async () => root.unmount());
     await mount(<ConnectionAllowancesLine connectionId="pcn_c" items={[stale()]} onOpen={() => {}} />);
-    expect(text(one("connection-allowances-pcn_c"))).toMatch(/No open import allowance, 1 past/);
+    expect(text(one("connection-allowances-pcn_c"))).toMatch(/Nobody else may move an app in, 1 past/);
   });
 });
 

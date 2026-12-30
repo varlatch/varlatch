@@ -4,7 +4,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { APPROVAL_HEADER, VarlatchApiError, VarlatchClient, type Approval } from "@varlatch/sdk";
+import { APPROVAL_HEADER, VarlatchApiError, VarlatchClient, type Approval, type ApprovalChange } from "@varlatch/sdk";
 
 /**
  * Step-up approvals in the dashboard (ADR-0054 Decision 3): the approval
@@ -44,7 +44,7 @@ vi.mock("../src/components/Dialog", () => ({
 }));
 
 import { ApprovalPage } from "../src/features/security-controls/ApprovalPage";
-import { ApprovalDialogProvider, approvalOutcomeMessage, changeValue, durationWords, fieldLabel } from "../src/features/security-controls/approval";
+import { ApprovalDialogProvider, approvalOutcomeMessage, changeValue, durationWords, fieldLabel, saysNothing } from "../src/features/security-controls/approval";
 
 const at = (offsetSeconds: number) => new Date(Date.now() + offsetSeconds * 1000).toISOString();
 const approval = (over: Partial<Approval> = {}): Approval => ({
@@ -222,6 +222,31 @@ describe("the approval page", () => {
     await click("approval-approve");
     expect(text(one("approval-error"))).toContain("did not complete (NotAllowedError). Nothing was approved.");
     expect(fake.api.approveApproval).not.toHaveBeenCalled();
+  });
+});
+
+describe("what an approval leaves out", () => {
+  const change = (over: Partial<ApprovalChange>): ApprovalChange => ({ field: "runtime only", from: null, to: "none", loosens: false, ...over });
+
+  it("hides only a move's empty lists of names", () => {
+    expect(saysNothing(change({}))).toBe(true);
+    expect(saysNothing(change({ field: "left for Coolify to resolve", to: null }))).toBe(true);
+    // A list with names, one that empties what was there, and one the server marks: all shown.
+    expect(saysNothing(change({ to: "DATABASE_URL" }))).toBe(false);
+    expect(saysNothing(change({ from: "DATABASE_URL" }))).toBe(false);
+    expect(saysNothing(change({ loosens: true }))).toBe(false);
+  });
+
+  it("shows every other none: a credential that never expires, a rule taken away", async () => {
+    const changes = [change({}), change({ field: "expiresAt" }), change({ field: "tailnetRequirement", from: "tag:ci", to: null, loosens: true })];
+    fake.api.getApproval = vi.fn(async () => approval({ summary: { title: "Issue a credential", changes } }));
+    await mount(<ApprovalPage />);
+    const rows = byTestId("approval-change");
+    expect(rows).toHaveLength(2);
+    // Something new shows only its value; a change shows both sides.
+    expect(text(rows[0]!)).not.toContain("→");
+    expect(text(rows[0]!)).toMatch(/none/i);
+    expect(text(rows[1]!)).toMatch(/tag:ci → /);
   });
 });
 

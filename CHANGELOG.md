@@ -21,6 +21,15 @@ fixes.
 - Integrations speak plainer: **Stop sending** instead of Revoke, **Some values
   not sent** instead of Values held, **Try again** when a push failed. A Coolify
   application is picked by name; its UUID and the build options fold away.
+- **Moving a Coolify app in reads as one sentence**: how many settings move in
+  and how many stay, then what happens after. The button is **Move it in**, and
+  a plan you do not want is thrown away.
+- **An approval shows only what matters.** Empty lists are left out, something
+  new shows its value alone, and a triangle marks what gives more access.
+- **Add connection** asks how to reach GitHub: with a GitHub App (suggested) or
+  with an access token. The page shows an App only when there is one.
+- A connection whose integration fails links to what is wrong. OAuth connections
+  fold their technical details away once connected.
 - **Show, not Reveal.** The dashboard's buttons, menus and activity log now say
   "show" and "viewed" where they said "reveal". The permission is still
   `secret.reveal`, and each time is still recorded.

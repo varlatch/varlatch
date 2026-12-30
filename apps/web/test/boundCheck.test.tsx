@@ -190,7 +190,7 @@ describe("New connection", () => {
     await settle(() => checks.calls[0]!.resolve(REJECTED));
     expect(text(byTestId("save-connection"))).toBe("Save anyway");
     await type("connection-new-credential", "another-token");
-    expect(text(byTestId("save-connection"))).toBe("Create connection");
+    expect(text(byTestId("save-connection"))).toBe("Add connection");
   });
 });
 

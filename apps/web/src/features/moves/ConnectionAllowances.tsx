@@ -65,7 +65,7 @@ export function ConnectionAllowancesLine({ items, onOpen, connectionId }: { item
     >
       <ShieldCheck size={14} />
       <span className="flex-1">
-        {open === 0 ? "No open import allowance" : `${open} open import allowance${open === 1 ? "" : "s"}`}
+        {open === 0 ? "Nobody else may move an app in" : `${open} move${open === 1 ? "" : "s"} allowed to others`}
         {items.length > open ? `, ${items.length - open} past` : ""}
       </span>
       <span className="text-xs">View</span>
@@ -114,20 +114,20 @@ export function ConnectionAllowancesDrawer({
         open={!showForm}
         onClose={onClose}
         width="w-[640px]"
-        title="Import allowances"
-        subtitle={`Moves members may make from ${connection.name}, once each, within 30 days.`}
+        title="Who may move an app in"
+        subtitle={`Each allowance is for one app from ${connection.name}, once, within 30 days.`}
         data-testid="connection-allowances-drawer"
         footer={
           canCreate === true ? (
             <Button variant="primary" icon={<ShieldCheck size={15} />} data-testid="connection-new-allowance" onClick={() => setCreating(true)}>
-              Allow a member to move an app in…
+              Let someone else move an app in…
             </Button>
           ) : undefined
         }
       >
         {items.length === 0 ? (
           <p className="text-[13px] text-muted" data-testid="connection-allowances-empty">
-            None yet. An allowance lets a member who holds Move apps in on a project move one application from this connection into it.
+            Nobody yet, besides the admins.
           </p>
         ) : (
           <AllowanceList

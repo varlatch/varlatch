@@ -102,8 +102,8 @@ function MoveRow({ move, now, to }: { move: SyncMove; now: number; to: string })
           {move.environmentTier && <TierChip tier={move.environmentTier as Tier} />}
         </span>
         <span className="min-w-0 truncate text-xs text-muted" title={move.applicationUuid}>
-          from <Mono>{move.applicationUuid}</Mono>, {move.adoptable} to take over
-          {move.allowanceId ? ", through an import allowance" : ""}
+          from <Mono>{move.applicationUuid}</Mono>, {move.adoptable} setting{move.adoptable === 1 ? "" : "s"}
+          {move.allowanceId ? ", allowed by an admin" : ""}
         </span>
         <span className="flex-1" />
         <span className="text-xs text-muted">planned {timeAgo(move.createdAt, now)}</span>

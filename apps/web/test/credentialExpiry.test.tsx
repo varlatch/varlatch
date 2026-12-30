@@ -263,6 +263,9 @@ describe("New connection", () => {
     };
   });
   const fill = async () => {
+    // GitHub asks first how to connect; an App is what it suggests.
+    expect(all("connection-base-identity")).toHaveLength(0);
+    await act(async () => byTestId("connection-via-token").props.onClick());
     for (const [id, value] of [
       ["connection-base-identity", "acme"],
       ["connection-display-name", "GitHub"],

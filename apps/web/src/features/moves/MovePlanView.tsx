@@ -4,7 +4,7 @@ import { CircleCheck, CircleMinus, EyeOff } from "lucide-react";
 import type { SyncMove, Tier } from "@varlatch/protocol";
 import { Badge, Callout, Mono, TierChip } from "../../components/ui";
 import { formatDate } from "../../lib/time";
-import { EXPOSURE_LABEL, OBSERVED_LABEL, REASON_LABEL, REASON_TEXT, observedSummary, splitRows } from "./model";
+import { EXPOSURE_LABEL, OBSERVED_LABEL, REASON_LABEL, REASON_TEXT, observedSummary, planSummary, splitRows } from "./model";
 
 /**
  * A planned move's projection: what the move takes over, what it leaves in
@@ -46,27 +46,34 @@ export function MovePlanView({
         {move.coolifyVersion && <span>Coolify {move.coolifyVersion}</span>}
       </div>
 
-      <p className="text-[15px] font-medium text-fg" data-testid="move-summary">
-        {observedSummary(move)}
-      </p>
+      <div>
+        {staged && (
+          <p className="text-[13px] text-muted" data-testid="move-next-step">
+            Nothing has changed yet. This is what will happen:
+          </p>
+        )}
+        <p className="text-[17px] font-semibold text-fg" data-testid="move-summary" title={observedSummary(move)}>
+          {planSummary(move)}
+        </p>
+      </div>
 
       {withheld > 0 && (
-        <Callout tone="warn" icon={<EyeOff size={15} />} title={`${withheld} variable${withheld === 1 ? " is" : "s are"} withheld from this token`} data-testid="move-withheld">
-          Coolify shows values only to a token with the Read sensitive (or root) permission, of a team admin or owner. To take these over too, give
-          the Connection's token that permission in Coolify, then {canReplaceCredential && move.connectionId ? (
+        <Callout tone="warn" icon={<EyeOff size={15} />} title={`Coolify hides ${withheld} setting${withheld === 1 ? "" : "s"} from Varlatch`} data-testid="move-withheld">
+          Coolify shows values only to a token with the Read sensitive (or root) permission, of a team admin or owner. To move these in too, give
+          the connection's token that permission in Coolify, then {canReplaceCredential && move.connectionId ? (
             <Link className="font-medium text-fg underline-offset-2 hover:underline" to={`/o/${org}/connections?replace=${encodeURIComponent(move.connectionId)}`}>
-              replace the Connection's credential
+              replace the connection's credential
             </Link>
           ) : (
-            "ask an admin to replace the Connection's credential"
+            "ask an admin to replace the connection's credential"
           )}{" "}
           and plan again.
         </Callout>
       )}
 
-      <section aria-label="Taken over" data-testid="move-adoptable">
+      <section aria-label="Moves in" data-testid="move-adoptable">
         <h3 className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-fg">
-          <CircleCheck size={15} className="text-accent" /> Taken over as Secrets ({adoptable.length})
+          <CircleCheck size={15} className="text-accent" /> Moves in, as secrets ({adoptable.length})
         </h3>
         {adoptable.length === 0 ? (
           <p className="text-[13px] text-muted">None.</p>
@@ -87,18 +94,18 @@ export function MovePlanView({
         )}
       </section>
 
-      <section aria-label="Left in Coolify" data-testid="move-excluded">
+      <section aria-label="Stays in Coolify" data-testid="move-excluded">
         <h3 className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-fg">
-          <CircleMinus size={15} className="text-muted" /> Left in Coolify ({move.excluded})
+          <CircleMinus size={15} className="text-muted" /> Stays in Coolify ({move.excluded})
         </h3>
         {excluded.length === 0 && move.unnamedRows === 0 ? (
-          <p className="text-[13px] text-muted">None: everything Coolify gave can be taken over.</p>
+          <p className="text-[13px] text-muted">None: everything moves in.</p>
         ) : (
           <div className="space-y-3">
             {excluded.map((group) => (
               <div key={group.reason} data-reason={group.reason}>
                 <p className="text-[13px] font-medium text-fg">
-                  {group.reason === "unknown" ? "Not taken over" : REASON_LABEL[group.reason]} ({group.rows.length})
+                  {group.reason === "unknown" ? "Does not move" : REASON_LABEL[group.reason]} ({group.rows.length})
                 </p>
                 {group.reason !== "unknown" && <p className="text-xs text-muted">{REASON_TEXT[group.reason]}</p>}
                 <ul className="mt-1.5 flex flex-wrap gap-1.5">
@@ -123,18 +130,12 @@ export function MovePlanView({
 
       {(move.previewRows ?? 0) > 0 && (
         <p className="text-xs text-muted">
-          Coolify's {move.previewRows} preview-deployment {move.previewRows === 1 ? "variable stays as it is" : "variables stay as they are"}; a move takes over production
+          Coolify's {move.previewRows} preview-deployment {move.previewRows === 1 ? "variable stays as it is" : "variables stay as they are"}; a move brings in production
           variables only.
         </p>
       )}
 
-      {staged && (
-        <Callout tone="neutral" title="Nothing was created or changed" data-testid="move-next-step">
-          Varlatch only read the application: Coolify is unchanged and no environment exists yet. Handing the move over creates the
-          environment, its Secrets and the integration.
-          {move.expiresAt && <> This plan can be handed over until {formatDate(move.expiresAt)}.</>}
-        </Callout>
-      )}
+      {staged && move.expiresAt && <p className="text-xs text-muted">This plan is good until {formatDate(move.expiresAt)}.</p>}
     </div>
   );
 }

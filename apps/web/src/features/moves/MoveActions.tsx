@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Ban, CircleCheck, Fingerprint, ShieldCheck, Trash2, Undo2 } from "lucide-react";
+import { ArrowRight, Ban, CircleCheck, Fingerprint, Trash2, Undo2 } from "lucide-react";
 import type { SyncMove, SyncMoveUndo } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
 import { useNow } from "../../lib/time";
 import { useConfirm } from "../../components/Dialog";
-import { Badge, Button, Callout, Mono, table, cn } from "../../components/ui";
+import { Badge, Button, Callout, Fold, Mono, table, cn } from "../../components/ui";
 import { useToast } from "../../components/Toast";
 import { keys, useEnvironments } from "../projects/hooks";
 import { projectPermissionsKey } from "../security-controls/keys";
@@ -154,11 +154,38 @@ export function MoveReview({
     : [];
 
   return (
-    <section aria-label="Review and hand over" className="space-y-4 border-t border-bd pt-5" data-testid="move-review">
-      <h3 className="text-[15px] font-semibold text-fg">Review and hand over</h3>
+    <section aria-label="After the move" className="space-y-4 border-t border-bd pt-5" data-testid="move-review">
+      <div data-testid="move-review-after">
+        <h3 className="text-[15px] font-semibold text-fg">After the move</h3>
+        <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[13px] text-fg/90">
+          {AFTER_HANDOVER.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      </div>
+
+      <div data-testid="move-review-audience">
+        <h3 className="text-[13px] font-semibold text-fg">Who can reach these values here</h3>
+        {member ? (
+          allowance ? (
+            <>
+              <p className="text-[13px] text-muted">
+                As the admin approved it: {audienceSummary(allowance.audience)}. If more people or machines could reach them by now, the move is
+                refused and needs a new allowance.
+              </p>
+              {identities.length > 0 && <AudienceTable identities={identities} className="mt-2" data-testid="move-review-identities" />}
+            </>
+          ) : (
+            <p className="text-[13px] text-muted">You see everyone by name before you approve, and can still cancel.</p>
+          )
+        ) : (
+          <p className="text-[13px] text-muted">You see everyone by name before you approve with your passkey, and can still cancel.</p>
+        )}
+      </div>
 
       {groups.some((g) => g.names.length > 0) && (
-        <div className="grid gap-3 sm:grid-cols-3" data-testid="move-review-forms">
+        <Fold title="How Coolify uses them" data-testid="move-review-forms">
+        <div className="grid gap-3 sm:grid-cols-3">
           {groups
             .filter((g) => g.names.length > 0)
             .map((g) => (
@@ -177,44 +204,8 @@ export function MoveReview({
               </div>
             ))}
         </div>
+        </Fold>
       )}
-
-      <div data-testid="move-review-audience">
-        <p className="text-[13px] font-medium text-fg">Who could reach the moved Secrets</p>
-        {member ? (
-          allowance ? (
-            <>
-              <p className="text-[13px] text-muted">
-                As the admin approved it with the allowance: {audienceSummary(allowance.audience)}. If more people or machines could reach them now,
-                the handover is refused and needs a new allowance.
-              </p>
-              {identities.length > 0 && <AudienceTable identities={identities} className="mt-2" data-testid="move-review-identities" />}
-            </>
-          ) : (
-            <p className="text-[13px] text-muted">The approval lists them by name, as the project's grants stand when you hand the move over.</p>
-          )
-        ) : (
-          <p className="text-[13px] text-muted">
-            The approval lists them by name and access mode: who could see them, who could use them in runs or through a broker, and who
-            could manage their integration, as the project's grants stand when you hand the move over. You see that list before your
-            passkey is asked for, and can still cancel.
-          </p>
-        )}
-      </div>
-
-      <Callout tone="warn" title="What the integration may do afterwards" data-testid="move-review-after">
-        <ul className="mt-1 list-disc space-y-1 pl-4">
-          {AFTER_HANDOVER.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
-      </Callout>
-
-      <Callout tone="info" icon={<ShieldCheck size={15} />} title="You approve with your passkey" data-testid="move-review-approval">
-        The approval names the Secrets moved in, the integration the move leaves pushing to the application, and who could see, use or
-        manage them. Varlatch then reads the application once more: if anything the approval binds changed since, nothing is created and the
-        move must be planned again. Coolify is never written by the handover.
-      </Callout>
 
       {abilities.handover && allowanceClosed ? (
         <>
@@ -232,7 +223,7 @@ export function MoveReview({
             loading={handover.isPending}
             onClick={() => handover.mutate()}
           >
-            Approve and hand over
+            Move it in
           </Button>
           {abilities.discard && <DiscardButton org={org} project={project} move={move} disabled={handover.isPending} onOutcome={onOutcome} />}
         </div>
@@ -252,9 +243,9 @@ export function MoveReview({
 
 /** Why a member's move cannot be handed over with its allowance, in words. */
 const CLOSED_ALLOWANCE: Record<"consumed" | "revoked" | "expired", string> = {
-  consumed: "The import allowance this move was planned with was used already, so it cannot be handed over. Ask an admin for a new allowance and plan again; you can discard this plan.",
-  revoked: "An admin revoked the import allowance this move was planned with, so it cannot be handed over. Ask an admin for a new allowance and plan again; you can discard this plan.",
-  expired: "The import allowance this move was planned with expired, so it cannot be handed over. Ask an admin for a new allowance and plan again; you can discard this plan.",
+  consumed: "The import allowance this move was planned with was used already, so this app cannot move in with it. Ask an admin for a new allowance and plan again; you can throw this plan away.",
+  revoked: "An admin revoked the import allowance this move was planned with, so this app cannot move in with it. Ask an admin for a new allowance and plan again; you can throw this plan away.",
+  expired: "The import allowance this move was planned with expired, so this app cannot move in with it. Ask an admin for a new allowance and plan again; you can throw this plan away.",
 };
 
 /** What an action answered on this page: a handover published, or an action refused, invalidated, or not confirmed. */
@@ -273,10 +264,9 @@ export function MoveOutcomeCallout({
   if (outcome.kind === "published") {
     if (!move) return null;
     return (
-      <Callout tone="success" icon={<CircleCheck size={16} />} title="Handed over" data-testid="handover-published">
-        <span className="font-mono">{move.environmentName}</span> was created with {move.adoptable} Secret{move.adoptable === 1 ? "" : "s"}, and an
-        integration was created for <span className="font-mono">{move.applicationUuid}</span>. Nothing was sent to Coolify. What the move is now
-        shows below.
+      <Callout tone="success" icon={<CircleCheck size={16} />} title="Moved in" data-testid="handover-published">
+        <span className="font-mono">{move.environmentName}</span> was created with {move.adoptable} secret{move.adoptable === 1 ? "" : "s"}. What the
+        move is now shows below.
         <MovedInLinks org={org} project={project} move={move} />
       </Callout>
     );
@@ -322,6 +312,7 @@ export function MoveAdopted({
   project,
   move,
   abilities,
+  justNow = false,
   undoUnsettled,
   undoRefused,
   onOutcome,
@@ -330,6 +321,8 @@ export function MoveAdopted({
   project: string;
   move: SyncMove;
   abilities: MoveAbilities;
+  /** Moved in on this page a moment ago. */
+  justNow?: boolean;
   /** An Undo here gave no clear answer or stopped: the integration may be revoked already. */
   undoUnsettled: boolean;
   /** An Undo here was refused because the integration changed: the server is asked again, until the caller's access changes. */
@@ -354,7 +347,7 @@ export function MoveAdopted({
         onOutcome({ ...answeredUnreadable("undo"), action: "undo" });
         return;
       }
-      toast.success("Move undone", { description: `${move.environmentName}: the integration is revoked` });
+      toast.success("Move undone", { description: `${move.environmentName}: Varlatch no longer sends to the application` });
       onOutcome(null);
     },
     onError: (err) => {
@@ -373,12 +366,12 @@ export function MoveAdopted({
       confirmLabel: "Undo the move",
       description: "Undo works in Varlatch only.",
       consequences: [
-        { text: "Revokes the integration the move created, which stops a push in progress." },
+        { text: "Varlatch stops sending to the application. What was already on its way may still arrive." },
         {
-          text: "Removes each moved Secret that nobody changed since and that no other integration could push. Any other is kept, and the report says why.",
+          text: "Each moved secret is removed here, unless someone changed it since or another integration could send it. The report says what was kept, and why.",
         },
-        { text: "Never deletes or changes anything in Coolify: the application keeps the values it has now." },
-        { text: "Does not bring back what Coolify held before, if a push changed it since the move." },
+        { text: "Nothing changes in Coolify: the application keeps the values it has now." },
+        { text: "What Coolify held before does not come back, if Varlatch changed it since the move." },
       ],
     });
     if (ok) undo.mutate();
@@ -386,16 +379,16 @@ export function MoveAdopted({
   return (
     <div className="space-y-3" data-testid="move-adopted">
       {undoUnsettled ? (
-        <Callout tone="warn" title="Handed over, Undo not confirmed" data-testid="move-adopted-unsettled">
-          It was handed over: its Secrets were created in <span className="font-mono">{move.environmentName}</span>, with an integration for{" "}
+        <Callout tone="warn" title="Moved in, Undo not confirmed" data-testid="move-adopted-unsettled">
+          Its secrets were created in <span className="font-mono">{move.environmentName}</span>, with an integration for{" "}
           <span className="font-mono">{move.applicationUuid}</span>. An Undo here did not finish with a clear answer, so whether that integration
-          still keeps the application in step or is revoked already is not confirmed. {UNDO_AGAIN}
+          still keeps the application up to date or has stopped already is not confirmed. {UNDO_AGAIN}
           <MovedInLinks org={org} project={project} move={move} />
         </Callout>
       ) : (
-        <Callout tone="success" icon={<CircleCheck size={16} />} title="Moved in">
-          Its Secrets live in <span className="font-mono">{move.environmentName}</span>, and an integration keeps{" "}
-          <span className="font-mono">{move.applicationUuid}</span> in step with them.
+        <Callout tone="success" icon={<CircleCheck size={16} />} title="Moved in" data-testid={justNow ? "handover-published" : undefined}>
+          {move.adoptable} secret{move.adoptable === 1 ? "" : "s"} now live{move.adoptable === 1 ? "s" : ""} in <span className="font-mono">{move.environmentName}</span>, and Varlatch keeps{" "}
+          <span className="font-mono">{move.applicationUuid}</span> up to date with them.{justNow && " The move itself changed nothing in Coolify."}
           <MovedInLinks org={org} project={project} move={move} />
         </Callout>
       )}
@@ -406,7 +399,7 @@ export function MoveAdopted({
           </Button>
           {undoRefused && (
             <span className="text-xs text-muted" data-testid="move-undo-check-again">
-              The integration changed since the handover, so the server refused this Undo to you: it needs an Organization admin. It checks again
+              The integration changed since the move, so the server refused this Undo to you: it needs an Organization admin. It checks again
               who may undo it.
             </span>
           )}
@@ -479,7 +472,7 @@ export function MoveUndone({
   return (
     <div className="space-y-3" data-testid="move-undone">
       <Callout tone="neutral" title="Undone">
-        The move's integration is revoked. Nothing was deleted or changed in Coolify.
+        Varlatch no longer sends anything to the application. Undo deleted and changed nothing in Coolify.
         {!report && " The report of what Undo removed and kept shows only right after the Undo; the audit log records it."}
       </Callout>
       {report && <UndoReport report={report} />}
@@ -504,7 +497,7 @@ export function MoveUndone({
   );
 }
 
-/** Per item: what Undo did, and what Varlatch recorded since the handover. Never what Coolify holds. */
+/** Per item: what Undo did, and what Varlatch recorded since the move. Never what Coolify holds. */
 export function UndoReport({ report }: { report: SyncMoveUndo }) {
   const counts = undoCounts(report);
   const unknown = report.items.some((i) => i.lastOutcome === "unknown");
@@ -519,7 +512,7 @@ export function UndoReport({ report }: { report: SyncMoveUndo }) {
             <tr>
               <th className={table.th}>Name</th>
               <th className={table.th}>Undo</th>
-              <th className={table.th}>Pushes since the handover</th>
+              <th className={table.th}>Pushes since the move</th>
               <th className={table.th}>Last push</th>
             </tr>
           </thead>
@@ -612,7 +605,7 @@ function DiscardButton({
         onOutcome({ ...answeredUnreadable("discard"), action: "discard" });
         return;
       }
-      toast.success("Move discarded", { description: move.environmentName });
+      toast.success("Plan thrown away", { description: move.environmentName });
       onOutcome(null);
     },
     onError: (err) => {
@@ -622,16 +615,16 @@ function DiscardButton({
   });
   const ask = async () => {
     const ok = await confirm({
-      title: "Discard this move?",
+      title: "Throw this plan away?",
       tone: "danger",
-      confirmLabel: "Discard",
-      description: "What it staged is dropped, and it can no longer be handed over. No environment was created, and Coolify is not changed.",
+      confirmLabel: "Throw it away",
+      description: "Nothing was created, and Coolify does not change. You can plan the move again.",
     });
     if (ok) discard.mutate();
   };
   return (
     <Button variant="secondary" icon={<Ban size={15} />} data-testid="move-discard" loading={discard.isPending} disabled={disabled} onClick={() => void ask()}>
-      Discard…
+      Throw this plan away…
     </Button>
   );
 }

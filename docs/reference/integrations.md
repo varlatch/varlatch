@@ -63,8 +63,8 @@ GitHub for a token limited to that use.
 | Check a destination | the destination | Secrets (or Environments) read, Metadata read |
 | Check the connection, list repositories | the whole installation | Metadata read |
 
-**Register the App.** Under **Connections**, **GitHub App**, **Register an
-App**: choose the GitHub organization (or your personal account) and press
+**Register the App.** Under **Connections**, press **Add connection**, then
+**GitHub Actions**, **With a GitHub App** and **Continue**: choose the GitHub organization (or your personal account) and press
 **Continue to GitHub**. GitHub shows its form to create the App, filled in
 by Varlatch: secrets and environments (read and write) and metadata
 (read), no webhook, private. Press **Create GitHub App**, and GitHub sends
@@ -88,7 +88,8 @@ you back to Varlatch.
   have created one: delete that App on GitHub under **Settings**,
   **Developer settings**, **GitHub Apps**, then start again.
 
-**Or import one.** If an owner registered the App, **Import an App** takes
+**Or import one.** If an owner registered the App, **I already have an App**
+on the same dialog takes
 its App ID and a private key (the `.pem` file GitHub downloads under the
 App's **Credentials**, **Key pairs**, **New key**). Varlatch checks the
 pair with GitHub before keeping it. The App needs Secrets and
@@ -100,7 +101,7 @@ key. Give the App no more than it needs.
 **Install it, then connect the installation.** On GitHub, install the App
 on the account (**Install on GitHub** links there) and choose the
 repositories Varlatch should push to. Back in Varlatch, **Connect an
-installation** creates a connection for it. The connection's owner is the
+account** creates a connection for it. The connection's owner is the
 installation's account, and its integrations can push only to the
 repositories the installation includes. To push to another repository,
 add it to the installation on GitHub; if you are not an owner there,
