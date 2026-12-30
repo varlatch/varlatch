@@ -134,8 +134,8 @@ describe("describeEvent", () => {
 
   it("lists one or two disclosed names, counts more", () => {
     const base = { eventType: "secret.disclosed", decision: "allow", resource: { projectId: "prj_api", environmentId: "env_prod" } };
-    expect(sentence(event({ ...base, metadata: { items: "STRIPE_SECRET@ver_a" } }))).toBe("revealed STRIPE_SECRET in api / production");
-    expect(sentence(event({ ...base, metadata: { items: "A@v1,B@v2+v0,C@v3" } }))).toBe("revealed 3 secrets in api / production");
+    expect(sentence(event({ ...base, metadata: { items: "STRIPE_SECRET@ver_a" } }))).toBe("viewed STRIPE_SECRET in api / production");
+    expect(sentence(event({ ...base, metadata: { items: "A@v1,B@v2+v0,C@v3" } }))).toBe("viewed 3 secrets in api / production");
   });
 
   it("mentions withheld values on reads", () => {

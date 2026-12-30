@@ -397,7 +397,7 @@ function ProjectRow({
                 {actor && <Avatar name={actor} size="xs" />}
                 updated {timeAgo(last.data.at, now)}
               </span>
-            ) : last.isPending && seen ? (
+            ) : last.isLoading ? (
               <Skeleton className="h-3.5 w-24" />
             ) : null}
           </span>

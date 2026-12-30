@@ -54,6 +54,10 @@ describe("cell states", () => {
     expect(cellStateOf(undefined, item({ defaultValue: "3000" }), env())).toBe("covered_by_default");
     expect(cellStateOf(undefined, item(), env())).toBe("missing_required");
   });
+  it("a default covers an optional item too", () => {
+    expect(cellStateOf(undefined, item({ required: { kind: "never" }, defaultValue: "info" }), env())).toBe("covered_by_default");
+    expect(cellStateOf(undefined, item({ required: { kind: "never" } }), env())).toBe("unset_optional");
+  });
   it("tier selectors apply to their tier only; derived environments use their root", () => {
     const prodOnly = item({ required: { kind: "selector", selector: { kind: "tier", tier: "production" } } });
     expect(cellStateOf(undefined, prodOnly, env({ tier: "development" }))).toBe("unset_optional");

@@ -293,7 +293,7 @@ export function GrantsTab({ org }: { org: string }) {
 
       <SectionCard
         title="Active grants"
-        description="Explicit grants. People also get the built-in grants of their organization role: Admins can do everything; Members get development read, write and reveal, staging read and reveal, and production item names only; Viewers get names and structure only."
+        description="Explicit grants. People also get the built-in grants of their organization role: Admins can do everything; Members get read, write and show secrets in development, read and show secrets in staging, and production item names only; Viewers get names and structure only."
         actions={
           !grantsDenied && !grants.isError ? (
             <FilterInput

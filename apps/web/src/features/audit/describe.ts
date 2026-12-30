@@ -118,7 +118,7 @@ export const ACTION_LABELS: Record<string, string> = {
   "config.metadata.read": "See item names",
   "config.value.read": "Read values",
   "config.value.write": "Write values",
-  "secret.reveal": "Reveal secrets",
+  "secret.reveal": "Show secrets",
   "secret.use": "Use secrets",
   "capability.issue": "Issue capabilities for brokers",
   "entry-link.create": "Ask for values",
@@ -302,9 +302,9 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
       return {
         icon: "eye",
         // ADR-0061: a disclosure that asked for seeds of one-time codes.
-        title: forExport ? "Secrets read for export" : typeof m.totpSeeds === "number" ? "One-time code seed revealed" : "Secrets revealed",
+        title: forExport ? "Secrets read for export" : typeof m.totpSeeds === "number" ? "One-time code seed viewed" : "Secrets viewed",
         segments: [
-          str(m.mode) === "strict-retrieval" ? "received " : forExport ? "read " : typeof m.totpSeeds === "number" ? "revealed the seed of " : "revealed ",
+          str(m.mode) === "strict-retrieval" ? "received " : forExport ? "read " : typeof m.totpSeeds === "number" ? "viewed the seed of " : "viewed ",
           ...itemsPhrase(items, "secret"),
           ...inPlace(r, names),
           ...(forExport ? [" for export"] : []),

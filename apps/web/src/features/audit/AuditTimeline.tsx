@@ -27,7 +27,8 @@ import {
 } from "./parts";
 import { useAuditNames } from "./useAuditNames";
 import { AuditDetail } from "./AuditDetail";
-import { isPermissionDenied, useAuditReads } from "./liveRefresh";
+import { isReadRefused } from "../../lib/apiError";
+import { useAuditReads } from "./liveRefresh";
 
 /**
  * The audit timeline: plain-English events grouped by day, newest first,
@@ -205,12 +206,12 @@ export function AuditTimeline({
     placeholderData: keepPreviousData,
     // A refusal is an answer, not a hiccup: asking again only records another denial.
     // Other failures are retried once, after the backoff.
-    retry: (failures, err) => !isPermissionDenied(err) && failures < 1,
+    retry: (failures, err) => !isReadRefused(err) && failures < 1,
   });
   // A read waiting out the backoff (or running) resets the query to pending:
   // keep showing the last failure rather than a skeleton.
   const error = history.error ?? (history.data === undefined ? reads.lastFailure(queryKey) : undefined);
-  const denied = isPermissionDenied(error);
+  const denied = isReadRefused(error);
   const [retrying, setRetrying] = useState(false);
   const retry = () => {
     setRetrying(true);

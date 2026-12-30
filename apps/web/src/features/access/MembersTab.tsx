@@ -221,7 +221,7 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
                 <th className={table.th}>Org role</th>
                 <th className={table.th}>Access</th>
                 <th className={table.th}>Last seen</th>
-                <th className={cn(table.th, "w-12")} aria-label="Actions" />
+                <th className={cn(table.th, table.pinned, "w-12")} aria-label="Actions" />
               </tr>
             </thead>
             <tbody>
@@ -271,7 +271,7 @@ export function MembersTab({ org, onGrant }: { org: string; onGrant: (identityId
                         {timeAgo(p.lastSeenAt, now)}
                       </span>
                     </td>
-                    <td className={cn(table.td, "text-right")}>
+                    <td className={cn(table.td, table.pinned, "text-right")}>
                       {actions.length > 0 && (
                         <Menu label={`Actions for ${p.name}`} items={actions}>
                           <MoreHorizontal size={16} />

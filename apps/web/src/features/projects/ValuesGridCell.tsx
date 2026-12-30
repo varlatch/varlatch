@@ -211,7 +211,7 @@ export function ValuesGridCell({
   const menu: MenuItem[] = [];
   if (editable) menu.push({ label: sensitive && server ? "Overwrite…" : "Edit", onSelect: actions.edit, hint: "E" });
   if (canReveal && sensitive && server && !server.totp && !server.oauth && !disclosed && !draft && !tailnetOnly) {
-    menu.push({ label: "Reveal", icon: <Eye size={14} />, hint: "audited", onSelect: actions.reveal });
+    menu.push({ label: "Show", icon: <Eye size={14} />, hint: "audited", onSelect: actions.reveal });
   }
   if (sensitive && disclosed) menu.push({ label: "Hide again", icon: <Eye size={14} />, onSelect: actions.hide });
   if (canWrite && server?.source === "self" && !draft && !server.rotating && !server.totp && !server.oauth) {

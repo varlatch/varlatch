@@ -42,6 +42,24 @@ afterEach(async () => {
   root = undefined;
 });
 
+describe("a confirmation's button", () => {
+  // The dialog starts on no button marked data-danger, so Enter alone does not press it.
+  const marked = () => root!.root.find((n) => n.type === "button" && n.props["data-testid"] === "confirm-ok").props["data-danger"] !== undefined;
+  const show = async (options: Parameters<typeof ask>[0]) => {
+    await mount();
+    await act(async () => void ask(options));
+    expect(open()).toBe(true);
+  };
+
+  it("is marked when it destroys something, and only then", async () => {
+    await show({ title: "Revoke?", tone: "danger" });
+    expect(marked()).toBe(true);
+    await act(async () => root!.unmount());
+    await show({ title: "Send?" });
+    expect(marked()).toBe(false);
+  });
+});
+
 describe("a confirmation with a signal", () => {
   it("closes and answers cancelled when the signal is aborted", async () => {
     await mount();

@@ -204,7 +204,7 @@ describe("the audit log", () => {
     segmentsText(describeEvent({ eventId: "e", eventType, occurredAt: "2026-11-24T09:00:00Z", decision: "allow", actorIdentityId: "i", resource, metadata } as never, emptyResolver).segments);
   it("tells a seed's write, reveal and use from a value's", () => {
     expect(sentence("value.written", { totp: true }, { itemName: "PORTAL_OTP" })).toContain("set the seed of PORTAL_OTP");
-    expect(sentence("secret.disclosed", { mode: "requested", items: "PORTAL_OTP@v1", totpSeeds: 1 })).toContain("revealed the seed of PORTAL_OTP");
+    expect(sentence("secret.disclosed", { mode: "requested", items: "PORTAL_OTP@v1", totpSeeds: 1 })).toContain("viewed the seed of PORTAL_OTP");
     expect(sentence("capability.exercised", { items: "PORTAL_OTP@v1", oneTimeCodes: "PORTAL_OTP@v1=2026-11-24T09:00:00.000Z" })).toContain("got a one-time code, using PORTAL_OTP");
     expect(sentence("capability.exercised", { items: "API_KEY@v1" })).toContain("used API_KEY");
   });

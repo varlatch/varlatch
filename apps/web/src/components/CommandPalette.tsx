@@ -309,7 +309,7 @@ export function CommandPalette() {
             {
               id: "action:reveal",
               group: "actions" as const,
-              label: `Reveal secrets in ${routeProject} / ${routeEnv}`,
+              label: `Show secrets in ${routeProject} / ${routeEnv}`,
               icon: <Eye size={16} />,
               hint: "audited",
               to: `${base}/p/${routeProject}/e/${encodeURIComponent(routeEnv)}?reveal=1`,

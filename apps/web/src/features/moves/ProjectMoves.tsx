@@ -173,7 +173,7 @@ export function ProjectMoves({
   return (
     <section className="rounded-xl border border-bd bg-raised p-5" aria-label="Move an app in" data-testid="project-moves">
       <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[min(100%,16rem)] flex-1">
           <h2 className="flex items-center gap-2 text-[15px] font-semibold text-fg">
             <ArrowDownToLine size={16} className="text-muted" /> Move an app in
           </h2>
@@ -187,7 +187,7 @@ export function ProjectMoves({
           </p>
         </div>
         {writable && (
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {canCreateAllowance && (
               <Button variant="secondary" icon={<ShieldCheck size={15} />} data-testid="new-import-allowance" onClick={() => setAllowing(true)}>
                 Allow a member…

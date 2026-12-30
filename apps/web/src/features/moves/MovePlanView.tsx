@@ -123,7 +123,7 @@ export function MovePlanView({
 
       {(move.previewRows ?? 0) > 0 && (
         <p className="text-xs text-muted">
-          Coolify's {move.previewRows} preview-deployment variable{move.previewRows === 1 ? "" : "s"} stay as they are; a move takes over production
+          Coolify's {move.previewRows} preview-deployment {move.previewRows === 1 ? "variable stays as it is" : "variables stay as they are"}; a move takes over production
           variables only.
         </p>
       )}
