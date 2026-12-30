@@ -33,7 +33,7 @@ const server = createServer((req, res) => {
   if (req.url.startsWith("/enroll.js")) {
     res.writeHead(200, { "Content-Type": "text/javascript" });
     res.end(`const r = () => ({ token: ${JSON.stringify(credential.token)}, identityId: ${JSON.stringify(credential.identityId)}, expiresAt: new Date(Date.now() + 600000).toISOString() });
-window.varlatch = { enroll: async () => r(), signIn: async () => r() };`);
+window.varlatch = { enroll: async (token, name) => ({ name: name || "Robin", ...r() }), signIn: async () => r() };`);
   } else if (req.url === "/v1/meta") {
     metaRequests++;
     if (meta === "stalled") { stalled.push(res); return; }
@@ -55,11 +55,11 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch(process.argv[2] ? { executablePath: process.argv[2] } : {});
 
-async function enroll(mode) {
+async function enroll(mode, token = "vlt_invite_stub") {
   meta = mode;
   metaRequests = 0;
   const page = await browser.newPage();
-  await page.goto(`${base}/enroll#invite-token`);
+  await page.goto(`${base}/enroll#${token}`);
   await page.click("#enroll");
   await page.waitForFunction(() => /API credential|failed/.test(document.getElementById("status").textContent), null, { timeout: 2000 });
   return page;
@@ -72,9 +72,22 @@ try {
     await page.waitForFunction(() => /install\.sh/.test(document.getElementById("status").textContent), null, { timeout: 5000 });
     const steps = await text(page);
     check("enroll-steps.cli-download-install-sh-line", "with cli.download: the install.sh line", steps.includes(`curl -fsSL ${base}/install.sh | sh`));
+    check("enroll-steps.invited-person-greeted", "an invitation asks no name and greets its person", (await page.textContent("#title")) === "You're in, Robin" && !(await page.isVisible("#name")));
+    check("enroll-steps.command-line-folded-away", "the command line is folded away, Open Varlatch is not", !(await page.isVisible('button[data-os="windows"]')) && (await page.isVisible('a[href="/"]')));
+    check("enroll-steps.invited-person-not-sent-to-terminal", "an invited person is not sent to a terminal", (await page.locator("#back-to-terminal").count()) === 0);
+    await page.click("#command-line > summary");
     await page.click('button[data-os="windows"]');
     check("enroll-steps.windows-tab-shows-install-ps1-line", "the Windows tab shows the install.ps1 line", (await text(page)).includes(`irm ${base}/install.ps1 | iex`));
     check("enroll-steps.sign-in-run-steps", "the sign-in and run steps", /2\. Sign in from your terminal/.test(steps) && /varlatch run -- <your command>/.test(steps));
+    await page.close();
+  }
+  {
+    const page = await browser.newPage();
+    await page.goto(`${base}/enroll#vlt_setup_stub`);
+    await page.fill("#name", "  Sam ");
+    await page.click("#enroll");
+    await page.waitForSelector("#back-to-terminal", { timeout: 5000 });
+    check("enroll-steps.administrator-sent-back-to-setup", "the first administrator is greeted by name and sent back to setup", (await page.textContent("#title")) === "You're in, Sam" && /Go back to your terminal/.test(await text(page)));
     await page.close();
   }
   const verifiedOnly = { off: "enroll-steps.meta-off-verified-route-only", error: "enroll-steps.meta-error-verified-route-only" };

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/varlatch/varlatch/go/server/api/browser"
 	"github.com/varlatch/varlatch/go/server/auth"
@@ -288,22 +289,42 @@ func (o *browserOps) FinishPasskeySignIn(ctx context.Context, req browser.Finish
 
 // StartPasskeyRegistration is POST /auth/passkey/registration/options.
 func (o *browserOps) StartPasskeyRegistration(ctx context.Context, req browser.StartPasskeyRegistrationRequestObject) (browser.StartPasskeyRegistrationResponseObject, error) {
-	token := ""
-	if req.Body != nil && req.Body.Token != nil {
-		token = *req.Body.Token
-	}
-	var session *auth.Session
-	if token == "" {
-		var err error
-		if session, err = o.session(ctx); err != nil {
+	if req.Body != nil && req.Body.Token != nil && *req.Body.Token != "" {
+		person, err := personName(req.Body.PersonName)
+		if err != nil {
 			return nil, err
 		}
+		options, err := o.auth().EnrollmentOptions(ctx, o.binding(ctx), *req.Body.Token, person)
+		if err != nil {
+			return nil, err
+		}
+		return publicKey(options)
 	}
-	options, err := o.auth().RegistrationOptions(ctx, o.binding(ctx), token, session)
+	session, err := o.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	options, err := o.auth().RegistrationOptions(ctx, o.binding(ctx), "", session)
 	if err != nil {
 		return nil, err
 	}
 	return publicKey(options)
+}
+
+// personName is the name someone enrolling typed for themselves, without
+// the spaces around it; "" when they typed none.
+func personName(typed *string) (string, error) {
+	if typed == nil {
+		return "", nil
+	}
+	name := strings.TrimSpace(*typed)
+	if codePoints(name) > 200 {
+		return "", validation("personName: must be at most 200 characters")
+	}
+	if strings.ContainsFunc(name, unicode.IsControl) {
+		return "", validation("personName: must be one line of text")
+	}
+	return name, nil
 }
 
 // FinishPasskeyRegistration is POST /auth/passkey/registration.

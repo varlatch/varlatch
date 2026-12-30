@@ -52,13 +52,14 @@ it later means everyone re-registers their passkey with
    (encrypts backups), readable by `root` only.
 3. Writes `/etc/varlatch/varlatchd.conf` and starts `varlatchd.service`.
 4. Prints a one-time link to register the first administrator's passkey, and
-   waits until you complete it.
+   waits until you complete it. The name you type there is yours in Varlatch.
 5. Displays both recovery keys **once** and asks you to confirm you saved them
    off this host (apart from each other). Without both keys, no backup can be
    restored. If the server has a TPM (a security chip), setup first offers to
    [encrypt its own copies with it](self-hosting/operate.md#encrypting-the-keys-with-the-tpm),
    so that a stolen disk does not open your data.
-6. Runs the first encrypted backup, verifies it, and runs `varlatch doctor`.
+6. Runs the first encrypted backup, verifies it, and runs `varlatch doctor`. You see its whole report only if something Varlatch
+   needs is wrong.
 
 To send backups off this server, choose **To an off-server bucket** and
 press Enter to create the files. Have the S3 endpoint, region, bucket name

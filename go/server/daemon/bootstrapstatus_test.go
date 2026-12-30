@@ -42,7 +42,7 @@ func TestBootstrapStatus(t *testing.T) {
 		t.Fatalf("bootstrap: %d %q %q", code, out, errOut)
 	}
 	admin := m[1]
-	status(BootstrapStatus{Initialized: true, Bootstrapped: true, Admins: []BootstrapStatusAdmin{{ID: admin, Enabled: true}}})
+	status(BootstrapStatus{Initialized: true, Bootstrapped: true, Admins: []BootstrapStatusAdmin{{ID: admin, Enabled: true, Name: "Installation Admin"}}})
 	r.stop(t)
 
 	// A passkey on the admin's sign-in user, as an enrollment leaves it.
@@ -60,7 +60,7 @@ func TestBootstrapStatus(t *testing.T) {
 		}
 	}
 	db.Close()
-	status(BootstrapStatus{Initialized: true, Bootstrapped: true, Admins: []BootstrapStatusAdmin{{ID: admin, Enabled: true, HasPasskey: true}}})
+	status(BootstrapStatus{Initialized: true, Bootstrapped: true, Admins: []BootstrapStatusAdmin{{ID: admin, Enabled: true, HasPasskey: true, Name: "Installation Admin"}}})
 
 	if code, _, errOut := runAdmin(t, "bootstrap-status", "extra", "--config", in.conf); code != 64 || errOut != "Usage: varlatchd admin bootstrap-status [--config <file>]\n" {
 		t.Errorf("an argument: %d %q", code, errOut)

@@ -51,7 +51,7 @@ type fakeHost struct {
 	failUnit     bool
 	// The fake varlatchd's admin commands: the first administrator, the
 	// links issued, the attestations, the backups.
-	admin                 string
+	admin, adminName      string
 	bootstrapped, passkey bool
 	manualEnroll          bool // a link is not enrolled at once
 	links                 []string
@@ -314,7 +314,8 @@ func (h *fakeHost) Admin(_ context.Context, args ...string) ([]byte, error) {
 	case "bootstrap-status":
 		admins := "[]"
 		if h.admin != "" {
-			admins = fmt.Sprintf(`[{"id":%q,"enabled":true,"hasPasskey":%t}]`, h.admin, h.passkey)
+			name, _ := json.Marshal(h.adminName)
+			admins = fmt.Sprintf(`[{"id":%q,"enabled":true,"hasPasskey":%t,"name":%s}]`, h.admin, h.passkey, name)
 		}
 		return []byte(fmt.Sprintf(`{"initialized":true,"bootstrapped":%t,"admins":%s}`, h.bootstrapped, admins)), nil
 	case "bootstrap": // with --revoke-unused, as setup asks
@@ -1300,8 +1301,9 @@ func TestRenderConfigByIngress(t *testing.T) {
 func TestFirstAdministrator(t *testing.T) {
 	skipOffUnix(t)
 	h, out := newFakeHost(t), t.TempDir()
-	h.manualEnroll = true
-	o := options(h, &recorder{}, out)
+	h.manualEnroll, h.adminName = true, "Sam \x1b[31mde Vries"
+	said := &recorder{}
+	o := options(h, said, out)
 	o.AdminWait = 0
 	if err := Run(context.Background(), o); !errors.Is(err, ErrPending) || !strings.Contains(err.Error(), "run setup again") {
 		t.Fatalf("no wait: %v", err)
@@ -1330,6 +1332,12 @@ func TestFirstAdministrator(t *testing.T) {
 	}
 	if _, err := os.Stat(linkFile); err == nil {
 		t.Error("the used link's file is still there")
+	}
+	if !slices.Contains(said.lines, "The first administrator, Sam ?[31mde Vries, has a passkey.") {
+		t.Errorf("the administrator's own name is not said, or not made safe: %q", said.lines)
+	}
+	if last := said.lines[len(said.lines)-2]; !strings.HasPrefix(last, "Setup is done.") || !strings.Contains(last, "http://localhost:8686") {
+		t.Errorf("setup ends with %q", last)
 	}
 	for _, c := range h.adminCalls {
 		if (strings.HasPrefix(c, "bootstrap ") || strings.HasPrefix(c, "recover ")) && !strings.HasSuffix(c, " --revoke-unused") {

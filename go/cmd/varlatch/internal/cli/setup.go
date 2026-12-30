@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/setup"
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/backup/hosted"
@@ -389,24 +390,32 @@ func (r *Run) showEnrollLink(link, expires string) error {
 	return r.outShowing("  "+link+"\n\n", m[2])
 }
 
-// setupDoctor is setup's last step: `varlatch doctor`'s report, and
-// whether every mandatory check passed.
+// setupDoctor is setup's last step: what `varlatch doctor` found, and
+// whether every mandatory check passed. With a mandatory check failing the
+// whole report is shown; otherwise one line, and the title of each advisory
+// check that failed: on a new installation most of the report says that
+// what was just made is there.
 func (r *Run) setupDoctor() (bool, error) {
-	if err := r.out("\nvarlatch doctor:\n"); err != nil {
-		return false, err
-	}
 	report, err := r.varlatchdDoctor("")
 	if err != nil {
 		return false, err
 	}
 	report.Checks = append(report.Checks, doctorCLIChecks(report, "")...)
-	if err := r.showDoctor(report); err != nil {
-		return false, err
-	}
+	var later []string
 	for _, c := range report.Checks {
-		if c.Class == "mandatory" && c.Status == "fail" {
-			return false, nil
+		if c.Status != "fail" {
+			continue
 		}
+		if c.Class == "mandatory" {
+			if err := r.out("\nvarlatch doctor:\n"); err != nil {
+				return false, err
+			}
+			return false, r.showDoctor(report)
+		}
+		later = append(later, "  - "+clientctx.MaskUserinfoInText(c.Title)+"\n")
 	}
-	return true, nil
+	if len(later) == 0 {
+		return true, r.out("\nvarlatch doctor found no problem.\n")
+	}
+	return true, r.out("\nvarlatch doctor found no problem. Worth a look later (sudo varlatch doctor says more):\n" + strings.Join(later, ""))
 }

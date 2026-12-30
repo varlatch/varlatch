@@ -16,7 +16,7 @@ import (
 // ADR-0035 D7): read-only, what `varlatch setup` needs to wait for the
 // first administrator and to resume after an interrupted enrollment:
 //
-//	{"initialized":bool,"bootstrapped":bool,"admins":[{"id","enabled","hasPasskey"}]}
+//	{"initialized":bool,"bootstrapped":bool,"admins":[{"id","enabled","hasPasskey","name"}]}
 //
 // It reads the database read-only, beside a running daemon or without
 // one, and changes nothing; no key is read. An installation not created
@@ -34,6 +34,7 @@ type BootstrapStatusAdmin struct {
 	ID         string `json:"id"`
 	Enabled    bool   `json:"enabled"`
 	HasPasskey bool   `json:"hasPasskey"`
+	Name       string `json:"name"`
 }
 
 func bootstrapStatusOf(conn *sql.DB) (BootstrapStatus, error) {
@@ -50,7 +51,7 @@ func bootstrapStatusOf(conn *sql.DB) (BootstrapStatus, error) {
 	}
 	st.Initialized, st.Bootstrapped = true, at.Valid
 	rows, err := conn.Query(`SELECT i.id, NOT i.disabled,
-		EXISTS (SELECT 1 FROM auth_user_links l JOIN passkeys p ON p.user_id = l.better_auth_user_id WHERE l.identity_id = i.id)
+		EXISTS (SELECT 1 FROM auth_user_links l JOIN passkeys p ON p.user_id = l.better_auth_user_id WHERE l.identity_id = i.id), i.name
 		FROM identities i WHERE i.installation_admin ORDER BY i.created_at, i.id`)
 	if err != nil {
 		return st, fmt.Errorf("the installation's database cannot be read: %w", err)
@@ -58,7 +59,7 @@ func bootstrapStatusOf(conn *sql.DB) (BootstrapStatus, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var a BootstrapStatusAdmin
-		if err := rows.Scan(&a.ID, &a.Enabled, &a.HasPasskey); err != nil {
+		if err := rows.Scan(&a.ID, &a.Enabled, &a.HasPasskey, &a.Name); err != nil {
 			return st, err
 		}
 		st.Admins = append(st.Admins, a)

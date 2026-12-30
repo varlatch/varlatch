@@ -111,10 +111,14 @@
     };
   }
 
+  // The answer carries the person's name as the server has it: the typed
+  // one only names a new administrator, an invitation names its person.
   function enroll(token, name) {
-    return post("/auth/passkey/registration/options", { token: token })
+    var person;
+    return post("/auth/passkey/registration/options", { token: token, personName: name || undefined })
       .then(function (body) {
         var o = body.publicKey;
+        person = o.user.displayName;
         return navigator.credentials.create({
           publicKey: {
             challenge: b64.toBuffer(o.challenge),
@@ -131,9 +135,12 @@
       })
       .then(function (cred) {
         if (!cred) throw new Error("enrollment failed");
-        return post("/auth/passkey/registration", { response: attestationJSON(cred), name: name || undefined });
+        return post("/auth/passkey/registration", { response: attestationJSON(cred), name: name || "Passkey" });
       })
-      .then(exchange);
+      .then(exchange)
+      .then(function (bearer) {
+        return Object.assign({ name: person }, bearer);
+      });
   }
 
   function signIn() {

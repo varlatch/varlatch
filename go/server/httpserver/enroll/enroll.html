@@ -37,8 +37,9 @@
     input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
     button, a.button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; border: 1px solid transparent; }
     .primary { width: 100%; background: var(--accent); color: var(--accent-fg); margin-top: 16px; }
+    .wide { width: 100%; margin-top: 16px; }
     .primary:hover { filter: brightness(1.06); }
-    .secondary { background: var(--raised); color: var(--text); border-color: var(--border); }
+    .secondary, a.button.secondary { background: var(--raised); color: var(--text); border-color: var(--border); }
     .secondary:hover { background: var(--inset); }
     .small { height: 30px; padding: 0 10px; font-size: 12.5px; font-weight: 500; }
     .muted { color: var(--muted); }
@@ -51,6 +52,8 @@
     .token { filter: blur(5px); user-select: none; }
     .row { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 13px; color: var(--muted); }
     .row .grow { flex: 1; }
+    .next { margin: 0 0 4px; padding: 12px 14px; border: 1px solid var(--accent); border-radius: 10px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+    .next strong { display: block; }
     .foot { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); text-align: center; font-size: 12.5px; color: var(--muted); }
     .who { margin-top: 6px; font-size: 12px; color: var(--muted); text-align: center; }
     .hint { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }
@@ -77,7 +80,8 @@
     <p class="lead" id="lead">No passwords exist here. Your passkey lives on your device or security key.</p>
     <div id="mode-enroll" hidden>
       <label for="name">Your name</label>
-      <input id="name" value="" placeholder="How others will see you" autocomplete="name" />
+      <input id="name" value="" placeholder="How others will see you" autocomplete="name" maxlength="200" />
+      <p class="hint" id="name-hint" hidden>Used only if you have no name here yet.</p>
     </div>
     <button id="enroll" class="primary" hidden>Create passkey</button>
     <button id="signin" class="primary">Continue with passkey</button>
@@ -86,6 +90,11 @@
   <script src="/enroll.js"></script>
   <script>
     const token = location.hash.slice(1);
+    // What the link is for: an invitation names its person, and so does a
+    // link for someone who exists; the first administrator, or a recovery,
+    // comes from a command in a terminal.
+    const named = /^vlt_(invite|reenroll)_/.test(token);
+    const fromTerminal = /^vlt_(setup|recover)_/.test(token);
     const callback = new URLSearchParams(location.search).get("callback");
     const status = document.getElementById("status");
     const el = (tag, attrs, children) => {
@@ -134,8 +143,9 @@
       }
       hideForm();
       if (token) setStep(3);
-      document.getElementById("title").textContent = token ? "You're in" : "Signed in";
-      document.getElementById("lead").textContent = token ? "Your passkey is saved on this device." : "Your passkey worked.";
+      const known = r.name && r.name !== "Installation Admin" && r.name !== "Invited user" ? ", " + r.name : "";
+      document.getElementById("title").textContent = token ? "You're in" + known : "Signed in";
+      document.getElementById("lead").textContent = token ? "Next time, sign in with the passkey you just made." : "Your passkey worked.";
       const login = "varlatch login --server " + location.origin;
       const expires = new Date(r.expiresAt);
       const tokenSpan = el("span", { class: "token", text: r.token, title: "Hidden: use Copy" });
@@ -159,7 +169,7 @@
           el("div", { class: "section-title", text: "Sign in from your terminal" }),
           codeLine(login),
           ...credential,
-          el("a", { class: "button primary", href: "/", text: "Open the dashboard" }),
+          el("a", { class: "button primary", href: "/", text: "Open Varlatch" }),
           el("div", { class: "who", text: "Authenticated as " + r.identityId }),
           el("div", { class: "foot", text: "This credential works only for a few minutes; varlatch login exchanges it." }),
         );
@@ -201,35 +211,44 @@
           if (body && Array.isArray(body.capabilities) && body.capabilities.includes("cli.download")) showInstallLine();
         } catch { /* the verified route stays */ } finally { clearTimeout(timer); }
       })();
-      const details = el("details", {}, [el("summary", { text: "Sign in without a browser" }), ...credential]);
-      status.replaceChildren(
+      const commandLine = el("details", { id: "command-line" }, [
+        el("summary", { text: "Set up the command line" }),
         ...install,
         el("div", { class: "section-title", text: "2. Sign in from your terminal" }),
         codeLine(login),
         el("div", { class: "section-title", text: "3. Run your application" }),
         codeLine("varlatch run -- <your command>"),
         el("p", { class: "hint", text: "In your copy of the repository: its varlatch.toml already names the project." }),
-        el("a", { class: "button primary", href: "/", text: "Open the dashboard" }),
-        el("div", { class: "who", text: "Authenticated as " + r.identityId }),
-        details,
+        el("details", {}, [el("summary", { text: "Sign in without a browser" }), ...credential, el("div", { class: "who", text: "Authenticated as " + r.identityId })]),
+      ]);
+      // Setup waits in the terminal for this passkey, and goes on by itself.
+      const terminal = el("div", { class: "next", id: "back-to-terminal" }, [
+        el("strong", { text: "Setting up this server?" }),
+        document.createTextNode("Go back to your terminal: setup goes on there by itself."),
+      ]);
+      status.replaceChildren(
+        ...(fromTerminal ? [terminal] : []),
+        el("a", { class: "button " + (fromTerminal ? "secondary wide" : "primary"), href: "/", text: "Open Varlatch" }),
+        commandLine,
         el("div", { class: "foot", text: "Add a second passkey later under Account, Security, so losing this device never locks you out." }),
       );
     };
     if (token) {
-      document.getElementById("steps").hidden = false;
-      document.getElementById("mode-enroll").hidden = false;
+      document.getElementById("mode-enroll").hidden = named;
+      document.getElementById("name-hint").hidden = !token.startsWith("vlt_recover_");
+      document.getElementById("steps").hidden = named;
       document.getElementById("enroll").hidden = false;
       document.getElementById("signin").hidden = true;
       document.getElementById("title").textContent = "Set up your passkey";
-      document.getElementById("lead").textContent = "This one-time link enrolls a passkey for this installation. No password is ever created.";
-      document.getElementById("name").focus();
+      document.getElementById("lead").textContent = "You sign in with your fingerprint, face, PIN or security key. There is no password.";
+      document.getElementById(named ? "enroll" : "name").focus();
     }
     document.getElementById("enroll").onclick = async () => {
       try {
         setStep(2);
         show("Waiting for your authenticator…");
-        showResult(await window.varlatch.enroll(token, document.getElementById("name").value || "Passkey"));
-      } catch (err) { setStep(1); show("Enrollment failed: " + err.message, true); }
+        showResult(await window.varlatch.enroll(token, document.getElementById("name").value.trim()));
+      } catch (err) { setStep(1); show("Making your passkey failed: " + err.message, true); }
     };
     document.getElementById("signin").onclick = async () => {
       try {

@@ -349,7 +349,7 @@ func Run(ctx context.Context, o Options) error {
 			return ErrStopped
 		}
 	}
-	if err := o.Say("Setup is done: the installation runs, its first administrator has a passkey, the keys' custody is attested and the first backup is verified."); err != nil {
+	if err := o.Say("Setup is done. Varlatch runs, and its first backup is made and checked.\nOpen " + r.j.Answers.PublicURL + " and sign in with your passkey."); err != nil {
 		return err
 	}
 	if r.backupsStayHere() {

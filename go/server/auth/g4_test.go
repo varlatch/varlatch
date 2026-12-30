@@ -15,6 +15,7 @@ import (
 
 	"github.com/varlatch/varlatch/go/lib/storage"
 	"github.com/varlatch/varlatch/go/server/auth"
+	"github.com/varlatch/varlatch/go/server/db/query"
 )
 
 // ADR-0059 gate G4, server side: single-use challenges bound to the browser
@@ -66,6 +67,47 @@ func TestEnrollmentConsumesGrantOnce(t *testing.T) {
 	// Bootstrap is over.
 	if _, err := e.svc.IssueBootstrapGrant(e.ctx); codeOf(err) != "VALIDATION_FAILED" {
 		t.Fatalf("second bootstrap: %v", err)
+	}
+}
+
+// The name typed at enrollment is the new administrator's, on the passkey
+// and in Varlatch; a grant that names its person already keeps that name,
+// so a recovery link cannot rename anyone.
+func TestEnrollmentNamesOnlyANewAdministrator(t *testing.T) {
+	e := newEnv(t)
+	binding := auth.CSRFBinding(browserCSRF)
+	enroll := func(token, typed string) (string, string) {
+		t.Helper()
+		o, err := e.svc.EnrollmentOptions(e.ctx, binding, token, typed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg, err := e.svc.Register(e.ctx, binding, nil, newSoftKey(t).Register(t, o, origin), "Passkey", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		identity, err := query.New(e.store.Reader()).GetIdentity(e.ctx, reg.IdentityID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o.User.DisplayName != identity.Name {
+			t.Errorf("the passkey is made for %q, the person is %q", o.User.DisplayName, identity.Name)
+		}
+		return reg.IdentityID, identity.Name
+	}
+	g, err := e.svc.IssueBootstrapGrant(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, name := enroll(g.Token, "Sam")
+	if name != "Sam" {
+		t.Errorf("the first administrator is called %q", name)
+	}
+	if g, err = e.svc.IssueRecoveryGrant(e.ctx, auth.Recovery{IdentityID: id}); err != nil {
+		t.Fatal(err)
+	}
+	if again, name := enroll(g.Token, "Mallory"); again != id || name != "Sam" {
+		t.Errorf("recovered %s (want %s) as %q", again, id, name)
 	}
 }
 
