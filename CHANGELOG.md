@@ -7,6 +7,22 @@ fixes.
 
 ## Unreleased
 
+## 0.71.0 (2026-12-30)
+
+An installation that is several releases behind can go to the newest one with one
+approval, and the Release tab always names the release to go to next. The database
+schema does not change, and going back to 0.70.0 stays possible.
+
+### Upgrading
+
+- Upgrade to this release as before. Going through several releases with one
+  approval works from this release on, so you first use it for a later upgrade.
+- For a managed container, also redeploy the container image of this release. The
+  longer limit for the backup before the stop and the faster upgrades in a row
+  come with that image.
+- A script that runs `varlatch upgrade --remote` without a version now goes to the
+  next release, one per run. Add `--all` to go to the newest.
+
 ### Added
 
 - **Go through several releases with one approval.** An installation that is
@@ -61,15 +77,6 @@ fixes.
   `VARLATCH_RELEASES_ACCEPT`, which can't be gone back from without a restore. It
   now stays on that release and names `launcher clear-undone` first. Once cleared,
   the tab offers the upgrade again; before, its button stayed away.
-- **A container upgrade no longer waits for a second, hosted backup destination.** The
-  backup made before the stop waited for that delivery too, for up to 10 minutes, so
-  a hosted service that was slow or away could end the upgrade. As with the backup
-  during the stop, only your `backup_destination` counts now; the hosted copy is
-  delivered in the background. This also goes for `varlatchd admin backup run --json
-  --verify-remote` in a managed container.
-
-### Fixed
-
 - **A container upgrade no longer waits for a second, hosted backup destination.** The
   backup made before the stop waited for that delivery too, for up to 10 minutes, so
   a hosted service that was slow or away could end the upgrade. As with the backup
