@@ -230,13 +230,27 @@ export function sameDelivery(a: AuditEventLike, b: AuditEventLike): boolean {
   return Boolean(ra.targetId) && ra.targetId === rb.targetId && ga !== undefined && ga === gb;
 }
 
-/** The same kind of event, with the same outcome, by the same actor the same way, on the same day. */
+const withoutVersions = (items: unknown) => (typeof items === "string" ? items.replace(/@[^,]*/g, "") : items);
+
+/** What an event is about, apart from when: the same place, the same names, the same reason. */
+function about(e: AuditEventLike): string {
+  const m = (e.metadata ?? {}) as Record<string, unknown>;
+  const denial = ((e.authorization ?? {}) as Record<string, unknown>).denial;
+  return JSON.stringify([e.action, e.resource, { ...m, items: withoutVersions(m.items) }, denial]);
+}
+
+/**
+ * The same act again: the same kind of event with the same outcome, by the
+ * same actor the same way, about exactly the same, on the same day. Anything
+ * that differs beside the time and an item's version keeps its own line.
+ */
 export function sameAct(a: { event: AuditEventLike; actor: Actor }, b: { event: AuditEventLike; actor: Actor }): boolean {
   return (
     a.event.eventType === b.event.eventType &&
     a.event.decision === b.event.decision &&
     a.event.actorIdentityId === b.event.actorIdentityId &&
     a.actor.via === b.actor.via &&
+    about(a.event) === about(b.event) &&
     dayLabel(a.event.occurredAt) === dayLabel(b.event.occurredAt)
   );
 }

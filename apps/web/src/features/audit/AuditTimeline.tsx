@@ -127,6 +127,12 @@ const RANGE_OPTIONS = [
   { value: "30d", label: "Last 30 days" },
 ];
 
+/** What a word is looked for in, beside the sentence: names of kinds, actions, items and places. */
+function searchable(e: AuditEvent): string {
+  const strings = (o: unknown) => Object.values((o ?? {}) as Record<string, unknown>).filter((v) => typeof v === "string" && !/^[a-z]{3}_[a-z0-9]{26}$/.test(v));
+  return [e.eventType, e.action ?? "", ...strings(e.resource), ...strings(e.metadata)].join(" ");
+}
+
 /** A facet as a chip: "Decision: all ▾", accent when set, with a clear button. */
 function Facet({
   label,
@@ -248,6 +254,7 @@ export function AuditTimeline({
       const prev = out[out.length - 1];
       if (prev && sameDelivery(prev.event, event)) {
         prev.related.push(event);
+        prev.haystack += ` ${searchable(event)}`;
         continue;
       }
       const described = describeEvent(event, names);
@@ -256,6 +263,7 @@ export function AuditTimeline({
       // The same thing again, by the same person the same way: counted, not repeated.
       if (prev && prev.related.length === 0 && prev.sentence === sentence && sameAct(prev, { event, actor })) {
         prev.repeats.push(event);
+        prev.haystack += ` ${searchable(event)}`;
         continue;
       }
       const r = (event.resource ?? {}) as Record<string, unknown>;
@@ -274,14 +282,15 @@ export function AuditTimeline({
           actor.via ?? "",
           sentence,
           described.title,
-          event.eventType,
-          event.action ?? "",
-          String((event.metadata as Record<string, unknown> | undefined)?.items ?? ""),
+          searchable(event),
         ].join(" "),
       });
     }
     return out;
   }, [loaded, names, identityById, credentials]);
+
+  // The last line may go on in the pages not loaded yet.
+  const timesOf = (line: Line) => `${line.repeats.length + 1}${history.hasNextPage && line === lines[lines.length - 1] ? "+" : ""} times`;
 
   const sinceMs = since ? Date.parse(since) : undefined;
   const visible = lines.filter((l) => {
@@ -303,8 +312,11 @@ export function AuditTimeline({
   const filteringLoaded = Boolean(filters.text.trim()) || Boolean(localFacets);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  // Found by any of its events: a repeat that comes in takes the front of the line.
+  // Found by any of its events: a repeat that comes in takes the front of the
+  // line, and the details stay on the event someone opened.
   const selected = lines.find((l) => l.event.eventId === selectedId || l.repeats.some((e) => e.eventId === selectedId)) ?? null;
+  const same = selected ? [selected.event, ...selected.repeats] : [];
+  const opened = same.find((e) => e.eventId === selectedId) ?? selected?.event;
   const nav = useListNavigation(visible, (l) => setSelectedId(l.event.eventId));
   const wide = useWide();
 
@@ -322,14 +334,14 @@ export function AuditTimeline({
     else groups.push({ day, rows: [{ line, index }] });
   });
 
-  const detail = selected && (
+  const detail = selected && opened && (
     <AuditDetail
       org={org}
-      event={selected.event}
+      event={opened}
       described={selected.described}
       actor={selected.actor}
       related={selected.related}
-      repeats={selected.repeats}
+      repeats={same.filter((e) => e !== opened)}
       names={names}
       onClose={() => setSelectedId(null)}
       onFilterActor={facets.includes("actor") ? (id) => set({ actor: id }) : undefined}
@@ -496,7 +508,7 @@ export function AuditTimeline({
                             <EventIconGlyph icon={line.described.icon} deny={deny} />
                           </span>
                           <SentenceText
-                            segments={line.repeats.length > 0 ? [...line.described.segments, `, ${line.repeats.length + 1} times`] : line.described.segments}
+                            segments={line.repeats.length > 0 ? [...line.described.segments, `, ${timesOf(line)}`] : line.described.segments}
                             className="min-w-0 text-muted"
                           />
                           {line.related.length > 0 && (
@@ -512,7 +524,7 @@ export function AuditTimeline({
                             </Badge>
                           )}
                           {/* The whole row opens it too: this is where you see that it does. */}
-                          <Button size="sm" variant="secondary" aria-expanded={isSelected} tabIndex={-1} data-testid="audit-details">
+                          <Button size="sm" variant="secondary" aria-expanded={isSelected} aria-label={`Details: ${line.actor.name} ${line.sentence}, ${clock(e.occurredAt)}`} data-testid="audit-details">
                             Details
                           </Button>
                         </span>

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { readFileSync } from "node:fs";
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { MemoryRouter } from "react-router-dom";
@@ -22,8 +23,8 @@ vi.mock("../src/features/audit/useAuditNames", () => ({ useAuditNames: () => ({ 
 vi.mock("../src/shell/Shell", () => ({ errorMessage: (e: Error) => e.message }));
 vi.mock("../src/components/Toast", () => ({ useToast: () => ({ error: () => {}, success: () => {} }) }));
 vi.mock("../src/components/Dialog", () => ({
-  Dialog: ({ children, footer, "data-testid": id }: Record<string, React.ReactNode>) => (
-    <div data-testid={id as string}>
+  Dialog: ({ children, footer, dismissable, "data-testid": id }: Record<string, React.ReactNode>) => (
+    <div data-testid={id as string} data-dismissable={String(dismissable)}>
       {children}
       {footer}
     </div>
@@ -35,9 +36,10 @@ vi.mock("../src/features/projects/hooks", () => ({
   useProjects: () => ({ data: { items: [] } }),
 }));
 
+import { VarlatchApiError } from "@varlatch/sdk";
 import { AuditTimeline, NO_FILTERS, serverFilters, useServerFiltering, type AuditFilterState } from "../src/features/audit/AuditTimeline";
-import { emptyResolver } from "../src/features/audit/describe";
-import { WEBHOOK_GROUPS, groupsOf, isOfKind } from "../src/features/audit/kinds";
+import { describeEvent, emptyResolver } from "../src/features/audit/describe";
+import { CHANGES, WEBHOOK_GROUPS, groupsOf, isOfKind } from "../src/features/audit/kinds";
 import { WebhooksSection, chosenTypes } from "../src/features/audit/WebhooksSection";
 
 let root: ReactTestRenderer;
@@ -109,6 +111,57 @@ describe("the same thing again", () => {
     await act(async () => rows[0]!.props.onClick());
     expect(text(all("audit-also-at")[0]!).split(", ")).toHaveLength(2);
   });
+
+  it("is not folded away when it was about something else, and a word finds a folded one", async () => {
+    const shown = (id: string, secondsAgo: number, items: string) => event(id, secondsAgo, { eventType: "secret.disclosed", decision: "allow", metadata: { items } });
+    const events = [shown("e1", 1, "ALPHA@v2"), shown("e2", 2, "ALPHA@v1"), shown("e3", 3, "BETA@v1")];
+    fake.api["listAuditEvents"] = vi.fn().mockResolvedValue({ items: events, nextCursor: null });
+    const rows = () => root.root.findAll((n) => n.type === "li" && n.props["data-audit-row"]);
+    await mount(<AuditTimeline org="acme" filters={NO_FILTERS} onFiltersChange={() => {}} />);
+    expect(rows()).toHaveLength(2);
+    await mount(<AuditTimeline org="acme" filters={{ ...NO_FILTERS, text: "alpha@v1" }} onFiltersChange={() => {}} />);
+    expect(rows()).toHaveLength(1);
+  });
+});
+
+describe("every type the server records", () => {
+  const types = readFileSync(new URL("../../../go/server/audit/types.go", import.meta.url), "utf8").match(/"[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+"/g)!.map((t) => t.slice(1, -1));
+
+  // A new type fails here until somebody decides whether a webhook tells about it.
+  it("is in a group a webhook can be told about, or left out on purpose", () => {
+    const grouped = new Set(WEBHOOK_GROUPS.flatMap((g) => g.types));
+    const leftOut = [
+      // Signing in, readings and checks: often, and nothing changed.
+      /^authentication\./,
+      /^value\.(disclosed|validated)$/,
+      /^secret\.validated$/,
+      /^capability\.(issued|exercised|revoked)$/,
+      /^security_control\.would_block$/,
+      /^sync\./,
+      // About the server or one person, not this organization.
+      /^(installation|bootstrap|recovery|setup|reenrollment|tailnet)\./,
+      /^identity\.(profile_updated|notification_url_\w+)$/,
+      /^credential\.(expiry_capped|superseded)$/,
+      /^audit_export\.stream_started$/,
+      /^invitation\.group_skipped$/,
+      /^organization\.(created|deleted)$/,
+      /^(audit_tombstone|exposure)\./,
+    ];
+    expect([...grouped].filter((t) => !types.includes(t))).toEqual([]);
+    expect(types.filter((t) => !grouped.has(t) && !leftOut.some((l) => l.test(t)))).toEqual([]);
+    expect(CHANGES.filter((t) => !types.some((x) => (t.endsWith(".*") ? x.startsWith(t.slice(0, -1)) : x === t)))).toEqual([]);
+  });
+
+  it("says what happened to people and projects in words", () => {
+    const say = (eventType: string, over: Record<string, unknown>) =>
+      describeEvent({ eventType, decision: "info", actorIdentityId: "idn_a", ...over } as never)
+        .segments.map((p) => (typeof p === "string" ? p : p.text))
+        .join("");
+    expect(say("membership.role_changed", { resource: { identityId: "idn_b" }, metadata: { previousRole: "viewer", role: "admin" } })).toBe("made someone an admin (was viewer)");
+    expect(say("membership.removed", { resource: { identityId: "idn_a" } })).toBe("left the organization");
+    expect(say("membership.removed", { resource: { identityId: "idn_b" } })).toBe("removed someone from the organization");
+    expect(say("project.deleted", { resource: { projectSlug: "shop" }, metadata: { name: "Shop" } })).toBe("deleted project Shop");
+  });
 });
 
 describe("webhooks", () => {
@@ -135,6 +188,8 @@ describe("webhooks", () => {
     for (let i = 0; i < 4; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 1))));
     expect(fake.api["createWebhook"]).toHaveBeenCalledWith("acme", { url: "https://x.example", eventTypes: WEBHOOK_GROUPS[0]!.types });
     expect(text(all("webhook-secret-value")[0]!)).toBe("whsec_1");
+    // A stray click or Escape must not lose it.
+    expect(all("webhook-secret")[0]!.props["data-dismissable"]).toBe("false");
     await act(async () => all("dismiss-webhook-secret")[0]!.props.onClick());
     expect(JSON.stringify(root.toJSON())).not.toContain("whsec_1");
 
@@ -142,5 +197,36 @@ describe("webhooks", () => {
     await mount(<WebhooksSection org="acme" orgId="org_1" />);
     expect(text(all("webhooks-error")[0]!)).toContain("Offline");
     expect(all("webhooks-empty")).toHaveLength(0);
+  });
+
+  it("shows someone else's change instead of writing over it", async () => {
+    const hook = { id: "whk_1", url: "https://x.example", eventTypes: ["secret.disclosed"], version: 1, createdAt: "2026-01-01T00:00:00Z" };
+    fake.api["listWebhooks"] = vi.fn().mockResolvedValue({ items: [hook] });
+    await mount(<WebhooksSection org="acme" orgId="org_1" />);
+    await act(async () => all("edit-webhook-whk_1")[0]!.props.onClick());
+    await act(async () => all("webhook-url")[0]!.props.onChange({ target: { value: "https://mine.example" } }));
+    fake.api["listWebhooks"] = vi.fn().mockResolvedValue({ items: [{ ...hook, url: "https://theirs.example", version: 2 }] });
+    fake.api["updateWebhook"] = vi.fn().mockRejectedValueOnce(new VarlatchApiError(409, { code: "VERSION_CONFLICT", message: "changed", requestId: "req_1" })).mockResolvedValue({});
+    const save = async () => {
+      await act(async () => all("save-webhook")[0]!.props.onClick());
+      for (let i = 0; i < 4; i++) await act(async () => void (await new Promise((r) => setTimeout(r, 1))));
+    };
+    await save();
+    expect(all("webhook-overtaken")).toHaveLength(1);
+    expect(all("webhook-url")[0]!.props.value).toBe("https://theirs.example");
+    await save();
+    expect(fake.api["updateWebhook"]).toHaveBeenLastCalledWith("acme", "whk_1", { expectedVersion: 2, url: "https://theirs.example", eventTypes: ["secret.disclosed"] });
+  });
+
+  it("does not take a part of a name for an event", async () => {
+    fake.api["listWebhooks"] = vi.fn().mockResolvedValue({ items: [] });
+    await mount(<WebhooksSection org="acme" orgId="org_1" />);
+    await act(async () => all("add-webhook")[0]!.props.onClick());
+    await act(async () => all("webhook-url")[0]!.props.onChange({ target: { value: "https://x.example" } }));
+    const type = (value: string) => act(async () => all("webhook-event-types")[0]!.props.onChange({ target: { value } }));
+    await type("secret.*");
+    expect(all("save-webhook")[0]!.props.disabled).toBe(true);
+    await type("secret.validated");
+    expect(all("save-webhook")[0]!.props.disabled).toBe(false);
   });
 });
