@@ -1894,3 +1894,15 @@ ALTER TABLE renewal_enrollments ADD COLUMN public_key_mldsa65 TEXT
 ALTER TABLE renewal_enrollments ADD COLUMN machine_name TEXT
   CHECK (machine_name IS NULL OR length(machine_name) BETWEEN 1 AND 64);
 CREATE INDEX renewal_enrollments_chain_idx ON renewal_enrollments (chain_id) WHERE chain_id IS NOT NULL;
+
+-- Destination names: Go only, schema version 23. What a platform last
+-- called a destination (untrusted text, for display only), by Organization,
+-- since two of them may use one Coolify instance. Kept when Varlatch reads
+-- the destination for another reason; no request is made for a name.
+CREATE TABLE sync_destination_names (
+  organization_id TEXT NOT NULL REFERENCES organizations (id),
+  canonical_destination TEXT NOT NULL,
+  name TEXT NOT NULL CONSTRAINT sync_destination_names_name_check CHECK (length(name) BETWEEN 1 AND 200),
+  seen_at INTEGER NOT NULL,
+  PRIMARY KEY (organization_id, canonical_destination)
+) STRICT, WITHOUT ROWID;

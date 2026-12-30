@@ -7,12 +7,23 @@ fixes.
 
 ## Unreleased
 
+### Upgrading
+
+- **Database schema version 23, rollback-safe** (compatible from 18). It adds a
+  table for the names of Coolify applications and services.
+
 ### Added
 
 - **Change what an integration sends.** **Edit** on an integration's card picks
   other values without making it anew.
 - **Add integration on the project's Integrations tab**, for any of its
   environments. Integrations that need someone are listed first there.
+- **Names of Coolify applications, in the API and in approvals.** Varlatch keeps what Coolify calls an
+  application or service when it reads it through one of your connections, and
+  gives the name beside the UUID: `destinationName` on an integration,
+  `applicationName` on a move and an import allowance. No extra request is made
+  for it, and an integration that has not been read since the upgrade has no name
+  yet.
 
 ### Changed
 
@@ -28,6 +39,8 @@ fixes.
   pressing Enter by accident no longer confirms it.
 - A default from the contract also shows for optional items, which it already
   applied to.
+- **Approving a move into Varlatch, or an integration's new destination,** shows the
+  application's name before its UUID. The approval of a move also says that an integration keeps sending the values until someone stops it.
 
 ### Fixed
 

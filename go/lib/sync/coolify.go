@@ -930,7 +930,7 @@ func coolifyCheck(ctx context.Context, req *Request, host string, where *Where) 
 				Message: host + " did not answer with " + r.kind + " " + r.uuid + ". Check the instance URL and the UUID."}, nil
 		}
 		if r.kind == "application" {
-			return AccessCheck{Status: StatusOK, Where: *where,
+			return AccessCheck{Status: StatusOK, Where: *where, DestinationName: DestinationName(o.Value("name")),
 				Message: "The token can read application " + r.uuid + ". The first push shows whether it may also write its variables."}, nil
 		}
 		return checkServiceVariables(ctx, req, r, o, host)
@@ -1001,7 +1001,7 @@ func checkServiceVariables(ctx context.Context, req *Request, r resource, servic
 	default:
 		unreadable = " Coolify withheld " + strconv.Itoa(withheld) + " of " + strconv.Itoa(len(rows)) + " values from this token (shown once, or no read:sensitive): repairs rewrite those."
 	}
-	return AccessCheck{Status: StatusOK, Where: where,
+	return AccessCheck{Status: StatusOK, Where: where, DestinationName: DestinationName(service.Value("name")),
 		Message: "The token can manage the variables of service " + name + ". " + reach + unreadable + " The first push shows whether it may also write them."}, nil
 }
 

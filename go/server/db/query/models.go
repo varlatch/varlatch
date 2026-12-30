@@ -873,6 +873,13 @@ type SyncCursor struct {
 	CursorOrder int64
 }
 
+type SyncDestinationName struct {
+	OrganizationID       string
+	CanonicalDestination string
+	Name                 string
+	SeenAt               int64
+}
+
 type SyncImportAllowance struct {
 	ID                   string
 	OrganizationID       string

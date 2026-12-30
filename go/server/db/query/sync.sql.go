@@ -507,6 +507,44 @@ func (q *Queries) DestinationClaimed(ctx context.Context, arg DestinationClaimed
 	return count, err
 }
 
+const destinationNames = `-- name: DestinationNames :many
+SELECT canonical_destination, name FROM sync_destination_names
+WHERE organization_id = ?1 AND canonical_destination IN (SELECT value FROM json_each(?2))
+`
+
+type DestinationNamesParams struct {
+	OrganizationID string
+	Destinations   interface{}
+}
+
+type DestinationNamesRow struct {
+	CanonicalDestination string
+	Name                 string
+}
+
+func (q *Queries) DestinationNames(ctx context.Context, arg DestinationNamesParams) ([]DestinationNamesRow, error) {
+	rows, err := q.db.QueryContext(ctx, destinationNames, arg.OrganizationID, arg.Destinations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DestinationNamesRow
+	for rows.Next() {
+		var i DestinationNamesRow
+		if err := rows.Scan(&i.CanonicalDestination, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const disableTarget = `-- name: DisableTarget :one
 UPDATE sync_targets
 SET state = 'disabled', disabled_reason = 'connection-revoked', generation = generation + 1, lease_expires_at = NULL,
@@ -938,6 +976,21 @@ UPDATE sync_targets SET generation = generation + 1, lease_expires_at = NULL, re
 
 func (q *Queries) FenceTargetCycle(ctx context.Context, id string) error {
 	_, err := q.db.ExecContext(ctx, fenceTargetCycle, id)
+	return err
+}
+
+const forgetDestinationNames = `-- name: ForgetDestinationNames :exec
+DELETE FROM sync_destination_names
+WHERE organization_id = ?1 AND canonical_destination IN (SELECT value FROM json_each(?2))
+`
+
+type ForgetDestinationNamesParams struct {
+	OrganizationID string
+	Destinations   interface{}
+}
+
+func (q *Queries) ForgetDestinationNames(ctx context.Context, arg ForgetDestinationNamesParams) error {
+	_, err := q.db.ExecContext(ctx, forgetDestinationNames, arg.OrganizationID, arg.Destinations)
 	return err
 }
 
@@ -2303,6 +2356,27 @@ type ReleaseLeaseParams struct {
 // C25.
 func (q *Queries) ReleaseLease(ctx context.Context, arg ReleaseLeaseParams) error {
 	_, err := q.db.ExecContext(ctx, releaseLease, arg.ID, arg.Generation)
+	return err
+}
+
+const rememberDestinationNames = `-- name: RememberDestinationNames :exec
+
+INSERT INTO sync_destination_names (organization_id, canonical_destination, name, seen_at)
+SELECT ?1, n.key, n.value, ?2 FROM json_each(?3) n WHERE true
+ON CONFLICT (organization_id, canonical_destination) DO UPDATE SET name = excluded.name, seen_at = excluded.seen_at
+`
+
+type RememberDestinationNamesParams struct {
+	OrganizationID string
+	Now            int64
+	Names          interface{}
+}
+
+// Destination names (schema version 23).
+// names is a JSON object: canonical destination to what the platform calls
+// it now.
+func (q *Queries) RememberDestinationNames(ctx context.Context, arg RememberDestinationNamesParams) error {
+	_, err := q.db.ExecContext(ctx, rememberDestinationNames, arg.OrganizationID, arg.Now, arg.Names)
 	return err
 }
 

@@ -117,7 +117,7 @@ func (wd *world) allow(t *testing.T, in syncs.AllowanceInput) (jsvalue.Object, s
 	if err := wd.store.Reader().QueryRow(`SELECT summary FROM approval_intents WHERE id = ?`, id).Scan(&summary); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(summary, `"standing Sync Target"`) || !strings.Contains(summary, "pushes this environment's values to "+in.ApplicationUUID) {
+	if !strings.Contains(summary, `"standing Sync Target"`) || !strings.Contains(summary, "keeps sending this environment's values to "+in.ApplicationUUID) {
 		t.Fatalf("summary %s", summary)
 	}
 	wd.exec(`UPDATE approval_intents SET approved_at = ?, approved_with_passkey_id = 'pk_1', approval_user_verified = 1 WHERE id = ?`, time.Now().UnixMicro(), id)
