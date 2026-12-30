@@ -50,8 +50,10 @@ fixes.
 
 - **A managed container with a large database can be upgraded.** The backup before
   the stop had 10 minutes, which a database of about 1 GB or more could exceed;
-  the upgrade then ended with nothing changed. It now has 30 minutes, with the container image of this
-  release: redeploy that image first if you are stuck on this.
+  the upgrade then ended with nothing changed. It now has 30 minutes, with the
+  container image of this release: redeploy that image first if you are stuck on
+  this. During that first upgrade the Release tab may say after 15 minutes that
+  the launcher did not answer. Let it finish; don't restart the container.
 
 ### Fixed
 
