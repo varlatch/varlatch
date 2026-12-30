@@ -6,7 +6,7 @@ import type { OAuthConnection } from "@varlatch/protocol";
 import { CopyButton } from "../../components/CodeBlock";
 import { useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
-import { Button, Callout, Skeleton, Status } from "../../components/ui";
+import { Button, Callout, Fold, Skeleton, Status } from "../../components/ui";
 import { useSession } from "../../lib/session";
 import { formatDateTime, timeUntil, useNow } from "../../lib/time";
 import { errorMessage } from "../../shell/Shell";
@@ -130,18 +130,8 @@ export function OAuthPanel({
       <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-[13px]">
         <dt className="text-muted">Account</dt>
         <dd data-testid="oauth-account">{c.account?.label ?? (personal ? "Not known" : "The client's own")}</dd>
-        <dt className="text-muted">Provider's hosts</dt>
-        <dd className="min-w-0 break-words font-mono text-[12.5px]" data-testid="oauth-endpoint-hosts">
-          {c.provider.endpointHosts.join(" ")}
-        </dd>
-        <dt className="text-muted">Token endpoint</dt>
-        <dd className="min-w-0 break-all font-mono text-[12.5px]">{c.provider.tokenEndpoint}</dd>
-        <dt className="text-muted">Client ID</dt>
-        <dd className="min-w-0 break-all font-mono text-[12.5px]">{c.clientId}</dd>
-        <dt className="text-muted">Scopes</dt>
-        <dd className="min-w-0 break-words font-mono text-[12.5px]">{(c.grantedScopes ?? c.scopes).join(" ") || "None"}</dd>
-        <dt className="text-muted">Hosts</dt>
-        <dd className="min-w-0 break-words font-mono text-[12.5px]">{c.hosts.join(" ") || <span className="font-sans text-muted">Wherever a Capability says</span>}</dd>
+        <dt className="text-muted">{c.grantedScopes ? "It may" : "Asks for"}</dt>
+        <dd className="min-w-0 break-words font-mono text-[12.5px]">{(c.grantedScopes ?? c.scopes).join(" ") || <span className="font-sans text-muted">{c.grantedScopes ? "Nothing named" : "What the provider gives by default"}</span>}</dd>
         {held && (
           <>
             <dt className="text-muted">Access token</dt>
@@ -154,15 +144,6 @@ export function OAuthPanel({
             )}
           </>
         )}
-        {c.redirectUri && (
-          <>
-            <dt className="text-muted">Redirect URI</dt>
-            <dd className="flex items-center gap-2">
-              <span className="min-w-0 break-all font-mono text-[12.5px]">{c.redirectUri}</span>
-              <CopyButton value={c.redirectUri} label="Copy the redirect URI" />
-            </dd>
-          </>
-        )}
       </dl>
       {c.missingScopes.length > 0 && (
         <Callout tone="warn" data-testid="oauth-missing">
@@ -172,7 +153,6 @@ export function OAuthPanel({
       {held && personal && !c.hasRefreshToken && (
         <Callout tone="warn">The provider gave no refresh token: it has to be connected again when its access token ends.</Callout>
       )}
-      <p className="text-xs text-muted">A Capability that names this item gives its Broker the access token. The client secret and the refresh token are shown to nobody, and go to the provider's hosts alone.</p>
       {canWrite && (
         <div className="flex flex-wrap gap-2">
           {personal && (
@@ -219,6 +199,31 @@ export function OAuthPanel({
           )}
         </div>
       )}
+      {/* Open before it is connected: the provider has to be given the redirect URI. */}
+      <Fold title="Technical details" open={c.status === "not_connected"} data-testid="oauth-details">
+        <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-[13px]">
+          <dt className="text-muted">Provider's hosts</dt>
+          <dd className="min-w-0 break-words font-mono text-[12.5px]" data-testid="oauth-endpoint-hosts">
+            {c.provider.endpointHosts.join(" ")}
+          </dd>
+          <dt className="text-muted">Token endpoint</dt>
+          <dd className="min-w-0 break-all font-mono text-[12.5px]">{c.provider.tokenEndpoint}</dd>
+          <dt className="text-muted">Client ID</dt>
+          <dd className="min-w-0 break-all font-mono text-[12.5px]">{c.clientId}</dd>
+          <dt className="text-muted">May be used at</dt>
+          <dd className="min-w-0 break-words font-mono text-[12.5px]">{c.hosts.join(" ") || <span className="font-sans text-muted">Wherever a Capability says</span>}</dd>
+          {c.redirectUri && (
+            <>
+              <dt className="text-muted">Redirect URI</dt>
+              <dd className="flex items-center gap-2">
+                <span className="min-w-0 break-all font-mono text-[12.5px]">{c.redirectUri}</span>
+                <CopyButton value={c.redirectUri} label="Copy the redirect URI" />
+              </dd>
+            </>
+          )}
+        </dl>
+        <p className="mt-3 text-xs text-muted">A Capability that names this item gives its Broker the access token. The client secret and the refresh token are shown to nobody, and go to the provider's hosts alone.</p>
+      </Fold>
       {editing && (
         <OAuthDialog
           open

@@ -156,6 +156,7 @@ describe("Add integration: runtime-only and build-only names", () => {
     await type("dest-build-only", "NPM_TOKEN");
     expect(byTestId("wizard-next").props.disabled).toBe(false);
     await act(async () => byTestId("wizard-next").props.onClick());
+    await act(async () => byTestId("mapping-mode-wildcard").props.onClick());
     await act(async () => byTestId("wizard-next").props.onClick());
     const review = text(byTestId("integration-review"));
     expect(review).toContain("New variables DATABASE_URL, API_KEY are available at runtime only.");
@@ -181,6 +182,7 @@ describe("Add integration: runtime-only and build-only names", () => {
     await act(async () => byTestId("dest-build-time").props.onChange({ target: { value: "false" } }));
     expect(all("dest-runtime-only")).toHaveLength(0);
     await act(async () => byTestId("wizard-next").props.onClick());
+    await act(async () => byTestId("mapping-mode-wildcard").props.onClick());
     await act(async () => byTestId("wizard-next").props.onClick());
     await act(async () => byTestId("confirm-integration").props.onClick());
     expect(created).toEqual([expect.objectContaining({ destination: { applicationUuid: "web123", buildTime: "false" } })]);

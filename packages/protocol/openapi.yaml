@@ -6531,8 +6531,10 @@ paths:
         credential reach the base identity, and the destination when one
         is named? Either a new credential (platform, baseIdentity,
         credential) or a Connection's stored one (connectionId), optionally
-        replaced by a candidate credential. Nothing is stored or pushed;
-        the outcome is audited. A completed check answers 200 whatever the
+        replaced by a candidate credential. Nothing is pushed, and nothing
+        is stored but, through a Connection, an expiry the platform
+        reports and the name Coolify gives the destination; the outcome
+        is audited. A completed check answers 200 whatever the
         platform said.
       parameters: [{ $ref: "#/components/parameters/org" }]
       requestBody:
@@ -11052,6 +11054,11 @@ components:
         environmentTier: { $ref: "#/components/schemas/Tier" }
         connectionId: { type: string }
         applicationUuid: { type: string }
+        applicationName:
+          type: string
+          description: >
+            What Coolify calls it, as Varlatch last saw it (platform text, for
+            display only: the id is what identifies it). Absent when not known.
         coolifyVersion: { type: string }
         allowanceId: { type: [string, "null"], description: The import allowance a member planned the move through; null on an admin's move }
         createdBy: { type: string }
@@ -11149,6 +11156,11 @@ components:
         state: { type: string, enum: [open, consumed, revoked, expired] }
         connectionId: { type: string }
         applicationUuid: { type: string }
+        applicationName:
+          type: string
+          description: >
+            What Coolify calls it, as Varlatch last saw it (platform text, for
+            display only: the id is what identifies it). Absent when not known.
         projectId: { type: string }
         environmentName: { type: string }
         environmentTier: { $ref: "#/components/schemas/Tier" }
@@ -12383,6 +12395,11 @@ components:
             instance that has only the older is_build_time flag is sent that
             flag alone (on an update, the one the variable has), and still
             makes a build-time variable available at runtime.
+        destinationName:
+          type: string
+          description: >
+            What Coolify calls it, as Varlatch last saw it (platform text, for
+            display only: the id is what identifies it). Absent when not known.
         mapping: { $ref: "#/components/schemas/SyncMapping" }
         removeOrphans: { type: boolean }
         redeploy: { type: boolean }

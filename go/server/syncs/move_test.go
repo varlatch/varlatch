@@ -44,6 +44,8 @@ const (
 type fakeCoolify struct {
 	mu      sync.Mutex
 	app     string // the application's uuid; moveApp when empty
+	name    string // what Coolify calls it; "web" when empty
+	apps    string // the listing of applications, "" for none
 	version string
 	envs    string
 	status  map[string][]int // path -> statuses to answer first
@@ -68,7 +70,7 @@ func (f *fakeCoolify) RoundTrip(r *http.Request) (*http.Response, error) {
 	} else if list := f.status[path]; len(list) > 0 {
 		status, f.status[path] = list[0], list[1:]
 	}
-	version, envs, app, blockOn, refuse := f.version, f.envs, f.app, f.blockOn, f.refuse
+	version, envs, app, name, apps, blockOn, refuse := f.version, f.envs, f.app, f.name, f.apps, f.blockOn, f.refuse
 	if f.blockMethod != "" && f.blockMethod != r.Method {
 		block = nil
 	}
@@ -78,6 +80,9 @@ func (f *fakeCoolify) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if app == "" {
 		app = moveApp
+	}
+	if name == "" {
+		name = "web"
 	}
 	if blockOn == "" {
 		blockOn = "/envs"
@@ -98,7 +103,9 @@ func (f *fakeCoolify) RoundTrip(r *http.Request) (*http.Response, error) {
 	case path == "/api/v1/version":
 		body = version
 	case path == "/api/v1/applications/"+app:
-		body = `{"uuid":"` + app + `","name":"web"}`
+		body = `{"uuid":"` + app + `","name":` + string(jsvalue.Stringify(name)) + `}`
+	case path == "/api/v1/applications" && apps != "":
+		body = apps
 	case path == "/api/v1/applications/"+app+"/envs":
 		body = envs
 	default:

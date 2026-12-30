@@ -175,26 +175,25 @@ export function ProjectMoves({
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-[min(100%,16rem)] flex-1">
           <h2 className="flex items-center gap-2 text-[15px] font-semibold text-fg">
-            <ArrowDownToLine size={16} className="text-muted" /> Move an app in
+            <ArrowDownToLine size={16} className="text-muted" /> Already running an app on Coolify?
           </h2>
           <p className="mt-0.5 max-w-2xl text-[13px] text-muted">
-            Take over the variables of an application already running on Coolify, as Secrets of a new environment of this project. Planning
-            reads the application once and changes nothing; handing the planned move over, with your passkey, creates the environment and an
-            integration that keeps the application in step with it.{" "}
+            Move it in: its variables become values here, and Varlatch keeps the app up to date from then on. You see the whole plan before
+            anything changes.{" "}
             <a className="link" href={MOVE_GUIDE_URL} target="_blank" rel="noreferrer" data-testid="move-guide-link">
-              Move an app in, step by step
+              How it works
             </a>
           </p>
         </div>
         {writable && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap-reverse items-center gap-2">
             {canCreateAllowance && (
-              <Button variant="secondary" icon={<ShieldCheck size={15} />} data-testid="new-import-allowance" onClick={() => setAllowing(true)}>
-                Allow a member…
+              <Button variant="ghost" icon={<ShieldCheck size={15} />} data-testid="new-import-allowance" onClick={() => setAllowing(true)}>
+                Let someone else do this…
               </Button>
             )}
             {mayPlan && (
-              <Button variant="primary" icon={<ArrowDownToLine size={15} />} data-testid="move-app-in" onClick={() => setPlanning(true)}>
+              <Button variant="secondary" icon={<ArrowDownToLine size={15} />} data-testid="move-app-in" onClick={() => setPlanning(true)}>
                 Move an app in…
               </Button>
             )}
@@ -242,15 +241,14 @@ export function ProjectMoves({
         movePath={(id) => movePath(org, project.slug, id)}
       />
 
+      {(items.length > 0 || memberPath) && (
       <div className="mt-4">
         <h3 className="mb-2 text-[13px] font-semibold text-fg">
-          Import allowances{openItems > 0 ? ` (${openItems} open)` : ""}
+          Who may move an app in{openItems > 0 ? ` (${openItems} open)` : ""}
         </h3>
         {items.length === 0 ? (
           <p className="text-[13px] text-muted" data-testid="allowances-empty">
-            {memberPath
-              ? "No allowance for this project. An admin creates one for the application you want to move in; you can then plan that move here."
-              : "None yet. An allowance lets a member who holds Move apps in move one application into this project, once."}
+            Nobody yet. An admin creates one for the application you want to move in; you can then plan that move here.
           </p>
         ) : (
           <AllowanceList
@@ -269,10 +267,11 @@ export function ProjectMoves({
         )}
         {memberPath && openItems > 0 && (
           <p className="mt-2 text-xs text-muted">
-            Planning reads the application with the allowance's Connection and shows what can be taken over. It does not use the allowance up.
+            Planning reads the application and shows what would move. It does not use the allowance up.
           </p>
         )}
       </div>
+      )}
 
       {planning && planForm !== "closed" && (
         <MoveInDialog

@@ -289,7 +289,7 @@ func (s *Service) HandoverMove(ctx context.Context, req Request, org authz.Organ
 		if err != nil {
 			return auth.Binding{}, Audience{}, err
 		}
-		b.Summary = handoverSummary(conn.Name, project.Name, bound, m.Plan, audience)
+		b.Summary = handoverSummary(conn.Name, project.Name, m, audience)
 		return b, audience, nil
 	}
 
@@ -741,7 +741,8 @@ func audienceNames(a Audience, pick func(audienceIdentity) string) *string {
 // that move in and how, what stays in Coolify, the new environment, the
 // standing Sync Target the move leaves, and who could reveal, use or sync
 // the moved Secrets. Never a value.
-func handoverSummary(connection, project string, row query.SyncMoveRow, plan movePlan, a Audience) auth.ApprovalSummary {
+func handoverSummary(connection, project string, m Move, a Audience) auth.ApprovalSummary {
+	row, plan, app := m.Row, m.Plan, namedDestination(m.Name, m.Row.AppUuid)
 	to := func(s string) *string { return &s }
 	list := func(l []string) *string {
 		if len(l) == 0 {
@@ -751,18 +752,18 @@ func handoverSummary(connection, project string, row query.SyncMoveRow, plan mov
 	}
 	adopted := plan.adoptedNames()
 	return auth.ApprovalSummary{
-		Title: "Move Coolify application " + row.AppUuid + " into " + project,
+		Title: "Move Coolify application " + app + " into " + project,
 		Changes: []auth.ApprovalChange{
 			{Field: "connection", To: to(connection)},
-			{Field: "application", To: to(row.AppUuid)},
+			{Field: "application", To: to(app)},
 			{Field: "environment", To: to(row.EnvironmentName + " (" + row.EnvironmentTier + ", new)")},
 			{Field: "Secrets moved in (" + strconv.Itoa(len(adopted)) + ")", To: list(adopted), Loosens: true},
 			{Field: "left for Coolify to resolve", To: list(plan.Options.PlatformExpands)},
 			{Field: "runtime only", To: list(plan.Options.RuntimeOnly)},
 			{Field: "build only", To: list(plan.Options.BuildOnly)},
 			{Field: "stays in Coolify", To: to(strconv.Itoa(len(plan.Rows)-len(adopted)) + " variables, unchanged")},
-			{Field: "standing Sync Target", To: to("a Sync Target that stays and pushes this environment's values to " + row.AppUuid +
-				" through " + connection + ", writing over its variables, until someone removes it; a variable it creates again gets a preview copy in Coolify too"), Loosens: true},
+			{Field: "standing Sync Target", To: to("an integration keeps sending this environment's values to " + row.AppUuid +
+				" through " + connection + ", writing over its variables, until someone stops it; a variable it creates again gets a preview copy in Coolify too"), Loosens: true},
 			{Field: "may reveal the moved Secrets", To: audienceNames(a, func(i audienceIdentity) string { return i.Reveal }), Loosens: true},
 			{Field: "may use them in runs or through a broker", To: audienceNames(a, func(i audienceIdentity) string { return i.Use }), Loosens: true},
 			{Field: "may manage its Sync Target", To: audienceNames(a, func(i audienceIdentity) string { return i.Sync }), Loosens: true},
@@ -971,7 +972,15 @@ func ListMoves(ctx context.Context, db query.DBTX, organizationID, projectID str
 		}
 		out = append(out, m)
 	}
-	return out, more, nil
+	canonical := make([]string, len(out))
+	for i, m := range out {
+		canonical[i] = m.Row.CanonicalDestination
+	}
+	names, err := destinationNames(ctx, db, organizationID, canonical)
+	for i := range out {
+		out[i].Name = names[canonical[i]]
+	}
+	return out, more, err
 }
 
 // authorityReason is permission-lost when the requester no longer holds

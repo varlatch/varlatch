@@ -186,6 +186,7 @@ func TestRepointingATargetAsksForAnApproval(t *testing.T) {
 	version := func(target string) string {
 		return s.text(`SELECT version FROM sync_targets WHERE id = ?`, s.path(target))
 	}
+	s.exec(`INSERT INTO sync_destination_names SELECT organization_id, canonical_destination, 'storefront', 1 FROM sync_targets WHERE id = ?`, s.path("{tCoolify}"))
 	patch := func(target, fields string) string {
 		return `{"expectedVersion":` + version(target) + `,` + fields + `}`
 	}
@@ -240,6 +241,11 @@ func TestRepointingATargetAsksForAnApproval(t *testing.T) {
 			t.Errorf("%s: stored %s, want %s", c.name, got, c.want)
 		}
 	}
+
+	// An application is said by the name it is known by, and by the UUID
+	// that is approved; one without a known name by its UUID.
+	_, summary := s.ask("PATCH", coolify, patch("{tCoolify}", `"destination":{"applicationUuid":"app-uuid-2"}`), "sync.target.repoint")
+	contains(t, summary, `, \"app-uuid-2\" instead of \"coolify\" at `, `, \"storefront\" (\"app-uuid-1\")`)
 
 	// A Target that changed while the approval waited: a conflict, and the
 	// approval does not carry over to the newer version.

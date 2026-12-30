@@ -69,7 +69,7 @@ export function MoveInDialog({
       onClose={onClose}
       size="lg"
       title="Move an app in"
-      description="Varlatch reads a Coolify application once, with GET requests only, and shows which of its variables it can take over as Secrets. Nothing is created and Coolify is not changed."
+      description="Varlatch reads the application once and shows you what would move. Nothing changes until you say so."
       data-testid="move-in-dialog"
       footer={
         <>
@@ -159,7 +159,7 @@ export function ImportAllowanceDialog({
     onSuccess: async (allowance, sent) => {
       await qc.invalidateQueries({ queryKey: moveKeys.all(org) });
       if (!scope.alive) return;
-      toast.success("Import allowance created", { description: `${sent.project} / ${allowance.environmentName}, open for 30 days` });
+      toast.success("Allowed", { description: `${sent.project} / ${allowance.environmentName}, open for 30 days` });
       if (!mounted.current) return;
       onCreated?.(allowance);
       onClose();
@@ -175,8 +175,8 @@ export function ImportAllowanceDialog({
       open
       onClose={onClose}
       size="lg"
-      title="Allow a member to move an app in"
-      description="A member who holds Move apps in on the project can then plan this one move, and only this one: the application, the environment's name and its tier are fixed here."
+      title="Let someone else move an app in"
+      description="Any member with the Move apps in permission on the project can then make this one move, once, within 30 days."
       data-testid="import-allowance-dialog"
       footer={
         <>
