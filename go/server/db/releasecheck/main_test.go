@@ -294,6 +294,7 @@ func TestPreviousIsTheLastRelease(t *testing.T) {
 		}
 		return write("release-"+previous+".json", fmt.Sprintf(`{"schemaVersion": 2, "compatibleFrom": 1, "rollbackSafe": %t, "previous": %s, "reversibleTo": %q, "endsRollbackWindow": false}`, previous != "", prev, release.LastTypeScriptRelease))
 	}
+	none := write("withdrawn.json", "[]")
 	for _, c := range []struct {
 		previous, tags string
 		ok             bool
@@ -308,7 +309,7 @@ func TestPreviousIsTheLastRelease(t *testing.T) {
 		{"", "v0.22.4\nv0.23.0\n", true, ""},
 		{"", "v0.23.0\nv0.50.0-rc.1\n", false, "v0.50.0-rc.1"},
 	} {
-		code, out, errs := runIt(t, "previous", "--tags", write("tags", c.tags), "--declaration", decl(c.previous))
+		code, out, errs := runIt(t, "previous", "--tags", write("tags", c.tags), "--declaration", decl(c.previous), "--withdrawn", none)
 		if c.ok != (code == exitOK) || !c.ok && !strings.Contains(errs, ": "+c.newest) {
 			t.Errorf("previous %q, tags %q: %d %q %q", c.previous, c.tags, code, out, errs)
 		}
