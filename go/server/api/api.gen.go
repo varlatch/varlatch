@@ -6416,7 +6416,9 @@ type IdentityOrgRole string
 
 // ImportAllowance An admin's allowance for a member to move one Coolify application into a new root environment of one Project, once, within 30 days. Never a value, a digest or a Requirement.
 type ImportAllowance struct {
-	ApplicationUuid string `json:"applicationUuid"`
+	// ApplicationName What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known.
+	ApplicationName *string `json:"applicationName,omitempty"`
+	ApplicationUuid string  `json:"applicationUuid"`
 
 	// Audience Who could reveal, use (in runs or through a broker) or sync (manage a Sync Target of) the moved Secrets, as the admin approved it. identities is absent for a reader who is not an Organization admin.
 	Audience struct {
@@ -8358,12 +8360,15 @@ type SyncMove struct {
 	Adoptable int `json:"adoptable"`
 
 	// AllowanceId The import allowance a member planned the move through; null on an admin's move
-	AllowanceId     nullable.Nullable[string] `json:"allowanceId,omitempty"`
-	ApplicationUuid *string                   `json:"applicationUuid,omitempty"`
-	ConnectionId    *string                   `json:"connectionId,omitempty"`
-	CoolifyVersion  *string                   `json:"coolifyVersion,omitempty"`
-	CreatedAt       *time.Time                `json:"createdAt,omitempty"`
-	CreatedBy       *string                   `json:"createdBy,omitempty"`
+	AllowanceId nullable.Nullable[string] `json:"allowanceId,omitempty"`
+
+	// ApplicationName What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known.
+	ApplicationName *string    `json:"applicationName,omitempty"`
+	ApplicationUuid *string    `json:"applicationUuid,omitempty"`
+	ConnectionId    *string    `json:"connectionId,omitempty"`
+	CoolifyVersion  *string    `json:"coolifyVersion,omitempty"`
+	CreatedAt       *time.Time `json:"createdAt,omitempty"`
+	CreatedBy       *string    `json:"createdBy,omitempty"`
 
 	// EnvironmentId The environment the handover created; null before it
 	EnvironmentId   nullable.Nullable[string] `json:"environmentId,omitempty"`
@@ -8466,8 +8471,11 @@ type SyncTarget struct {
 	CreatedAt    time.Time `json:"createdAt"`
 
 	// Destination The canonical destination. A Coolify application Target may hold runtimeOnly and buildOnly (comma-separated env keys, as createSyncTarget describes them): a variable Varlatch creates, or creates again, is sent as runtime-only (is_buildtime false, is_runtime true) or build-only (the reverse); a name in neither gets Coolify's default for a new variable. An update of an existing variable sends no build-time or runtime flag unless buildTime is set, so the variable keeps its own. A Coolify instance that has only the older is_build_time flag is sent that flag alone (on an update, the one the variable has), and still makes a build-time variable available at runtime.
-	Destination    map[string]string         `json:"destination"`
-	DisabledReason nullable.Nullable[string] `json:"disabledReason"`
+	Destination map[string]string `json:"destination"`
+
+	// DestinationName What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known.
+	DestinationName *string                   `json:"destinationName,omitempty"`
+	DisabledReason  nullable.Nullable[string] `json:"disabledReason"`
 
 	// Drained True when no run of this Target can start another request to the destination (ADR-0050): every run has ended or passed its deadline. A request a run had already sent may still reach the platform. Requires capability `sync.pause-wait`; absent from older servers.
 	Drained       *bool                        `json:"drained,omitempty"`
@@ -11877,7 +11885,7 @@ type ServerInterface interface {
 	// CreatePlatformConnection Create a Platform Connection (capability sync.targets): platform type, immutable base identity (GitHub owner, Coolify instance origin), and the Platform Credential — encrypted under the Organization KEK, never displayed again after entry. A Connection alone discloses nothing; disclosure authority lives on the Sync Targets that use it.
 	// (POST /organizations/{org}/platform-connections)
 	CreatePlatformConnection(w http.ResponseWriter, r *http.Request, org Org, params CreatePlatformConnectionParams)
-	// CheckPlatformAccess Read-only access check (ADR-0031, amendment 2026-10-09): does a credential reach the base identity, and the destination when one is named? Either a new credential (platform, baseIdentity, credential) or a Connection's stored one (connectionId), optionally replaced by a candidate credential. Nothing is stored or pushed; the outcome is audited. A completed check answers 200 whatever the platform said.
+	// CheckPlatformAccess Read-only access check (ADR-0031, amendment 2026-10-09): does a credential reach the base identity, and the destination when one is named? Either a new credential (platform, baseIdentity, credential) or a Connection's stored one (connectionId), optionally replaced by a candidate credential. Nothing is pushed, and nothing is stored but, through a Connection, an expiry the platform reports and the name Coolify gives the destination; the outcome is audited. A completed check answers 200 whatever the platform said.
 	// (POST /organizations/{org}/platform-connections/check)
 	CheckPlatformAccess(w http.ResponseWriter, r *http.Request, org Org)
 	// ListPlatformDestinations The destinations a credential can see on its base identity, for the dashboard's pickers (ADR-0031, amendment 2026-10-09): GitHub repositories in the owner, or the applications and services of a Coolify token's team. Read-only, under the access check's rules: a new credential (platform, baseIdentity, credential) or a Connection's stored one (connectionId), optionally replaced by a candidate. Seeing a destination is not permission to write it. Convex, whose base identity is the destination, has nothing to list (422). A listing that could not run still answers 200, with the reason in check.
@@ -32916,8 +32924,11 @@ type GetSyncTarget200JSONResponse struct {
 	CreatedAt    time.Time `json:"createdAt"`
 
 	// Destination The canonical destination. A Coolify application Target may hold runtimeOnly and buildOnly (comma-separated env keys, as createSyncTarget describes them): a variable Varlatch creates, or creates again, is sent as runtime-only (is_buildtime false, is_runtime true) or build-only (the reverse); a name in neither gets Coolify's default for a new variable. An update of an existing variable sends no build-time or runtime flag unless buildTime is set, so the variable keeps its own. A Coolify instance that has only the older is_build_time flag is sent that flag alone (on an update, the one the variable has), and still makes a build-time variable available at runtime.
-	Destination    map[string]string         `json:"destination"`
-	DisabledReason nullable.Nullable[string] `json:"disabledReason"`
+	Destination map[string]string `json:"destination"`
+
+	// DestinationName What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known.
+	DestinationName *string                   `json:"destinationName,omitempty"`
+	DisabledReason  nullable.Nullable[string] `json:"disabledReason"`
 
 	// Drained True when no run of this Target can start another request to the destination (ADR-0050): every run has ended or passed its deadline. A request a run had already sent may still reach the platform. Requires capability `sync.pause-wait`; absent from older servers.
 	Drained       *bool                        `json:"drained,omitempty"`
@@ -36642,7 +36653,7 @@ type StrictServerInterface interface {
 	// CreatePlatformConnection Create a Platform Connection (capability sync.targets): platform type, immutable base identity (GitHub owner, Coolify instance origin), and the Platform Credential — encrypted under the Organization KEK, never displayed again after entry. A Connection alone discloses nothing; disclosure authority lives on the Sync Targets that use it.
 	// (POST /organizations/{org}/platform-connections)
 	CreatePlatformConnection(ctx context.Context, request CreatePlatformConnectionRequestObject) (CreatePlatformConnectionResponseObject, error)
-	// CheckPlatformAccess Read-only access check (ADR-0031, amendment 2026-10-09): does a credential reach the base identity, and the destination when one is named? Either a new credential (platform, baseIdentity, credential) or a Connection's stored one (connectionId), optionally replaced by a candidate credential. Nothing is stored or pushed; the outcome is audited. A completed check answers 200 whatever the platform said.
+	// CheckPlatformAccess Read-only access check (ADR-0031, amendment 2026-10-09): does a credential reach the base identity, and the destination when one is named? Either a new credential (platform, baseIdentity, credential) or a Connection's stored one (connectionId), optionally replaced by a candidate credential. Nothing is pushed, and nothing is stored but, through a Connection, an expiry the platform reports and the name Coolify gives the destination; the outcome is audited. A completed check answers 200 whatever the platform said.
 	// (POST /organizations/{org}/platform-connections/check)
 	CheckPlatformAccess(ctx context.Context, request CheckPlatformAccessRequestObject) (CheckPlatformAccessResponseObject, error)
 	// ListPlatformDestinations The destinations a credential can see on its base identity, for the dashboard's pickers (ADR-0031, amendment 2026-10-09): GitHub repositories in the owner, or the applications and services of a Coolify token's team. Read-only, under the access check's rules: a new credential (platform, baseIdentity, credential) or a Connection's stored one (connectionId), optionally replaced by a candidate. Seeing a destination is not permission to write it. Convex, whose base identity is the destination, has nothing to list (422). A listing that could not run still answers 200, with the reason in check.

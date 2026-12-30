@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import type React from "react";
 import { Link } from "react-router-dom";
-import { Ellipsis, Eye, History, Plus, RefreshCw, RotateCcw, Trash2, Undo2 } from "lucide-react";
+import { Ellipsis, Eye, History, RefreshCw, RotateCcw, Trash2, Undo2 } from "lucide-react";
 import type { Environment } from "@varlatch/protocol";
 import { CopyButton } from "../../components/CodeBlock";
 import { Menu, type MenuItem } from "../../components/Select";
-import { Skeleton, cn } from "../../components/ui";
+import { Button, Skeleton, cn } from "../../components/ui";
 import { connectionLabel } from "../oauth/model";
 import { CodeValue, ConnectionValue, DraftMarker, RefHint, RotatingMarker, SecretMask } from "../values/bits";
 import { ValueEditor, type CommitHow } from "../values/ValueEditor";
@@ -37,10 +37,13 @@ export type CellActions = {
 
 /**
  * One grid cell: state, value or mask, draft marker, and on hover the small
- * copy / history / more buttons. Editing happens in place.
+ * copy / history / more buttons. Editing happens in place. Stacked (on a
+ * phone, where nothing hovers), its buttons are always there, the one most
+ * wanted as a word.
  */
 export function ValuesGridCell({
   name,
+  stacked = false,
   env,
   pos,
   server,
@@ -63,6 +66,7 @@ export function ValuesGridCell({
   actions,
 }: {
   name: string;
+  stacked?: boolean;
   env: Environment;
   pos: string;
   server: ServerItem | undefined;
@@ -158,11 +162,11 @@ export function ValuesGridCell({
           )
         ) : withheld && tailnetOnly ? (
           <span className="text-[12.5px] text-muted" title={TAILNET_ONLY_GUIDANCE}>
-            set · tailnet only
+            Set
           </span>
         ) : withheld ? (
           <span className="text-[12.5px] text-muted" title="Set; your access shows that it exists, not its value">
-            set · value hidden
+            Set, hidden from you
           </span>
         ) : server.rawValue !== undefined ? (
           <>
@@ -181,36 +185,39 @@ export function ValuesGridCell({
     );
   } else if (state === "covered_by_default") {
     content = (
-      <span className="truncate font-mono text-[13px] italic text-muted" title="Not set here; the contract default applies">
-        default {contract?.defaultValue}
+      <span className="block truncate font-mono text-[13px] text-muted" title="Not set here, so the contract's default applies">
+        <span className="text-fg/90">{contract?.defaultValue === "" ? "(empty)" : contract?.defaultValue}</span>{" "}
+        <span className="font-sans text-[12.5px]">default</span>
       </span>
     );
   } else if (state === "missing_required") {
-    content = (
-      <span className="-mx-1.5 flex items-center justify-between gap-2 rounded-md border border-dashed border-deny/60 bg-deny/[0.05] py-1 pl-2.5 pr-1">
-        <span className="truncate text-[12.5px] font-medium text-deny">missing · required</span>
-        {canWrite && (
-          <button
-            type="button"
-            data-testid={`set-${env.name}-${name}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              actions.edit();
-            }}
-            className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-bd bg-raised px-2 text-xs font-medium text-fg hover:border-bd-strong hover:bg-hover"
-          >
-            <Plus size={12} /> Set
-          </button>
-        )}
-      </span>
+    content = canWrite ? (
+      <Button
+        size="sm"
+        data-testid={`set-${env.name}-${name}`}
+        aria-label={`Add a value for ${name} in ${env.name}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          actions.edit();
+        }}
+      >
+        Add value
+      </Button>
+    ) : (
+      <span className="text-[12.5px] font-medium text-deny">Missing</span>
     );
   } else {
-    content = <span className="text-muted">—</span>;
+    content = (
+      <span className="text-[12.5px] text-muted">{contract?.required.selector ? "Not needed" : "Not set"}</span>
+    );
   }
 
+  const missing = state === "missing_required" && !draft;
+  const canShow = canReveal && sensitive && Boolean(server) && !server?.totp && !server?.oauth && !disclosed && !draft && !tailnetOnly;
+  const word = canShow ? "Show" : state === "unset_optional" && !draft ? "Add" : "Change";
   const menu: MenuItem[] = [];
   if (editable) menu.push({ label: sensitive && server ? "Overwrite…" : "Edit", onSelect: actions.edit, hint: "E" });
-  if (canReveal && sensitive && server && !server.totp && !server.oauth && !disclosed && !draft && !tailnetOnly) {
+  if (canShow) {
     menu.push({ label: "Show", icon: <Eye size={14} />, hint: "audited", onSelect: actions.reveal });
   }
   if (sensitive && disclosed) menu.push({ label: "Hide again", icon: <Eye size={14} />, onSelect: actions.hide });
@@ -246,7 +253,9 @@ export function ValuesGridCell({
         if (editable && !editing) actions.edit();
       }}
       className={cn(
-        "group relative h-[52px] border-b border-l border-bd px-4 align-middle outline-none transition-colors",
+        "group relative outline-none transition-colors",
+        stacked ? "flex min-h-12 items-center gap-2 px-4 pb-2.5 pt-0.5" : "h-[52px] border-b border-l border-bd px-4 align-middle",
+        missing && !editing && !loading && !unavailable && !stacked && "bg-deny/[0.07]",
         editable && !editing && "cursor-text",
         active && !editing && "bg-hover/70 shadow-[inset_0_0_0_1.5px_var(--accent)]",
         conflict && "shadow-[inset_0_0_0_1.5px_var(--deny)]",
@@ -255,14 +264,20 @@ export function ValuesGridCell({
         kind === "deleted" && "bg-deny/[0.04]",
       )}
     >
-      {content}
-      {!editing && !loading && !(state === "missing_required" && !draft) && (
+      {stacked ? <div className="min-w-0 flex-1 [&_.truncate]:whitespace-normal [&_.truncate]:break-all">{content}</div> : content}
+      {!editing && !loading && !missing && (
         <span
           className={cn(
-            "absolute right-1.5 top-1/2 hidden -translate-y-1/2 items-center gap-0.5 rounded-md border border-bd bg-raised p-0.5 shadow-sm",
-            "group-hover:flex group-focus-within:flex",
+            stacked
+              ? "flex shrink-0 items-center gap-0.5"
+              : "absolute right-1.5 top-1/2 hidden -translate-y-1/2 items-center gap-0.5 rounded-md border border-bd bg-raised p-0.5 shadow-sm group-hover:flex group-focus-within:flex",
           )}
         >
+          {stacked && (canShow || editable) && (
+            <Button size="sm" className="mr-1" aria-label={`${word} ${name}`} onClick={canShow ? actions.reveal : actions.edit}>
+              {word}
+            </Button>
+          )}
           {copyValue !== undefined && copyValue !== null && <CopyButton value={copyValue} label={`Copy ${name}`} />}
           {draft && (
             <button

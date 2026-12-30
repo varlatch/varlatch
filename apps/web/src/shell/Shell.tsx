@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import type { Organization } from "@varlatch/protocol";
 import { useSession } from "../lib/session";
+import { PHONE, useMedia } from "../lib/useMedia";
 import { useMembershipWatcher } from "../lib/membership";
 import { useRoleView } from "./roleView";
 import { ViewApiContext, ViewScopeContext } from "../lib/orgView";
@@ -79,18 +80,6 @@ const NAV = [
 ] as const;
 
 const NARROW = "(max-width: 1023px)";
-const PHONE = "(max-width: 639px)";
-
-function useMedia(query: string): boolean {
-  const [narrow, setNarrow] = useState(() => matchMedia(query).matches);
-  useEffect(() => {
-    const mq = matchMedia(query);
-    const on = () => setNarrow(mq.matches);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, [query]);
-  return narrow;
-}
 
 export function Shell() {
   useMembershipWatcher();

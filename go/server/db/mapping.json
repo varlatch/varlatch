@@ -1708,7 +1708,8 @@
       "notification_url_challenges": "The one-use passkey challenges of setting or changing a person's notification URL, five minutes each: Go only, schema version 17.",
       "renewal_enrollments": "Remote renewal enrollments (ADR-0074): a machine's proposed key for one CLI credential, confirmed by its person with a trusted passkey: Go only, schema version 18, its ML-DSA-65 key from version 20, its machine name from version 22.",
       "renewal_requests": "Remote renewal requests (ADR-0074): a credential's request for a new credential of its chain, decided by its person with a trusted passkey: Go only, schema version 18.",
-      "renewal_challenges": "One-use passkey challenges for confirming a remote renewal enrollment or approving a request (ADR-0074), five minutes each: Go only, schema version 18."
+      "renewal_challenges": "One-use passkey challenges for confirming a remote renewal enrollment or approving a request (ADR-0074), five minutes each: Go only, schema version 18.",
+      "sync_destination_names": "What a platform last called a sync destination, by Organization, for display only: Go only, schema version 23."
     },
     "columns": {
       "webhooks.url_envelope": "The webhook's URL sealed under the Organization KEK (envelope purpose webhook-url): Go only, schema version 9. url keeps the plaintext in this release, and PostgreSQL's url is what goes back.",

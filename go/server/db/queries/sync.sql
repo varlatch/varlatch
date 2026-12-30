@@ -650,3 +650,20 @@ ORDER BY a.expires_at, a.id LIMIT @page_size;
 
 -- name: DeleteImportAllowance :exec
 DELETE FROM sync_import_allowances WHERE id = @id;
+
+-- Destination names (schema version 23).
+
+-- name: RememberDestinationNames :exec
+-- names is a JSON object: canonical destination to what the platform calls
+-- it now.
+INSERT INTO sync_destination_names (organization_id, canonical_destination, name, seen_at)
+SELECT sqlc.arg(organization_id), n.key, n.value, sqlc.arg(now) FROM json_each(sqlc.arg(names)) n WHERE true
+ON CONFLICT (organization_id, canonical_destination) DO UPDATE SET name = excluded.name, seen_at = excluded.seen_at;
+
+-- name: ForgetDestinationNames :exec
+DELETE FROM sync_destination_names
+WHERE organization_id = sqlc.arg(organization_id) AND canonical_destination IN (SELECT value FROM json_each(sqlc.arg(destinations)));
+
+-- name: DestinationNames :many
+SELECT canonical_destination, name FROM sync_destination_names
+WHERE organization_id = sqlc.arg(organization_id) AND canonical_destination IN (SELECT value FROM json_each(sqlc.arg(destinations)));

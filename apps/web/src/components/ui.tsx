@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React from "react";
-import { Info, Loader2 } from "lucide-react";
+import { ChevronRight, Info, Loader2 } from "lucide-react";
 import type { Tier } from "@varlatch/protocol";
 
 /**
@@ -66,6 +66,46 @@ export function Button({
       {loading ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : icon}
       {children}
     </button>
+  );
+}
+
+/** Something few people need, one click away: closed until asked for, open while something in it needs a look. */
+export function Fold({
+  title,
+  open,
+  startOpen = false,
+  children,
+  className,
+  "data-testid": testId,
+}: {
+  title: React.ReactNode;
+  /** Something inside needs a look: open, and left open afterwards (it never closes under someone typing). */
+  open?: boolean | undefined;
+  /** Something inside is set: shown at first, and may be closed. */
+  startOpen?: boolean | undefined;
+  children: React.ReactNode;
+  className?: string;
+  "data-testid"?: string;
+}) {
+  const [asked, setAsked] = React.useState(startOpen || Boolean(open));
+  React.useEffect(() => {
+    if (open) setAsked(true);
+  }, [open]);
+  const shown = asked || Boolean(open);
+  return (
+    <details open={shown} className={cn("group rounded-lg border border-bd", className)} data-testid={testId}>
+      <summary
+        className="flex cursor-pointer select-none list-none items-center gap-2 px-3.5 py-2.5 text-[13px] font-medium text-muted hover:text-fg [&::-webkit-details-marker]:hidden"
+        onClick={(e) => {
+          e.preventDefault();
+          if (!open) setAsked((v) => !v);
+        }}
+      >
+        <ChevronRight size={14} className={cn("transition-transform", shown && "rotate-90")} aria-hidden="true" />
+        {title}
+      </summary>
+      <div className="border-t border-bd p-4">{children}</div>
+    </details>
   );
 }
 
@@ -619,7 +659,7 @@ export function InfoTip({ text, className }: { text: string; className?: string 
       </span>
       <span
         role="tooltip"
-        className="pointer-events-none absolute left-1/2 top-full z-40 mt-1.5 w-64 -translate-x-1/2 rounded-lg border border-bd bg-raised px-3 py-2 text-xs font-normal normal-case leading-relaxed text-fg opacity-0 shadow-pop transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+        className="pointer-events-none absolute left-1/2 top-full z-40 mt-1.5 w-64 -translate-x-1/2 rounded-lg border border-bd bg-raised px-3 py-2 text-xs font-normal normal-case leading-relaxed text-fg shadow-pop hidden group-focus-within:block group-hover:block"
       >
         {text}
       </span>

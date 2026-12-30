@@ -118,12 +118,12 @@ describe("destinations and mappings", () => {
 
   it("summarizes mappings", () => {
     expect(mappingSummary(target({ mapping: { kind: "wildcard", exclude: ["CONVEX_*"] } }))).toMatchObject({
-      label: "All items except",
+      label: "Everything except",
       excluded: ["CONVEX_*"],
     });
     expect(
       mappingSummary(target({ mapping: { kind: "explicit", items: [{ name: "A", secretAffirmed: false }, { name: "B", rename: "C", secretAffirmed: false }] } })),
-    ).toEqual({ label: "Explicit list · 2 items", renames: 1 });
+    ).toEqual({ label: "2 picked values", renames: 1 });
   });
 });
 
@@ -141,7 +141,7 @@ describe("connectionHealth", () => {
 
   it("counts failed targets only", () => {
     expect(connectionHealth([target({ lastResult: "converged" }), target({ failureCount: 1, lastResult: "TypeError: fetch failed" })]).label).toBe(
-      "1 target failing",
+      "1 integration failing",
     );
   });
 
@@ -172,7 +172,7 @@ describe("connectionHealth", () => {
 describe("a destination this installation refuses (ADR-0057)", () => {
   it("says so on the Target, with the policy's wording, without counting a failure or offering a fix", () => {
     const s = targetStatus(target({ lastResult: "outbound_refused: private_address", needsSync: true }));
-    expect(s).toMatchObject({ tone: "warn", label: "Destination refused", detail: "waiting for the host operator" });
+    expect(s).toMatchObject({ tone: "warn", label: "Address blocked", detail: "by this server's settings" });
     expect(s.error).toContain("This address is on a private network");
     expect(s.error).toContain("outbound_allow in varlatchd.conf");
     expect(s.error).not.toContain("VARLATCH_OUTBOUND_ALLOW");
@@ -198,11 +198,11 @@ describe("a destination this installation refuses (ADR-0057)", () => {
 
   it("marks the Connection, with the wording", () => {
     const h = connectionHealth([target({ lastResult: "converged" }), target({ lastResult: "outbound_refused: private_address" })]);
-    expect(h).toMatchObject({ tone: "warn", label: "Refused by this installation", credentialRejected: false });
+    expect(h).toMatchObject({ tone: "warn", label: "Blocked by this server", credentialRejected: false });
     expect(h.refusal).toContain("This address is on a private network");
     // A paused Target keeps its label; its recorded refusal is shown next to it.
     const paused = connectionHealth([target({ state: "paused", lastResult: "outbound_refused: private_address" })]);
-    expect(paused).toMatchObject({ label: "All targets paused" });
+    expect(paused).toMatchObject({ label: "All paused" });
     expect(paused.refusal).toContain("private network");
     expect(paused.refusalInLabel).toBeFalsy();
   });
@@ -211,16 +211,16 @@ describe("a destination this installation refuses (ADR-0057)", () => {
     const unused = connectionHealth([], "host_only_address");
     expect(unused).toMatchObject({ tone: "muted", label: "Not used yet" });
     expect(unused.refusal).toContain("loopback or link-local");
-    expect(connectionHealth([target({ state: "paused" })], "private_address")).toMatchObject({ label: "All targets paused" });
+    expect(connectionHealth([target({ state: "paused" })], "private_address")).toMatchObject({ label: "All paused" });
     expect(connectionHealth([target({ state: "paused" })], "private_address").refusal).toContain("private network");
     // A Target that has not run since the refusal began still shows it.
     expect(connectionHealth([target({ lastResult: "converged" })], "private_address")).toMatchObject({
       tone: "warn",
-      label: "Refused by this installation",
+      label: "Blocked by this server",
       refusalInLabel: true,
     });
     // Before an older credential error.
-    expect(connectionHealth([target({ failureCount: 2, lastResult: "401 Unauthorized" })], "private_address").label).toBe("Refused by this installation");
+    expect(connectionHealth([target({ failureCount: 2, lastResult: "401 Unauthorized" })], "private_address").label).toBe("Blocked by this server");
     expect(connectionHealth([target({ lastResult: "converged" })], null).label).toBe("Healthy");
   });
 
@@ -234,7 +234,7 @@ describe("a destination this installation refuses (ADR-0057)", () => {
       target({ state: "paused", lastResult: "outbound_refused: scheme" }),
       target({ failureCount: 1, lastResult: "TypeError: fetch failed" }),
     ]);
-    expect(failing.label).toBe("1 target failing");
+    expect(failing.label).toBe("1 integration failing");
     expect(failing.refusal).toContain("Plain http");
   });
 });

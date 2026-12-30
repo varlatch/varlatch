@@ -15,9 +15,10 @@ import type { Environment, Project } from "@varlatch/protocol";
 const fake = vi.hoisted(() => ({
   api: {} as Record<string, ReturnType<typeof vi.fn>>,
   capabilities: [] as string[],
-  toastErrors: [] as { title: string; description?: string }[],
+  toastErrors: [] as { title: string; description?: string; action?: { onClick: () => void } }[],
   toastSuccesses: [] as string[],
   confirmResult: false,
+  phone: false,
 }));
 vi.hoisted(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -31,8 +32,8 @@ vi.hoisted(() => {
     removeEventListener: () => {},
     scrollTo: () => {},
   });
-  vi.stubGlobal("matchMedia", () => ({
-    matches: true,
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("max-width") ? fake.phone : true,
     addEventListener: () => {},
     removeEventListener: () => {},
   }));
@@ -78,7 +79,7 @@ vi.mock("../src/shell/Shell", () => ({
 vi.mock("../src/components/Toast", () => ({
   useToast: () => ({
     success: (title: string) => fake.toastSuccesses.push(title),
-    error: (title: string, opts?: { description?: string }) => fake.toastErrors.push({ title, description: opts?.description }),
+    error: (title: string, opts?: { description?: string; action?: { onClick: () => void } }) => fake.toastErrors.push({ title, ...opts }),
     info: () => {},
     undo: () => {},
   }),
@@ -196,7 +197,7 @@ async function mount(element: React.ReactElement, initialEntries = ["/o/acme/pro
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={initialEntries}>{element}</MemoryRouter>
       </QueryClientProvider>,
-      { createNodeMock: () => ({ querySelector: () => null, focus: () => {} }) },
+      { createNodeMock: () => ({ querySelector: () => null, focus: () => {}, select: () => {}, style: { height: "" }, scrollHeight: 32 }) },
     );
   });
   await flush(4);
@@ -213,7 +214,26 @@ function viewerPerms() {
   }));
 }
 
+const adminPerms = () =>
+  vi.fn(async () => ({
+    organizationId: "org_a",
+    role: "admin" as const,
+    actions: ["organization.read", "project.read", "identity.read", "policy.read", "policy.manage"],
+  }));
+
+function WithProjectContext({ project = PROJECT, children }: { project?: Project; children: React.ReactNode }) {
+  const context: ProjectContext = { org: "acme", project, environments: [DEV_ENV, PROD_ENV] };
+  return (
+    <Routes>
+      <Route path="/o/:org/p/:project/*" element={<Outlet context={context} />}>
+        <Route index element={children} />
+      </Route>
+    </Routes>
+  );
+}
+
 beforeEach(() => {
+  fake.phone = false;
   fake.confirmResult = false;
   fake.toastErrors = [];
   fake.toastSuccesses = [];
@@ -277,8 +297,9 @@ describe("project summary for a viewer", () => {
     expect(all("project-row")).toHaveLength(1);
     const unavailable = all("project-health-unavailable");
     expect(unavailable).toHaveLength(1);
-    expect(text(unavailable[0]!)).toContain("2 items");
-    expect(text(unavailable[0]!)).toContain("health unavailable");
+    expect(text(unavailable[0]!)).toContain("2 settings");
+    expect(text(unavailable[0]!)).toContain("You can't see whether something is missing");
+    expect(all("project-step")).toHaveLength(0);
     expect(all("new-project")).toHaveLength(0);
     expect(all("onboarding")).toHaveLength(0);
     // Env pills report unknown health rather than false valid/missing.
@@ -312,12 +333,12 @@ describe("environment header for a viewer", () => {
     );
     const health = all("environment-health");
     expect(health).toHaveLength(1);
-    expect(text(health[0]!)).toBe("health unavailable");
+    expect(text(health[0]!)).toBe("you can't see what is missing");
     expect(health[0]!.props["data-health"]).toBe("unavailable");
-    expect(health[0]!.props.title).toContain("does not include reading the contract");
+    expect(health[0]!.props.title).toContain("You can't see the contract");
     // Delete stays reachable because environment.manage / project.manage can be granted per resource.
     expect(all("environment-menu")).toHaveLength(1);
-    expect(text(root.root)).toContain("2 items");
+    expect(text(root.root)).toContain("2 settings");
     await act(async () => root.unmount());
 
     // A 500 load failure reports load failure, not missing permission.
@@ -333,9 +354,9 @@ describe("environment header for a viewer", () => {
       ["/o/acme/p/api/e/development"],
     );
     const errHealth = all("environment-health")[0]!;
-    expect(text(errHealth)).toBe("health unavailable");
+    expect(text(errHealth)).toBe("could not check what is missing");
     expect(errHealth.props.title).toContain("could not be loaded");
-    expect(errHealth.props.title).not.toContain("does not include reading");
+    expect(errHealth.props.title).not.toContain("You can't see");
   });
 
   it("shows missing count when the Contract is readable and a required item is absent", async () => {
@@ -370,17 +391,6 @@ describe("environment header for a viewer", () => {
 });
 
 describe("values grid, Contract page and scoped Grants", () => {
-  function WithProjectContext({ project = PROJECT, children }: { project?: Project; children: React.ReactNode }) {
-    const context: ProjectContext = { org: "acme", project, environments: [DEV_ENV, PROD_ENV] };
-    return (
-      <Routes>
-        <Route path="/o/:org/p/:project/*" element={<Outlet context={context} />}>
-          <Route index element={children} />
-        </Route>
-      </Routes>
-    );
-  }
-
   it("shows health unavailable on grid columns and omits the Missing filter while Contract is loading or denied", async () => {
     let resolveContract!: (v: unknown) => void;
     fake.api.getActiveContract = vi.fn(() => new Promise((resolve) => (resolveContract = resolve)));
@@ -391,10 +401,11 @@ describe("values grid, Contract page and scoped Grants", () => {
       </WithProjectContext>,
       ["/o/acme/p/api"],
     );
-    // Values arrived before the Contract response: must show health unavailable, never valid, and omit Missing filter.
-    expect(text(all("column-status-development")[0]!)).toBe("health unavailable");
-    expect(text(all("column-status-production")[0]!)).toBe("health unavailable");
+    // Values arrived before the Contract response: must not say all set, and omit Missing filter.
+    expect(text(all("column-status-development")[0]!)).toBe("Checking…");
+    expect(text(all("column-status-production")[0]!)).toBe("Checking…");
     expect(all("segment-missing")).toHaveLength(0);
+    expect(all("missing-notice")).toHaveLength(0);
 
     // Once the Contract resolves with a missing required item, health and Missing filter appear.
     await act(async () =>
@@ -414,7 +425,7 @@ describe("values grid, Contract page and scoped Grants", () => {
     expect(all("segment-missing")).toHaveLength(1);
     await act(async () => root.unmount());
 
-    // After a 403 denial: health unavailable, withheld values, and no misleading Missing filter.
+    // After a 403 denial: no word on gaps, withheld values, and no misleading Missing filter.
     fake.api.getActiveContract = denyFn();
     await mount(
       <WithProjectContext>
@@ -422,10 +433,11 @@ describe("values grid, Contract page and scoped Grants", () => {
       </WithProjectContext>,
       ["/o/acme/p/api"],
     );
-    expect(text(all("column-status-development")[0]!)).toBe("health unavailable");
-    expect(text(all("column-status-production")[0]!)).toBe("health unavailable");
+    expect(text(all("column-status-development")[0]!)).toBe("You can't see gaps");
+    expect(text(all("column-status-production")[0]!)).toBe("You can't see gaps");
     expect(all("segment-missing")).toHaveLength(0);
-    expect(text(root.root)).toContain("set · value hidden");
+    expect(all("missing-notice")).toHaveLength(0);
+    expect(text(root.root)).toContain("Set, hidden from you");
     expect(text(root.root)).not.toContain("Nothing is missing");
   });
 
@@ -827,12 +839,6 @@ describe("review round 2", () => {
   };
   const byProp = (id: string) => root.root.find((n) => n.props["data-testid"] === id);
   const failed = () => new VarlatchApiError(500, { code: "INTERNAL_ERROR", message: "boom", requestId: "req_9" });
-  const adminPerms = () =>
-    vi.fn(async () => ({
-      organizationId: "org_a",
-      role: "admin" as const,
-      actions: ["organization.read", "project.read", "identity.read", "policy.read", "policy.manage"],
-    }));
 
   it("keeps creation for a policy manager without policy.read, and gates only the lists", async () => {
     fake.api.myOrganizationPermissions = vi.fn(async () => ({
@@ -1029,9 +1035,9 @@ describe("review round 2", () => {
     const pills = () => root.root.findAll((n) => typeof n.type === "string" && n.props["data-env"] !== undefined);
     expect(pills().map((p) => p.props["data-health"])).not.toContain("unknown");
 
-    for (const [error, title] of [
-      [denied(), "Your access does not include reading the contract"],
-      [failed(), "The contract could not be loaded"],
+    for (const [error, says] of [
+      [denied(), "You can't see whether something is missing."],
+      [failed(), "Could not check what is missing."],
     ] as const) {
       fake.api.getActiveContract = vi.fn(async () => {
         throw error;
@@ -1040,9 +1046,384 @@ describe("review round 2", () => {
       await settle();
       const unavailable = all("project-health-unavailable");
       expect(unavailable).toHaveLength(1);
-      expect(unavailable[0]!.props.title).toContain(title);
+      expect(text(unavailable[0]!)).toContain(says);
       expect(pills().map((p) => p.props["data-health"])).toEqual(["unknown", "unknown"]);
     }
+  });
+});
+
+describe("filling in what is missing", () => {
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+  };
+  const required = (name: string, required: unknown = { kind: "always" }) => ({ name, type: "string", sensitive: false, required });
+  const grid = async () => {
+    fake.api.getActiveContract = vi.fn(async () => ({
+      id: "rev_1",
+      semanticsVersion: 3,
+      contract: { items: [required("LOG_LEVEL"), required("A_NEW"), required("PROD_ONLY", { kind: "selector", selector: { kind: "tier", tier: "production" } })] },
+    }));
+    await mount(
+      <WithProjectContext>
+        <ValuesGrid />
+      </WithProjectContext>,
+      ["/o/acme/p/api"],
+    );
+    await settle();
+  };
+  const cells = () => root.root.findAll((n) => n.type === "td" && typeof n.props["data-cell"] === "string").map((n) => n.props["data-cell"] as string);
+  const editors = () => root.root.findAll((n) => (n.type === "input" || n.type === "textarea") && String(n.props["aria-label"]).includes(" in "));
+
+  it("says how many are missing where, and opens the first one", async () => {
+    fake.api.myOrganizationPermissions = adminPerms();
+    await grid();
+    expect(text(all("missing-notice")[0]!)).toContain("3 values are missing");
+    expect(text(all("missing-notice")[0]!)).toContain("1 in development and 2 in production.");
+    await act(async () => all("fill-missing")[0]!.props.onClick());
+    expect(editors().map((n) => n.props["aria-label"])).toEqual(["A_NEW in development"]);
+    // Only the gaps are left on screen.
+    expect(cells().every((c) => c.startsWith("A_NEW:") || c.startsWith("PROD_ONLY:"))).toBe(true);
+  });
+
+  it("says it to a caller who cannot write, without a button", async () => {
+    fake.capabilities.push("projects.permissions");
+    fake.api.myProjectPermissions = vi.fn(async () => ({
+      projectId: "prj_1",
+      role: "viewer",
+      actions: ["project.read"],
+      environments: [DEV_ENV, PROD_ENV].map((e) => ({ id: e.id, actions: [], conditionalActions: [] })),
+    }));
+    await grid();
+    expect(all("missing-notice")).toHaveLength(1);
+    expect(all("fill-missing")).toHaveLength(0);
+  });
+
+  it("shows one environment at a time on a phone, starting where production has a gap", async () => {
+    fake.phone = true;
+    fake.api.myOrganizationPermissions = adminPerms();
+    await grid();
+    expect(cells().every((c) => c.includes(":production:"))).toBe(true);
+    expect(text(all("missing-notice")[0]!)).toContain("A_NEW, PROD_ONLY");
+    await act(async () => all("pick-development")[0]!.props.onClick());
+    expect(cells().every((c) => c.includes(":development:"))).toBe(true);
+    expect(text(all("missing-notice")[0]!)).toContain("1 value is missing");
+    await act(async () => all("fill-missing")[0]!.props.onClick());
+    expect(editors().map((n) => n.props["aria-label"])).toEqual(["A_NEW in development"]);
+  });
+
+  const key = (key: string) => {
+    const table = root.root.find((n) => n.props["data-testid"] === "matrix");
+    return act(async () => table.props.onKeyDown({ key, preventDefault: () => {}, target: { hasAttribute: () => true } }));
+  };
+  const tabbable = () => root.root.findAll((n) => typeof n.type === "string" && n.props["data-pos"] !== undefined && n.props.tabIndex === 0).map((n) => n.props["data-pos"]);
+
+  it("keeps the keyboard in the environment a phone shows", async () => {
+    fake.phone = true;
+    fake.api.myOrganizationPermissions = adminPerms();
+    await grid();
+    await act(async () => all("fill-missing")[0]!.props.onClick());
+    await act(async () => editors()[0]!.props.onKeyDown({ key: "Escape", preventDefault: () => {}, stopPropagation: () => {} }));
+    for (const k of ["ArrowLeft", "ArrowRight", "Home", "End"]) {
+      await key(k);
+      expect(tabbable()).toEqual(["A_NEW:1"]);
+    }
+    await key("Enter");
+    expect(editors().map((n) => n.props["aria-label"])).toEqual(["A_NEW in production"]);
+  });
+
+  it("does not take a value typed for one environment to another", async () => {
+    fake.phone = true;
+    fake.api.myOrganizationPermissions = adminPerms();
+    await grid();
+    await act(async () => all("pick-development")[0]!.props.onClick());
+    const field = (id: string) => root.root.find((n) => n.type === "input" && n.props["data-testid"] === id);
+    const target = () => root.root.find((n) => n.props["data-testid"] === "add-env" && n.props.options).props.value;
+    expect(target()).toBe("development");
+    await act(async () => field("add-value").props.onChange({ target: { value: "dev-secret" } }));
+    await act(async () => all("pick-production")[0]!.props.onClick());
+    expect(target()).toBe("development");
+    // Added there, the next one is for the environment on screen.
+    await act(async () => field("add-name").props.onChange({ target: { value: "DEV_ONLY" } }));
+    const form = root.root.find((n) => n.type === "form" && n.findAll((c) => c.props["data-testid"] === "add-name").length > 0);
+    await act(async () => form.props.onSubmit({ preventDefault: () => {} }));
+    expect(target()).toBe("production");
+  });
+
+  it("does not move a phone to production once somebody has started in development", async () => {
+    fake.phone = true;
+    fake.api.myOrganizationPermissions = adminPerms();
+    const load = fake.api.effectiveConfiguration!;
+    let finish = () => {};
+    const slow = new Promise<void>((resolve) => (finish = resolve));
+    fake.api.effectiveConfiguration = vi.fn(async (...args: unknown[]) => {
+      if (args[2] === "production") await slow;
+      return load(...args);
+    });
+    await grid();
+    const box = root.root.find((n) => n.type === "div" && typeof n.props.onFocus === "function" && String(n.props.className).includes("rounded-xl"));
+    await act(async () => box.props.onFocus());
+    finish();
+    await settle();
+    expect(all("missing-notice")).toHaveLength(1);
+    expect(cells().every((c) => c.includes(":development:"))).toBe(true);
+  });
+
+  it("keeps the field someone types in when its environment fails to reload", async () => {
+    fake.api.myOrganizationPermissions = adminPerms();
+    await grid();
+    await act(async () => all("fill-missing")[0]!.props.onClick());
+    fake.api.effectiveConfiguration = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    await act(async () => client.invalidateQueries());
+    await settle();
+    expect(editors().map((n) => n.props["aria-label"])).toEqual(["A_NEW in development"]);
+  });
+
+  it("counts nothing from an answer that was refused afterwards", async () => {
+    fake.api.myOrganizationPermissions = adminPerms();
+    await grid();
+    expect(all("missing-notice")).toHaveLength(1);
+    fake.api.effectiveConfiguration = denyFn();
+    await act(async () => client.invalidateQueries());
+    await settle();
+    expect(all("missing-notice")).toHaveLength(0);
+    await act(async () => all("segment-missing")[0]!.props.onClick());
+    expect(text(all("matrix")[0]!)).toContain("Could not check everything");
+  });
+});
+
+describe("one environment's missing values", () => {
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+  };
+  const editor = async () => {
+    const context: EnvironmentContext = { org: "acme", project: PROJECT, environments: [DEV_ENV, PROD_ENV], environment: DEV_ENV };
+    await mount(
+      <Routes>
+        <Route path="/o/:org/p/:project/e/:env" element={<Outlet context={context} />}>
+          <Route index element={<EditorPage />} />
+        </Route>
+      </Routes>,
+      ["/o/acme/p/api/e/development"],
+    );
+    await settle();
+  };
+  const needs = () =>
+    vi.fn(async () => ({
+      id: "rev_1",
+      semanticsVersion: 3,
+      contract: {
+        items: [
+          { name: "MAIL_KEY", type: "string", sensitive: true, required: { kind: "always" } },
+          { name: "MAIL_FROM", type: "string", sensitive: false, required: { kind: "always" } },
+        ],
+      },
+    }));
+  const field = (name: string) => root.root.find((n) => n.type === "input" && n.props["data-testid"] === `gap-${name}`);
+  const fields = () => root.root.findAll((n) => n.type === "input" && String(n.props["data-testid"]).startsWith("gap-")).map((n) => n.props["data-testid"]);
+  const listed = () => root.root.findAll((n) => typeof n.type === "string" && n.props["data-row"] !== undefined).map((n) => n.props["data-row"]);
+  beforeEach(() => {
+    fake.api.myOrganizationPermissions = adminPerms();
+    fake.api.getActiveContract = needs();
+  });
+
+  it("has a field for each, which stays where it is until it is saved", async () => {
+    await editor();
+    expect(text(all("missing-values")[0]!)).toContain("2 values are missing");
+    expect(fields()).toEqual(["gap-MAIL_FROM", "gap-MAIL_KEY"]);
+    expect(listed()).toEqual(["DATABASE_URL", "LOG_LEVEL"]);
+    await act(async () => field("MAIL_KEY").props.onChange({ target: { value: "k1" } }));
+    expect(text(root.root)).toContain("1 unsaved change");
+    expect(text(all("missing-values")[0]!)).toContain("1 value is missing");
+    expect(fields()).toEqual(["gap-MAIL_FROM", "gap-MAIL_KEY"]);
+    expect(listed()).not.toContain("MAIL_KEY");
+    // Emptied again: nothing to save, and still missing.
+    await act(async () => field("MAIL_KEY").props.onChange({ target: { value: "" } }));
+    expect(text(root.root)).not.toContain("unsaved change");
+    expect(text(all("missing-values")[0]!)).toContain("2 values are missing");
+  });
+
+  it("keeps what is being typed when someone else sets it, and when a reload fails", async () => {
+    await editor();
+    await act(async () => field("MAIL_KEY").props.onChange({ target: { value: "half" } }));
+    const load = fake.api.effectiveConfiguration!;
+    fake.api.effectiveConfiguration = vi.fn(async (...args: unknown[]) => {
+      const answer = await load(...args);
+      return { ...answer, items: [...answer.items, { name: "MAIL_KEY", sensitive: true, source: "self", versionId: "ver_9", value: null }] };
+    });
+    await act(async () => client.invalidateQueries());
+    await settle();
+    expect(field("MAIL_KEY").props.value).toBe("half");
+    expect(text(all("missing-values")[0]!)).toContain("Someone else has set it by now.");
+    // Emptied to type it again: still the same field.
+    await act(async () => field("MAIL_KEY").props.onChange({ target: { value: "" } }));
+    await act(async () => field("MAIL_KEY").props.onChange({ target: { value: "half" } }));
+    fake.api.effectiveConfiguration = denyFn();
+    await act(async () => client.invalidateQueries());
+    await settle();
+    expect(field("MAIL_KEY").props.value).toBe("half");
+    // Nothing older is listed as if it were current, and the other one is not called filled in.
+    expect(listed()).toEqual([]);
+    expect(text(all("missing-values")[0]!)).toContain("Could not check what else is missing");
+  });
+
+  const paste = async (name: string, pasted: string) => {
+    const preventDefault = vi.fn();
+    const props = field(name).props;
+    await act(async () => props.onPaste({ preventDefault, currentTarget: { selectionStart: 0, selectionEnd: 0 }, clipboardData: { getData: () => pasted } }));
+    return preventDefault.mock.calls.length > 0;
+  };
+
+  it("never takes lines of a .env file for a value", async () => {
+    await editor();
+    // Its own line: only what follows the name.
+    expect(await paste("MAIL_KEY", "# Mail\nMAIL_KEY=abc123\n")).toBe(true);
+    expect(field("MAIL_KEY").props.value).toBe("abc123");
+    // One line cannot be read: nothing is pasted, and it says so.
+    expect(await paste("MAIL_FROM", "OTHER=1\nlower=2\n")).toBe(true);
+    expect(field("MAIL_FROM").props.value).toBe("");
+    expect(fake.toastErrors[0]!.title).toBe("Nothing was pasted");
+    // A credentials file that looks like one is a value when the person says so.
+    await act(async () => fake.toastErrors[0]!.action!.onClick());
+    expect(text(all("missing-values")[0]!)).toContain("2 lines pasted");
+    await act(async () => all("gap-clear-MAIL_FROM")[0]!.props.onClick());
+    // Another setting's line opens the import preview.
+    expect(await paste("MAIL_FROM", "OTHER=1\n# end")).toBe(true);
+    expect(field("MAIL_FROM").props.value).toBe("");
+    // One line is the browser's to paste.
+    expect(await paste("MAIL_FROM", "me@example.com\n")).toBe(false);
+  });
+
+  it("keeps the line breaks of a pasted key", async () => {
+    await editor();
+    const pem = "-----BEGIN KEY-----\nMIIBabc\nQw==\n-----END KEY-----\n";
+    expect(await paste("MAIL_FROM", pem)).toBe(true);
+    expect(text(all("missing-values")[0]!)).toContain("4 lines pasted");
+    // In the list, while filtering, with every line of it.
+    await act(async () => root.root.find((n) => n.type === "input" && n.props["data-testid"] === "values-filter").props.onChange({ target: { value: "MAIL_FROM" } }));
+    const row = root.root.find((n) => n.props["data-row"] === "MAIL_FROM" && typeof n.type === "string");
+    expect(row.findAll((n) => n.props.title === pem).length).toBeGreaterThan(0);
+  });
+
+  it("opens the editor of one from its panel", async () => {
+    await editor();
+    await act(async () => root.unmount());
+    const context: EnvironmentContext = { org: "acme", project: PROJECT, environments: [DEV_ENV, PROD_ENV], environment: DEV_ENV };
+    await mount(
+      <Routes>
+        <Route path="/o/:org/p/:project/e/:env" element={<Outlet context={context} />}>
+          <Route index element={<EditorPage />} />
+        </Route>
+      </Routes>,
+      ["/o/acme/p/api/e/development?item=MAIL_FROM"],
+    );
+    await settle();
+    await act(async () => all("panel-edit")[0]!.props.onClick());
+    expect(root.root.findAll((n) => n.props["aria-label"] === "MAIL_FROM value").length).toBeGreaterThan(0);
+  });
+
+  it("offers a link for someone else only for a secret, and says when one is out", async () => {
+    fake.capabilities.push("values.entry-links");
+    fake.api.listEntryLinks = vi.fn(async () => ({ items: [{ id: "ent_1", item: "MAIL_KEY", status: "pending" }], nextCursor: null }));
+    await editor();
+    expect(all("gap-ask-MAIL_FROM")).toHaveLength(0);
+    expect(text(all("gap-ask-MAIL_KEY")[0]!)).toBe("Ask someone else too");
+    expect(text(all("missing-values")[0]!)).toContain("Waiting for someone to enter it.");
+  });
+
+  it("only names them for a viewer, and says nothing without a current answer", async () => {
+    fake.api.myOrganizationPermissions = viewerPerms();
+    fake.capabilities.push("projects.permissions");
+    fake.api.myProjectPermissions = vi.fn(async () => ({
+      projectId: "prj_1",
+      role: "viewer",
+      actions: ["project.read"],
+      environments: [DEV_ENV, PROD_ENV].map((e) => ({ id: e.id, actions: [], conditionalActions: [] })),
+    }));
+    await editor();
+    expect(text(all("missing-values")[0]!)).toContain("MAIL_FROM, MAIL_KEY");
+    expect(fields()).toEqual([]);
+    fake.api.effectiveConfiguration = denyFn();
+    await act(async () => client.invalidateQueries());
+    await settle();
+    expect(all("missing-values")).toHaveLength(0);
+  });
+});
+
+describe("the environment switch", () => {
+  it("goes to the same tab of the other environment", async () => {
+    const Where = () => <span data-testid="where">{useParams().env}</span>;
+    await mount(
+      <Routes>
+        <Route path="/o/:org/p/:project/e/:env" element={<EnvironmentLayout />}>
+          <Route index element={<span />} />
+          <Route path="activity" element={<Where />} />
+        </Route>
+      </Routes>,
+      ["/o/acme/p/api/e/development/activity"],
+    );
+    expect(text(all("where")[0]!)).toBe("development");
+    await act(async () => all("switch-production")[0]!.props.onClick());
+    await flush(6);
+    expect(text(all("where")[0]!)).toBe("production");
+  });
+});
+
+describe("the projects list", () => {
+  const list = async (presence: Record<string, () => unknown>, contract: boolean | "none" = true) => {
+    fake.api.listProjects = vi.fn(async () => ({
+      items: [{ ...PROJECT, activeContractRevisionId: contract === "none" ? null : "rev_1" }],
+      nextCursor: null,
+    }));
+    fake.api.myOrganizationPermissions = adminPerms();
+    fake.api.getActiveContract = vi.fn(async () => ({
+      id: "rev_1",
+      semanticsVersion: 3,
+      contract: { items: [{ name: "NEEDED", type: "string", sensitive: false, required: { kind: "always" } }] },
+    }));
+    fake.api.effectiveConfiguration = vi.fn(async (_o: string, _p: string, env: string) => presence[env]!());
+    await mount(
+      <Routes>
+        <Route path="/o/:org/projects" element={<ProjectsPage />} />
+      </Routes>,
+      ["/o/acme/projects"],
+    );
+    for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+    const row = all("project-row")[0]!;
+    return { kind: row.props["data-kind"], says: text(row) };
+  };
+  const has = (...names: string[]) => () => ({ items: names.map((name) => ({ name })) });
+  const refuse = () => {
+    throw denied();
+  };
+  const busy = () => {
+    throw new VarlatchApiError(429, "RATE_LIMITED", "Too many requests");
+  };
+
+  it("names an environment it cannot check beside one with a gap", async () => {
+    const { kind, says } = await list({ development: has("OTHER"), production: refuse });
+    expect(kind).toBe("gap");
+    expect(says).toContain("development is missing 1 value.");
+    expect(says).toContain("You can't see what is missing in production.");
+  });
+
+  it("does not blame access for an answer that did not come", async () => {
+    const { kind, says } = await list({ development: busy, production: busy });
+    expect(kind).toBe("unknown");
+    expect(says).toContain("Could not check what is missing.");
+    expect(says).not.toContain("You can't see");
+  });
+
+  it("does not call a project all set when its environments did not load or nothing says what it needs", async () => {
+    expect((await list({ development: has("NEEDED"), production: has("NEEDED") })).kind).toBe("ok");
+    await act(async () => root.unmount());
+    expect((await list({ development: has("A"), production: has("A") }, "none")).kind).toBe("unknown");
+    await act(async () => root.unmount());
+    fake.api.listEnvironments = denyFn();
+    const { kind, says } = await list({});
+    expect(kind).toBe("unknown");
+    expect(says).toContain("could not be loaded");
   });
 });
 

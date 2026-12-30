@@ -7,6 +7,24 @@ fixes.
 
 ## Unreleased
 
+### Upgrading
+
+- **Database schema version 23, rollback-safe** (compatible from 18). It adds a
+  table for the names of Coolify applications and services.
+
+### Added
+
+- **Change what an integration sends.** **Edit** on an integration's card picks
+  other values without making it anew.
+- **Add integration on the project's Integrations tab**, for any of its
+  environments. Integrations that need someone are listed first there.
+- **Names of Coolify applications, in the API and in approvals.** Varlatch keeps what Coolify calls an
+  application or service when it reads it through one of your connections, and
+  gives the name beside the UUID: `destinationName` on an integration,
+  `applicationName` on a move and an import allowance. No extra request is made
+  for it, and an integration that has not been read since the upgrade has no name
+  yet.
+
 ### Changed
 
 - **The contract editor** shows each setting as a sentence, such as "Secret URL,
@@ -20,6 +38,33 @@ fixes.
   pressing Enter by accident no longer confirms it.
 - A default from the contract also shows for optional items, which it already
   applied to.
+- **Projects** says in a sentence what each project is missing, with a button that
+  takes you there, and puts those projects first. From 13 projects on the list is
+  alphabetical and has a filter instead.
+- **A project's Values** says how many values are missing and where, with a button
+  that opens the first one. Environment names show in full, with their state below
+  them, and an empty cell says "Not needed", "Not set" or the default that applies
+  instead of a dash. On a phone it shows one environment at a time.
+- **An environment's page** starts with fields for its missing values, says which
+  secrets you are waiting for from someone else, and has a switch to the project's
+  other shared environments. Show, Change and Add are visible buttons; they used to appear
+  only under the pointer.
+- **A new integration starts with nothing picked.** You choose the values it
+  sends, or **Everything, now and later**. Before, everything was the default.
+- Integrations speak plainer: **Stop sending** instead of Revoke, **Some values
+  not sent** instead of Values held, **Try again** when a push failed. A Coolify
+  application is picked by name; its UUID and the build options fold away.
+- **Moving a Coolify app in reads as one sentence**: how many settings move in
+  and how many stay, then what happens after. The button is **Move it in**, and
+  a plan you do not want is thrown away.
+- **An approval shows only what matters.** Empty lists are left out, something
+  new shows its value alone, and a triangle marks what gives more access.
+- **Add connection** asks how to reach GitHub: with a GitHub App (suggested) or
+  with an access token. The page shows an App only when there is one.
+- A connection whose integration fails links to what is wrong. OAuth connections
+  fold their technical details away once connected.
+- **Approving a move into Varlatch, or an integration's new destination,** shows the
+  application's name before its UUID. The approval of a move also says that an integration keeps sending the values until someone stops it.
 
 ### Fixed
 

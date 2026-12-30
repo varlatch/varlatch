@@ -2798,7 +2798,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read-only access check (ADR-0031, amendment 2026-10-09): does a credential reach the base identity, and the destination when one is named? Either a new credential (platform, baseIdentity, credential) or a Connection's stored one (connectionId), optionally replaced by a candidate credential. Nothing is stored or pushed; the outcome is audited. A completed check answers 200 whatever the platform said. */
+        /** Read-only access check (ADR-0031, amendment 2026-10-09): does a credential reach the base identity, and the destination when one is named? Either a new credential (platform, baseIdentity, credential) or a Connection's stored one (connectionId), optionally replaced by a candidate credential. Nothing is pushed, and nothing is stored but, through a Connection, an expiry the platform reports and the name Coolify gives the destination; the outcome is audited. A completed check answers 200 whatever the platform said. */
         post: operations["checkPlatformAccess"];
         delete?: never;
         options?: never;
@@ -5335,6 +5335,8 @@ export interface components {
             environmentTier?: components["schemas"]["Tier"];
             connectionId?: string;
             applicationUuid?: string;
+            /** @description What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known. */
+            applicationName?: string;
             coolifyVersion?: string;
             /** @description The import allowance a member planned the move through; null on an admin's move */
             allowanceId?: string | null;
@@ -5412,6 +5414,8 @@ export interface components {
             state: "open" | "consumed" | "revoked" | "expired";
             connectionId: string;
             applicationUuid: string;
+            /** @description What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known. */
+            applicationName?: string;
             projectId: string;
             environmentName: string;
             environmentTier: components["schemas"]["Tier"];
@@ -6351,6 +6355,8 @@ export interface components {
             destination: {
                 [key: string]: string;
             };
+            /** @description What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known. */
+            destinationName?: string;
             mapping: components["schemas"]["SyncMapping"];
             removeOrphans: boolean;
             redeploy: boolean;

@@ -145,23 +145,79 @@ const click = (id: string) => act(async () => byTestId(id).props.onClick());
 const type = (id: string, value: string) => act(async () => byTestId(id).props.onChange({ target: { value } }));
 const menuItem = (id: string) => root.root.findAll((n) => Array.isArray(n.props.items)).flatMap((n) => n.props.items as { "data-testid"?: string; onSelect: () => void }[]).find((i) => i["data-testid"] === id)!;
 
+/** The Connections page after Add connection chose the App: the choice is handed on once. */
+function Adding({ done }: { done: () => void }) {
+  const [adding, setAdding] = React.useState(true);
+  return (
+    <GitHubAppPanel
+      org="acme"
+      connections={[]}
+      targets={[]}
+      envs={new Map()}
+      onChanged={() => {}}
+      rotating={false}
+      onRotate={() => {}}
+      onRotateDone={() => {}}
+      adding={adding}
+      onAddingDone={() => {
+        setAdding(false);
+        done();
+      }}
+    />
+  );
+}
+
 describe("the GitHub App panel", () => {
-  it("offers to register or import an App when the Organization has none", async () => {
+  it("shows nothing without an App, until Add connection chooses one: then it creates it, or takes an existing one", async () => {
     fake.api.getGitHubApp = async () => {
       throw notFound();
     };
+    const done = vi.fn();
     await mount(<GitHubAppPanel org="acme" connections={[]} targets={[]} envs={new Map()} onChanged={() => {}} rotating={false} onRotate={() => {}} onRotateDone={() => {}} />);
     await settle();
-    expect(all("github-app-register")).toHaveLength(1);
-    expect(all("github-app-import")).toHaveLength(1);
-    expect(all("github-app-connect")).toHaveLength(0);
+    expect(all("github-app-panel")).toHaveLength(0);
+    expect(all("github-app-continue")).toHaveLength(0);
+    await mount(<Adding done={done} />);
+    await settle();
+    expect(all("github-app-continue")).toHaveLength(1);
+    expect(done).toHaveBeenCalled();
+    await click("github-app-import");
+    expect(all("github-app-continue")).toHaveLength(0);
+    expect(all("github-app-import-submit")).toHaveLength(1);
+  });
+
+  it("says so when the App cannot be loaded, and opens nothing by itself once it can", async () => {
+    let fails = true;
+    fake.api.getGitHubApp = async () => {
+      if (fails) throw new VarlatchApiError(500, { code: "INTERNAL", message: "down", requestId: "r" });
+      return APP;
+    };
+    const done = vi.fn();
+    await mount(<Adding done={done} />);
+    await settle();
+    expect(done).toHaveBeenCalled();
+    expect(fake.toasts.at(-1)).toMatchObject({ kind: "error", title: "Could not load the GitHub App" });
+    fails = false;
+    await click("github-app-reload");
+    await settle();
+    expect(all("github-app-panel")).toHaveLength(1);
+    expect(all("github-app-connect-submit")).toHaveLength(0);
+  });
+
+  it("goes on to choosing an account when Add connection chooses the App there already is", async () => {
+    fake.api.getGitHubApp = async () => APP;
+    fake.api.listGitHubAppInstallations = (async () => ({ check: { status: "ok", where: "connection", message: "ok" }, items: [], truncated: false })) as never;
+    await mount(<Adding done={() => {}} />);
+    await settle();
+    expect(all("github-app-connect-submit")).toHaveLength(1);
+    expect(all("github-app-continue")).toHaveLength(0);
   });
 
   it("shows the App, how many installations are connected, and connects another", async () => {
     fake.api.getGitHubApp = async () => APP;
     await mount(<GitHubAppPanel org="acme" connections={[appConnection]} targets={[]} envs={new Map()} onChanged={() => {}} rotating={false} onRotate={() => {}} onRotateDone={() => {}} />);
     await settle();
-    expect(text(byTestId("github-app-summary"))).toBe("varlatch-acme on acme-gh · 1 installation connected");
+    expect(text(byTestId("github-app-summary"))).toBe("varlatch-acme on acme-gh · 1 account connected");
     expect(all("github-app-connect")).toHaveLength(1);
   });
 
@@ -330,6 +386,16 @@ describe("an open Remove App confirmation", () => {
     await mount(<ConnectInstallationDialog org="acme" app={APP} connections={[]} connectionsKnown={false} onClose={() => {}} onCreated={() => {}} />);
     await settle();
     expect(all("github-app-installations-unchecked")).toHaveLength(1);
+  });
+
+  it("says what to do when every account is connected already, and not while that is unknown", async () => {
+    fake.api.listGitHubAppInstallations = async () => INSTALLATIONS;
+    await mount(<ConnectInstallationDialog org="acme" app={APP} connections={[appConnection]} onClose={() => {}} onCreated={() => {}} />);
+    await settle();
+    expect(all("github-app-all-connected")).toHaveLength(1);
+    await mount(<ConnectInstallationDialog org="acme" app={APP} connections={[appConnection]} connectionsKnown={false} onClose={() => {}} onCreated={() => {}} />);
+    await settle();
+    expect(all("github-app-all-connected")).toEqual([]);
   });
 
   it("says nothing extra when the connections are known", async () => {
@@ -660,6 +726,7 @@ describe("connecting an installation", () => {
     let done = 0;
     await mount(<ConnectInstallationDialog org="acme" app={APP} connections={[appConnection]} onClose={() => {}} onCreated={() => done++} />);
     await settle();
+    expect(all("github-app-all-connected")).toEqual([]);
     expect(byTestId("github-app-installation-169698431").props.disabled).toBe(true);
     expect(byTestId("github-app-installation-3").props.disabled).toBe(true);
     expect(byTestId("github-app-connect-submit").props.disabled).toBe(true);

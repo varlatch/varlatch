@@ -33,8 +33,9 @@ vi.hoisted(() => {
     dispatchEvent: fake.events.dispatchEvent.bind(fake.events),
     scrollTo: () => {},
   });
-  vi.stubGlobal("matchMedia", () => ({
-    matches: true,
+  // A wide window.
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: !query.includes("max-width"),
     addEventListener: () => {},
     removeEventListener: () => {},
   }));
