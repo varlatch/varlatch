@@ -26,6 +26,13 @@ fixes.
 - **Approving a move into Varlatch, or an integration's new destination,** shows the
   application's name before its UUID. The approval of a move also says that an integration keeps sending the values until someone stops it.
 
+### Fixed
+
+- **Discarded changes stay discarded.** Going straight from one environment to
+  another, or from one project to another, with unsaved values asked whether to
+  discard them, and then kept them as unsaved changes of the page you went to.
+  Saving there would have written them to the wrong environment.
+
 ## 0.72.0 (2026-12-30)
 
 A new page, Your machines, shows which of your machines can ask you for more time,
