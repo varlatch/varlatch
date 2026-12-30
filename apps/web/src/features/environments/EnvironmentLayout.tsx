@@ -332,7 +332,8 @@ export function EnvironmentLayout() {
           />
         }
       />
-      <Outlet context={context} />
+      {/* A page per environment: a draft for development must never wait to be saved to production. */}
+      <Outlet key={environment.id} context={context} />
     </>
   );
 }
