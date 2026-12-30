@@ -25,6 +25,10 @@ fixes.
 
 ### Fixed
 
+- **Discarded changes stay discarded.** Going straight from one environment to
+  another, or from one project to another, with unsaved values asked whether to
+  discard them, and then kept them as unsaved changes of the page you went to.
+  Saving there would have written them to the wrong environment.
 - The dashboard no longer says that you lack access when the server only asked
   you to wait (too many requests).
 - An environment without a contract no longer says "valid".
