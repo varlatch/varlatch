@@ -7,10 +7,22 @@ fixes.
 
 ## Unreleased
 
+## 0.73.0 (2026-12-31)
+
+Every page of the dashboard is easier to read: each says in plain words what it
+is for, starts with what needs you, and works on a phone. Going back to 0.72.0
+stays possible.
+
 ### Upgrading
 
 - **Database schema version 23, rollback-safe** (compatible from 18). It adds a
   table for the names of Coolify applications and services.
+- Nothing you have changes: roles, grants, integrations and links to pages stay.
+  Some things have another name or place; they are under **Changed**.
+- **New machine tokens end after 90 days** unless you choose otherwise when you
+  make one in the dashboard. Tokens you already have keep their end.
+- An administrator made before 0.73.0 may still be called "Installation Admin".
+  They can change their name under **Account**, **Profile**.
 
 ### Added
 
