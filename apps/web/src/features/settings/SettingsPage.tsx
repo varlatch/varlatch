@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArrowUpRight, ChevronDown, CircleCheck, Monitor, Moon, Palette, Server, Settings2, ShieldCheck, Sun, TriangleAlert } from "lucide-react";
+import { Archive, ArrowUpRight, ChevronDown, CircleCheck, Monitor, Moon, Palette, Server, Settings2, ShieldCheck, Sun, TriangleAlert, Webhook } from "lucide-react";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
 import { SOURCE_REPOSITORY, sourceUrl } from "../../lib/source";
@@ -19,6 +19,7 @@ import { backupHealth } from "../installation/backupHealth";
 import { ReplicationWarnings } from "../installation/ReplicationCard";
 import { useInstallationBackups } from "../installation/useInstallationBackups";
 import { NewerReleaseDot, RELEASE_TAB_PATH, useInstallationRelease } from "../installation/releaseNotice";
+import { WebhooksSection } from "../audit/WebhooksSection";
 import { OrganizationDeletionCard, deletionKey } from "./OrganizationDeletion";
 import { securityControlsKey } from "../security-controls/SecurityControlsCard";
 
@@ -29,6 +30,7 @@ const SECTIONS = [
   { id: "security", label: "Security controls", icon: ShieldCheck },
   { id: "server", label: "Server", icon: Server },
   { id: "backups", label: "Backups", icon: Archive },
+  { id: "webhooks", label: "Webhooks", icon: Webhook },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "danger", label: "Delete organization", icon: TriangleAlert },
 ] as const;
@@ -43,6 +45,7 @@ export function SettingsPage() {
   const [active, setActive] = useState<string>("general");
   const canDelete = useCapability("organizations.delete");
   const hasControls = useCapability("security.controls");
+  const canManage = useOrganizationPermission(org, "organization.manage") !== "denied";
   const { hash } = useLocation();
 
   // A link to a section (the deletion banner's) scrolls to it once it is there.
@@ -63,10 +66,10 @@ export function SettingsPage() {
     );
     els.forEach((el) => io.observe(el));
     return () => io.disconnect();
-  }, [backupData, canDelete, hasControls]);
+  }, [backupData, canDelete, hasControls, canManage]);
 
   const sections = SECTIONS.filter(
-    (s) => (s.id !== "backups" || backupData) && (s.id !== "danger" || canDelete) && (s.id !== "security" || hasControls),
+    (s) => (s.id !== "backups" || backupData) && (s.id !== "danger" || canDelete) && (s.id !== "security" || hasControls) && (s.id !== "webhooks" || canManage),
   );
 
   return (
@@ -102,6 +105,7 @@ export function SettingsPage() {
           {hasControls && <SecurityLinkCard org={org} />}
           <ServerCard admin={Boolean(backupData)} />
           {backupData && <BackupsSummary data={backupData} showReplication={canShowReplica} />}
+          {canManage && <WebhooksSection org={org} orgId={orgQuery.data?.id} />}
           <AppearanceCard />
           {canDelete && <OrganizationDeletionCard org={org} slug={orgQuery.data?.slug} id={orgQuery.data?.id} />}
         </div>

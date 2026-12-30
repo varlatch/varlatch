@@ -13,7 +13,7 @@ export function EnvironmentActivity() {
       filters={filters}
       onFiltersChange={setFilters}
       scope={{ environmentId: environment.id }}
-      facets={["actor", "decision", "range"]}
+      facets={["actor", "range"]}
       emptyHint="Changes, reads, integrations and denials in this environment show up here."
     />
   );

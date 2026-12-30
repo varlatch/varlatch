@@ -94,7 +94,7 @@ describe("the actor filter", () => {
 
   it("asks the server for actor=varlatch, and for an identity by its ID", () => {
     expect(serverFilters({ ...NO_FILTERS, actor: VARLATCH_ACTOR }, {}, undefined)).toEqual({ actor: "varlatch" });
-    expect(serverFilters({ ...NO_FILTERS, actor: "idn_zoe", decision: "deny" }, {}, undefined)).toEqual({ actorIdentityId: "idn_zoe", decision: "deny" });
+    expect(serverFilters({ ...NO_FILTERS, actor: "idn_zoe", kind: "refused" }, {}, undefined)).toEqual({ actorIdentityId: "idn_zoe", decision: "deny" });
   });
 });
 

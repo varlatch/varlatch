@@ -7727,7 +7727,9 @@ components:
         Only events of this type, such as value.written; a value ending in
         .* is a prefix, so value.* matches value.written and
         value.rotation_started but not values.x (capability audit.filters).
-      schema: { type: string, maxLength: 202, pattern: "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*(\\.\\*)?$" }
+        With capability audit.filters.types, up to 50 of these separated by
+        commas; an event matching any of them is included.
+      schema: { type: string, maxLength: 10149, pattern: "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*(\\.\\*)?(,[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*(\\.\\*)?)*$" }
     auditActorIdentityId:
       name: actorIdentityId
       in: query

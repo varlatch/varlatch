@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import type { AuditCredential, OrgIdentity } from "@varlatch/sdk";
 import { shortId } from "../../lib/identity";
+import { dayLabel } from "../../lib/time";
 import { Avatar, Badge, cn } from "../../components/ui";
 import type { AuditEventLike, EventIcon, Segment } from "./describe";
 
@@ -209,10 +210,10 @@ export function SentenceText({ segments, className }: { segments: Segment[]; cla
 }
 
 export function DecisionBadge({ decision }: { decision: string }) {
-  const tone = decision === "deny" ? "danger" : decision === "allow" ? "accent" : "info";
+  const tone = decision === "deny" ? "danger" : decision === "allow" ? "accent" : "neutral";
   return (
-    <Badge tone={tone} className="font-mono" data-decision={decision}>
-      {decision}
+    <Badge tone={tone} data-decision={decision}>
+      {decision === "deny" ? "Refused" : decision === "allow" ? "Allowed" : "Recorded"}
     </Badge>
   );
 }
@@ -227,6 +228,17 @@ export function sameDelivery(a: AuditEventLike, b: AuditEventLike): boolean {
   const ga = (a.metadata as Record<string, unknown> | undefined)?.generation;
   const gb = (b.metadata as Record<string, unknown> | undefined)?.generation;
   return Boolean(ra.targetId) && ra.targetId === rb.targetId && ga !== undefined && ga === gb;
+}
+
+/** The same kind of event, with the same outcome, by the same actor the same way, on the same day. */
+export function sameAct(a: { event: AuditEventLike; actor: Actor }, b: { event: AuditEventLike; actor: Actor }): boolean {
+  return (
+    a.event.eventType === b.event.eventType &&
+    a.event.decision === b.event.decision &&
+    a.event.actorIdentityId === b.event.actorIdentityId &&
+    a.actor.via === b.actor.via &&
+    dayLabel(a.event.occurredAt) === dayLabel(b.event.occurredAt)
+  );
 }
 
 /** 24-hour clock, like the rest of the log. */

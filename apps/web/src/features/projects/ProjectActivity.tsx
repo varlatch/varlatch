@@ -13,7 +13,7 @@ export function ProjectActivity() {
       filters={filters}
       onFiltersChange={setFilters}
       scope={{ projectId: project.id }}
-      facets={["actor", "decision", "range"]}
+      facets={["actor", "range"]}
       emptyHint="Changes, reads and denials in this project's environments show up here."
     />
   );

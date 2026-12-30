@@ -743,11 +743,12 @@ describe("hidden write actions across Settings, Audit, Access and Connections fo
     expect(all("org-name")).toHaveLength(0);
     expect(all("save-org-name")).toHaveLength(0);
     expect(all("delete-org")).toHaveLength(0);
+    expect(all("webhooks-section")).toHaveLength(0);
     expect(text(all("settings-organization")[0]!)).toContain("Acme");
     expect(text(all("settings-danger")[0]!)).toContain("Only an admin of this organization can delete it.");
   });
 
-  it("Audit hides Export NDJSON and webhooks and shows audit-denied", async () => {
+  it("Audit hides Export and shows audit-denied", async () => {
     await mount(
       <Routes>
         <Route path="/o/:org/audit" element={<AuditPage />} />
@@ -755,7 +756,6 @@ describe("hidden write actions across Settings, Audit, Access and Connections fo
       ["/o/acme/audit"],
     );
     expect(all("audit-export")).toHaveLength(0);
-    expect(all("webhooks-section")).toHaveLength(0);
     expect(all("audit-denied")).toHaveLength(1);
   });
 

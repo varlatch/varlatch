@@ -9287,7 +9287,7 @@ type ListAuditEventsParams struct {
 	// Decision Only events with this decision (capability audit.filters).
 	Decision *ListAuditEventsParamsDecision `form:"decision,omitempty" json:"decision,omitempty"`
 
-	// EventType Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters).
+	// EventType Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters). With capability audit.filters.types, up to 50 of these separated by commas; an event matching any of them is included.
 	EventType *AuditEventType `form:"eventType,omitempty" json:"eventType,omitempty"`
 
 	// ActorIdentityId Only events whose actor is this identity ID (capability audit.filters).
@@ -9323,7 +9323,7 @@ type ExportAuditEventsParams struct {
 	// Decision Only events with this decision (capability audit.filters).
 	Decision *ExportAuditEventsParamsDecision `form:"decision,omitempty" json:"decision,omitempty"`
 
-	// EventType Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters).
+	// EventType Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters). With capability audit.filters.types, up to 50 of these separated by commas; an event matching any of them is included.
 	EventType *AuditEventType `form:"eventType,omitempty" json:"eventType,omitempty"`
 
 	// ActorIdentityId Only events whose actor is this identity ID (capability audit.filters).

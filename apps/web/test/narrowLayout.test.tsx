@@ -30,8 +30,6 @@ describe("a table that scrolls sideways", () => {
       if (!/<th[^>]*>\s*<span className="sr-only">/.test(text)) continue;
       expect(text, file).toContain("table.wrap");
     }
-    // The webhooks table of the Audit page is one.
-    expect(readFileSync(join(src, "features/audit/WebhooksSection.tsx"), "utf8")).toMatch(/table\.wrap[\s\S]*<span className="sr-only">Actions<\/span>/);
   });
 });
 
