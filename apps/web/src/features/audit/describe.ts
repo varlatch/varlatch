@@ -128,8 +128,8 @@ export const ACTION_LABELS: Record<string, string> = {
   "contract.read": "View the contract",
   "contract.submit": "Push contract revisions",
   "contract.activate": "Activate contract revisions",
-  "identity.read": "View identities",
-  "identity.manage": "Manage identities",
+  "identity.read": "View people and machines",
+  "identity.manage": "Manage people and machines",
   "policy.read": "View access",
   "policy.manage": "Manage access",
   "audit.read": "Read the audit log",
@@ -905,11 +905,11 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
 
     // ---- webhooks and installation
     case "webhook.created":
-      return { icon: "webhook", title: "Webhook registered", segments: ["registered an audit webhook", ...(str(m.url) ? [" ", { kind: "mono" as const, text: str(m.url)! }] : [])] };
+      return { icon: "webhook", title: "Webhook registered", segments: ["added a webhook", ...(str(m.url) ? [" ", { kind: "mono" as const, text: str(m.url)! }] : [])] };
     case "webhook.updated":
       return { icon: "webhook", title: "Webhook changed", segments: ["changed an audit webhook"] };
     case "webhook.revoked":
-      return { icon: "trash", title: "Webhook revoked", segments: ["revoked an audit webhook"] };
+      return { icon: "trash", title: "Webhook revoked", segments: ["removed a webhook"] };
     case "bootstrap.completed":
       return { icon: "login", title: "Installation bootstrapped", segments: ["set up this installation"] };
     case "recovery.completed":
