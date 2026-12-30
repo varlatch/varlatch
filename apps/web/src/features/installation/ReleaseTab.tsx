@@ -6,7 +6,7 @@ import type { InstallationRelease, ReleasePathStep, UpgradePreflightLine, Upgrad
 import { useSession } from "../../lib/session";
 import { useCapability } from "../projects/hooks";
 import { formatDateTime, timeAgo, useNow } from "../../lib/time";
-import { Button, Callout, SectionCard, Skeleton, Status } from "../../components/ui";
+import { Button, Callout, Fold, SectionCard, Skeleton, Status, cn } from "../../components/ui";
 import { CodeBlock } from "../../components/CodeBlock";
 import { errorMessage } from "../../shell/Shell";
 import { unanswered, useInstallationRelease } from "./releaseNotice";
@@ -43,7 +43,7 @@ import { WebUpgrade } from "./WebUpgrade";
 import { isOver } from "./webUpgradeStatus";
 
 /**
- * Releases, for Installation Admins (ADR-0049, ADR-0065 phase 1): the host's
+ * Updates, for Installation Admins (ADR-0049, ADR-0065 phase 1): the host's
  * last look for a newer release, what it verified of it, the upgrade's
  * pre-flight checklist and the exact commands to run on the host; and, on a
  * systemd host whose helper is installed (phase 2), the button that asks the
@@ -57,8 +57,8 @@ export function ReleaseTab({ admin, checking, error }: { admin: boolean; checkin
   if (!admin) {
     if (unanswered(error)) return <NotAnswering error={error} />;
     return (
-      <Callout tone="danger" icon={<TriangleAlert size={17} />} title="Release status is unavailable" data-testid="release-error">
-        Installation Admin authority is required to see this installation's release status.
+      <Callout tone="danger" icon={<TriangleAlert size={17} />} title="Updates are unavailable" data-testid="release-error">
+        Only whoever administers this server can see its updates.
       </Callout>
     );
   }
@@ -66,7 +66,7 @@ export function ReleaseTab({ admin, checking, error }: { admin: boolean; checkin
   const lost = release.isError && unanswered(release.error);
   if (release.isError && !lost) {
     return (
-      <Callout tone="danger" icon={<TriangleAlert size={17} />} title="Release status is unavailable" data-testid="release-error">
+      <Callout tone="danger" icon={<TriangleAlert size={17} />} title="Updates are unavailable" data-testid="release-error">
         {errorMessage(release.error)}
       </Callout>
     );
@@ -136,8 +136,7 @@ export function ReleaseReport({
   return (
     <div className="space-y-6">
       <SectionCard
-        title="This installation"
-        description="What the host last found, compared with the version this server runs."
+        title="Your version"
         data-testid="release-status"
         actions={
           <span className="inline-flex flex-wrap items-center justify-end gap-3">
@@ -269,16 +268,13 @@ export function ReleaseReport({
         </SectionCard>
       )}
 
-      <SectionCard
-        title="Checking for releases"
-        description={
-          isManagedContainer(release)
-            ? "varlatchd checks GitHub daily in managed mode; your browser never does."
-            : "The host checks GitHub; your browser never does. This server only downloads signed checksums from it, for an upgrade through several releases."
-        }
-        data-testid="release-check-how"
-      >
-        <div className="space-y-3 px-5 py-4 text-[13px]">
+      <Fold title="How this page finds out about updates" data-testid="release-check-how">
+        <div className="space-y-3 text-[13px]">
+          <p className="text-muted">
+            {isManagedContainer(release)
+              ? "varlatchd checks GitHub daily in managed mode; your browser never does."
+              : "The host checks GitHub; your browser never does. This server only downloads signed checksums from it, for an upgrade through several releases."}
+          </p>
           <p className="text-muted">
             {isManagedContainer(release)
               ? "In managed mode, varlatchd runs the daily release check automatically under your outbound policy, so no host cron job is needed. You can also run a check on demand:"
@@ -290,7 +286,7 @@ export function ReleaseReport({
             <DocsLink href={DOCS_CHECK_URL}>Newer releases in the dashboard</DocsLink>
           </p>
         </div>
-      </SectionCard>
+      </Fold>
 
       <Callout tone="neutral" icon={<Info size={17} />}>
         Only the latest release receives fixes, security fixes included.
@@ -308,6 +304,8 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
   const offered = offeredRelease(release)!;
   const rollback = rollbackSentence(release);
   const guide = upgradeGuide(release, deployment);
+  // The button does it, once its helper or launcher answers: the commands are then the other way.
+  const clickable = release.preflight?.some((l) => (l.id === "helper" || l.id === "launcher") && l.status === "pass") ?? false;
   const managed = isManagedContainer(release);
   const noDest = managed && hasFailingBackupLine(release);
   const minLauncher = requiresNewerLauncher(release);
@@ -405,7 +403,16 @@ function UpgradeCard({ release, deployment, repo, oneClick }: { release: Install
           </Callout>
         )}
         {oneClick}
-        {guide && <Guide guide={guide} repo={repo} />}
+        {guide?.oneAtATime && (
+          <Callout tone="warn" icon={<TriangleAlert size={17} />} data-testid="release-one-at-a-time" title="Upgrade one release at a time">
+            {guide.oneAtATime} <DocsLink href={`https://github.com/${repo}/releases`}>The releases in between</DocsLink>
+          </Callout>
+        )}
+        {guide && (
+          <Fold title={clickable ? "Or run the commands yourself" : "How to upgrade"} startOpen={!clickable} data-testid="release-guide">
+            <Guide guide={guide} />
+          </Fold>
+        )}
         <p className="text-muted">
           The upgrade verifies the release again, takes an encrypted snapshot first, and keeps the new release only when its checks pass.{" "}
           <DocsLink href={deployment === "host" ? DOCS_UPGRADE_URL : DOCS_DIGEST_URL}>{deployment === "host" ? "Upgrading" : "Upgrading by digest"}</DocsLink>
@@ -438,44 +445,49 @@ function Path({ path, repo }: { path: ReleasePathStep[]; repo: string }) {
 const releaseUrl = (repo: string, version: string) => `https://github.com/${repo}/releases/tag/v${version}`;
 
 function Preflight({ lines }: { lines: UpgradePreflightLine[] }) {
+  // What needs a look first; what is fine is one line.
+  const open = lines.filter((l) => l.status !== "pass");
+  const fine = lines.filter((l) => l.status === "pass");
+  const row = (line: UpgradePreflightLine) => {
+    const docs = line.status === "pass" ? null : preflightDocs(line);
+    return (
+      <li key={line.id} className="space-y-1 px-4 py-2.5" data-testid={`preflight-${line.id}`} data-status={line.status}>
+        <Status tone={preflightTone(line)}>
+          <span className="text-fg">{line.title}</span>
+          <span className="sr-only"> ({line.status})</span>
+        </Status>
+        <p className="pl-3.5 text-muted">{line.detail}</p>
+        {line.remedy && (
+          <p className="pl-3.5" data-testid={`preflight-${line.id}-remedy`}>
+            {line.remedy}.{docs && <> <DocsLink href={docs.href}>{docs.label}</DocsLink></>}
+          </p>
+        )}
+      </li>
+    );
+  };
   return (
-    <div className="rounded-lg border border-bd" data-testid="release-preflight">
-      <div className="flex items-center justify-between border-b border-bd px-4 py-2">
-        <span className="font-medium">Before you upgrade</span>
-        <DocsLink href={DOCS_PREFLIGHT_URL}>The pre-flight checklist</DocsLink>
+    <div className="overflow-hidden rounded-lg border border-bd" data-testid="release-preflight">
+      <div className="flex items-center justify-between gap-3 border-b border-bd px-4 py-2">
+        <span className="font-medium">{open.length === 0 ? "Everything is ready for the upgrade" : "Look at this before you upgrade"}</span>
+        <DocsLink href={DOCS_PREFLIGHT_URL}>What is checked</DocsLink>
       </div>
-      <ul className="divide-y divide-bd">
-        {lines.map((line) => {
-          const docs = line.status === "pass" ? null : preflightDocs(line);
-          return (
-            <li key={line.id} className="space-y-1 px-4 py-2.5" data-testid={`preflight-${line.id}`} data-status={line.status}>
-              <Status tone={preflightTone(line)}>
-                <span className="text-fg">{line.title}</span>
-                <span className="sr-only"> ({line.status})</span>
-              </Status>
-              <p className="pl-3.5 text-muted">{line.detail}</p>
-              {line.remedy && (
-                <p className="pl-3.5" data-testid={`preflight-${line.id}-remedy`}>
-                  {line.remedy}.{docs && <> <DocsLink href={docs.href}>{docs.label}</DocsLink></>}
-                </p>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+      {open.length > 0 && <ul className="divide-y divide-bd">{open.map(row)}</ul>}
+      {fine.length > 0 && (
+        <Fold
+          title={fine.length === 1 ? "One check is fine" : `${fine.length} checks are fine`}
+          className={cn("rounded-none border-0", open.length > 0 && "border-t")}
+          data-testid="release-preflight-fine"
+        >
+          <ul className="-m-4 divide-y divide-bd">{fine.map(row)}</ul>
+        </Fold>
+      )}
     </div>
   );
 }
 
-function Guide({ guide, repo }: { guide: UpgradeGuide; repo: string }) {
+function Guide({ guide }: { guide: UpgradeGuide }) {
   return (
     <div className="space-y-4">
-      {guide.oneAtATime && (
-        <Callout tone="warn" icon={<TriangleAlert size={17} />} data-testid="release-one-at-a-time" title="Upgrade one release at a time">
-          {guide.oneAtATime}{" "}
-          <DocsLink href={`https://github.com/${repo}/releases`}>The releases in between</DocsLink>
-        </Callout>
-      )}
       {guide.sections.map((section) => (
         <div key={section.testId} className="space-y-2" data-testid={section.testId}>
           <p className="font-medium">{section.title}</p>

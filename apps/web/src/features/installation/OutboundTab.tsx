@@ -38,14 +38,14 @@ export function OutboundTab({ admin, checking }: { admin: boolean; checking: boo
   if (checking || outbound.isLoading) return <Skeleton className="h-48" />;
   if (!admin) {
     return (
-      <Callout tone="danger" icon={<TriangleAlert size={17} />} title="Outbound policy is unavailable" data-testid="outbound-error">
-        Installation Admin authority is required to see this installation's outbound policy.
+      <Callout tone="danger" icon={<TriangleAlert size={17} />} title="Network settings are unavailable" data-testid="outbound-error">
+        Only whoever administers this server can see this.
       </Callout>
     );
   }
   if (!supported || outbound.isError || !outbound.data) {
     return (
-      <Callout tone="danger" icon={<TriangleAlert size={17} />} title="Outbound policy is unavailable" data-testid="outbound-error">
+      <Callout tone="danger" icon={<TriangleAlert size={17} />} title="Network settings are unavailable" data-testid="outbound-error">
         {outbound.error ? errorMessage(outbound.error) : "This server does not report its outbound policy."}
       </Callout>
     );
@@ -74,14 +74,14 @@ export function OutboundReport({ outbound }: { outbound: InstallationOutbound })
   return (
     <div className="space-y-6">
       <SectionCard
-        title="Allow list"
-        description="Private destinations Organizations may reach. Set on the host as outbound_allow in varlatchd.conf, read when varlatchd starts; it cannot be changed here."
+        title="Private addresses it may connect to"
+        description="Set on the server as outbound_allow in varlatchd.conf, and read when varlatchd starts."
         data-testid="outbound-allow"
       >
         <div className="px-5 py-4">
           {outbound.allow.length === 0 ? (
             <p className="text-[13px] text-muted" data-testid="outbound-allow-empty">
-              Not set. Organizations reach what the internet reaches over https, and nothing on a private network.
+              None. It connects to addresses on the internet over https, and to nothing on a private network.
             </p>
           ) : (
             <ul className="flex flex-wrap gap-1.5" data-testid="outbound-allow-entries">
@@ -105,8 +105,8 @@ export function OutboundReport({ outbound }: { outbound: InstallationOutbound })
       </SectionCard>
 
       <SectionCard
-        title="Refused destinations"
-        description="Webhooks, Connections and OIDC issuers that Organizations configured and this installation does not connect to. Their deliveries wait, and catch up once allowed."
+        title="Blocked addresses"
+        description="Webhooks, connections and sign-in addresses that someone set up and this server does not connect to. What goes there waits, and catches up once you allow it."
         data-testid="outbound-refused"
         data-count={outbound.refused.length}
         bodyClassName={outbound.refused.length > 0 ? table.wrap : undefined}
@@ -118,7 +118,7 @@ export function OutboundReport({ outbound }: { outbound: InstallationOutbound })
             ) : (
               <>
                 <CircleCheck size={15} className="text-accent" aria-hidden="true" />
-                {checked === 0 ? "None. No Organization has configured a webhook, Coolify or Convex connection, or OIDC issuer." : "None. Every configured destination is allowed."}
+                {checked === 0 ? "None. Nobody has set up a webhook, a Coolify or Convex connection, or a sign-in address." : "None. Every address someone set up is allowed."}
               </>
             )}
           </p>
@@ -167,8 +167,8 @@ export function OutboundReport({ outbound }: { outbound: InstallationOutbound })
 
       {outbound.suggested && (
         <SectionCard
-          title="Allow them on the host"
-          description="Set this line in varlatchd.conf, then restart varlatchd. Every Organization on this installation can then reach these destinations."
+          title="Allow them"
+          description="Set this line in varlatchd.conf on the server, then restart varlatchd. Every organization here can then reach these addresses."
           data-testid="outbound-suggested"
         >
           <div className="space-y-3 px-5 py-4 text-[13px]">
@@ -181,9 +181,9 @@ export function OutboundReport({ outbound }: { outbound: InstallationOutbound })
       )}
 
       <Callout tone="neutral" icon={<Info size={17} />}>
-        Only the host operator allows private destinations. Nothing waiting is lost meanwhile.{" "}
+        Only whoever runs this server allows private addresses. Nothing that waits is lost.{" "}
         <a href={OUTBOUND_POLICY_DOCS} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-accent hover:underline">
-          Outbound policy
+          More about this
           <ArrowUpRight size={13} aria-hidden="true" />
         </a>
       </Callout>

@@ -126,7 +126,7 @@ export function YourMachinesPage() {
         <Callout
           tone="danger"
           icon={<ShieldAlert size={16} />}
-          title="Your machines could not be loaded"
+          title="Your computers could not be loaded"
           role="alert"
           data-testid="machines-error"
           actions={
@@ -160,7 +160,7 @@ export function YourMachinesPage() {
           {waiting.length > 0 && intro}
 
           {rest.length > 0 && (
-            <SectionCard title={waiting.length > 0 ? "Your other machines" : "Your machines"} data-testid="machines-list">
+            <SectionCard title={waiting.length > 0 ? "Your other computers" : "My computers"} data-testid="machines-list">
               <ul>
                 {rest.map((m) => (
                   <MachineRow key={m.id} machine={m} now={now} actions={actions(m)} onRename={() => setRenaming(m.id)} />
@@ -174,7 +174,7 @@ export function YourMachinesPage() {
               <EmptyState
                 className="max-sm:px-4 max-sm:py-10"
                 icon={<Laptop size={22} />}
-                title="No machine can ask you yet"
+                title="No computer can ask you yet"
                 description="Turn on remote renewal at a machine you are signed in at, then confirm it with your passkey. From then on you can give it more time from your phone."
                 />
               <div className="-mt-6 flex justify-center px-4 pb-8 sm:px-6 sm:pb-10">
