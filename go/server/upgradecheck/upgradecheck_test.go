@@ -618,7 +618,14 @@ func TestTheNextReleaseIsOffered(t *testing.T) {
 	if l := line(t, r, LineRollbackSafe); l.Status != Pass || strings.Contains(l.Remedy, "ACCEPT") {
 		t.Errorf("undone in the container: %+v", l)
 	}
-	in.Host.Launcher.AcceptVersion, in.Host.Launcher.AcceptValid = "0.52.0", true
+	if strings.Contains(l.Remedy, "clear-accept") {
+		t.Errorf("no acceptance was used: %q", l.Remedy)
+	}
+	in.Host.Launcher.AcceptVersion, in.Host.Launcher.AcceptValid, in.Host.Launcher.AcceptUsed = "0.52.0", true, true
+	if l := line(t, Judge(in), LineInTheWay); !strings.Contains(l.Remedy, "launcher clear-accept 0.52.0") {
+		t.Errorf("the acceptance is spent: %q", l.Remedy)
+	}
+	in.Host.Launcher.AcceptUsed = false
 	if r := Judge(in); !r.All() || r.Next().Version != "0.52.0" {
 		t.Errorf("skipping the undone one, accepted: %+v", r)
 	}

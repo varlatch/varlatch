@@ -916,6 +916,9 @@ func inTheWayLine(in Input, newer string, target *release.Target) Line {
 			if newest := Newer(in.Check, in.Running); newest != "" && newest != newer {
 				// A step on the way: the releases after it go through it.
 				remedy += ". If " + newer + " itself keeps failing, VARLATCH_RELEASES_ACCEPT=" + newest + " on the container skips it; going back then means restoring a backup"
+				if la.AcceptVersion == newest && la.AcceptUsed {
+					remedy += ". That acceptance was already used: `docker exec <container> launcher clear-accept " + newest + "` re-arms it"
+				}
 			}
 			remedies = append(remedies, remedy)
 		}
