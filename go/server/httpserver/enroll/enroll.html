@@ -30,6 +30,7 @@
     .step.current { color: var(--text); font-weight: 600; }
     .bar { flex: 1; height: 1px; max-width: 48px; margin-top: 13px; background: var(--border); }
     .bar.done { background: var(--accent); }
+    h1:focus { outline: none; }
     h1 { margin: 18px 0 4px; text-align: center; font-size: 22px; letter-spacing: -0.01em; }
     p.lead { margin: 0 0 20px; text-align: center; color: var(--muted); }
     label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
@@ -37,9 +38,8 @@
     input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
     button, a.button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; border: 1px solid transparent; }
     .primary { width: 100%; background: var(--accent); color: var(--accent-fg); margin-top: 16px; }
-    .wide { width: 100%; margin-top: 16px; }
     .primary:hover { filter: brightness(1.06); }
-    .secondary, a.button.secondary { background: var(--raised); color: var(--text); border-color: var(--border); }
+    .secondary { background: var(--raised); color: var(--text); border-color: var(--border); }
     .secondary:hover { background: var(--inset); }
     .small { height: 30px; padding: 0 10px; font-size: 12.5px; font-weight: 500; }
     .muted { color: var(--muted); }
@@ -76,11 +76,11 @@
       <span class="bar" id="bar-2"></span>
       <div class="step" id="step-3"><span class="dot">3</span>Ready</div>
     </div>
-    <h1 id="title">Sign in to Varlatch</h1>
+    <h1 id="title" tabindex="-1">Sign in to Varlatch</h1>
     <p class="lead" id="lead">No passwords exist here. Your passkey lives on your device or security key.</p>
     <div id="mode-enroll" hidden>
       <label for="name">Your name</label>
-      <input id="name" value="" placeholder="How others will see you" autocomplete="name" maxlength="200" />
+      <input id="name" value="" placeholder="How others will see you" autocomplete="name" maxlength="200" aria-describedby="name-hint" />
       <p class="hint" id="name-hint" hidden>Used only if you have no name here yet.</p>
     </div>
     <button id="enroll" class="primary" hidden>Create passkey</button>
@@ -142,6 +142,8 @@
         } catch (e) { show("Could not reach the CLI callback: " + e.message + " (failed)", true); return; }
       }
       hideForm();
+      // The button that had the focus is gone: go on from the title.
+      setTimeout(() => document.getElementById("title").focus(), 0);
       if (token) setStep(3);
       const known = r.name && r.name !== "Installation Admin" && r.name !== "Invited user" ? ", " + r.name : "";
       document.getElementById("title").textContent = token ? "You're in" + known : "Signed in";
@@ -221,14 +223,15 @@
         el("p", { class: "hint", text: "In your copy of the repository: its varlatch.toml already names the project." }),
         el("details", {}, [el("summary", { text: "Sign in without a browser" }), ...credential, el("div", { class: "who", text: "Authenticated as " + r.identityId })]),
       ]);
-      // Setup waits in the terminal for this passkey, and goes on by itself.
+      // Setup may be waiting for this passkey, may have stopped after giving
+      // the link, or may not be there at all (admin bootstrap, a recovery).
       const terminal = el("div", { class: "next", id: "back-to-terminal" }, [
-        el("strong", { text: "Setting up this server?" }),
-        document.createTextNode("Go back to your terminal: setup goes on there by itself."),
+        el("strong", { text: "Did varlatch setup give you this link?" }),
+        document.createTextNode("Go back to your terminal: it goes on there by itself. If it has stopped, run it again."),
       ]);
       status.replaceChildren(
         ...(fromTerminal ? [terminal] : []),
-        el("a", { class: "button " + (fromTerminal ? "secondary wide" : "primary"), href: "/", text: "Open Varlatch" }),
+        el("a", { class: "button primary", href: "/", text: "Open Varlatch" }),
         commandLine,
         el("div", { class: "foot", text: "Add a second passkey later under Account, Security, so losing this device never locks you out." }),
       );

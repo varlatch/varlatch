@@ -297,14 +297,14 @@ func TestEnrollmentPersonName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for typed, want := range map[string]string{"  Sam de Vries ": "Sam de Vries", "   ": "Installation Admin", strings.Repeat("é", 200): strings.Repeat("é", 200)} {
+	for typed, want := range map[string]string{"  Sam de Vries ": "Sam de Vries", "   ": "Installation Admin", "\u200b\u200d": "Installation Admin", "علی\u200cرضا": "علی\u200cرضا", strings.Repeat("é", 200): strings.Repeat("é", 200)} {
 		var opts struct{ PublicKey auth.CreationOptions }
 		decodeInto(t, b.post("/auth/passkey/registration/options", map[string]any{"token": g.Token, "personName": typed}), &opts)
 		if opts.PublicKey.User.DisplayName != want {
 			t.Errorf("%q: called %q", typed, opts.PublicKey.User.DisplayName)
 		}
 	}
-	for _, typed := range []string{strings.Repeat("a", 201), "Sam\nroot", "Sam\x00"} {
+	for _, typed := range []string{strings.Repeat("a", 201), "Sam\nroot", "Sam\x00", "Sam\u2028root", "Sam\u202eroot"} {
 		if w := b.post("/auth/passkey/registration/options", map[string]any{"token": g.Token, "personName": typed}); w.Code != 422 {
 			t.Errorf("%q: %d", typed, w.Code)
 		}

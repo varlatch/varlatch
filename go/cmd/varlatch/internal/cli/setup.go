@@ -392,9 +392,9 @@ func (r *Run) showEnrollLink(link, expires string) error {
 
 // setupDoctor is setup's last step: what `varlatch doctor` found, and
 // whether every mandatory check passed. With a mandatory check failing the
-// whole report is shown; otherwise one line, and for each advisory check
-// that failed its title and what to do: on a new installation most of the report says that
-// what was just made is there.
+// whole report is shown; otherwise one line, each advisory check that
+// failed, and each mandatory one that could not be made: on a new
+// installation most of the report says that what was just made is there.
 func (r *Run) setupDoctor() (bool, error) {
 	report, err := r.varlatchdDoctor("")
 	if err != nil {
@@ -403,23 +403,31 @@ func (r *Run) setupDoctor() (bool, error) {
 	report.Checks = append(report.Checks, doctorCLIChecks(report, "")...)
 	var later []string
 	for _, c := range report.Checks {
-		if c.Status != "fail" {
+		// Whether live updates reach a browser, only a browser can tell.
+		unknown := c.Status == "unknown" && c.Class == "mandatory" && c.ID != "realtime.browser"
+		if c.Status != "fail" && !unknown {
 			continue
 		}
-		if c.Class == "mandatory" {
+		if c.Status == "fail" && c.Class == "mandatory" {
 			if err := r.out("\nvarlatch doctor:\n"); err != nil {
 				return false, err
 			}
 			return false, r.showDoctor(report)
 		}
 		line := "  - " + c.Title
+		if unknown {
+			line += " (could not be checked)"
+		}
+		if c.Detail != "" {
+			line += ": " + c.Detail
+		}
 		if c.Remedy != "" {
-			line += ": " + c.Remedy
+			line += "\n    to do: " + c.Remedy
 		}
 		later = append(later, clientctx.MaskUserinfoInText(line)+"\n")
 	}
 	if len(later) == 0 {
 		return true, r.out("\nvarlatch doctor found no problem.\n")
 	}
-	return true, r.out("\nvarlatch doctor found no problem. Still to do (sudo varlatch doctor says more):\n" + strings.Join(later, ""))
+	return true, r.out("\nvarlatch doctor found nothing that stops Varlatch. Worth a look (sudo varlatch doctor shows everything):\n" + strings.Join(later, ""))
 }
