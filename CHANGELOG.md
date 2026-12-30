@@ -7,10 +7,18 @@ fixes.
 
 ## Unreleased
 
+## 0.72.0 (2026-12-30)
+
+A new page, Your machines, shows which of your machines can ask you for more time,
+by name, and lets you answer them there. Going back to 0.71.0 stays possible.
+
 ### Upgrading
 
 - **Database schema version 22, rollback-safe** (compatible from 18). It adds a
   machine's name to its remote renewal enrollment.
+- Machines that already have remote renewal on keep it. Give them a name under
+  Account, Your machines. The host name is proposed only when you turn remote
+  renewal on with a 0.72.0 CLI.
 
 ### Added
 
