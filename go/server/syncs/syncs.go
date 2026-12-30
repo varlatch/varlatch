@@ -315,6 +315,18 @@ func TargetsJS(ctx context.Context, db query.DBTX, targets []Target, now int64) 
 			runs[r.TargetID] = r.StartedAt
 		}
 	}
+	// Every caller's Targets are one Organization's.
+	names := map[string]string{}
+	if len(targets) > 0 {
+		canonical := make([]string, len(targets))
+		for i, t := range targets {
+			canonical[i] = t.CanonicalDestination
+		}
+		var err error
+		if names, err = destinationNames(ctx, db, targets[0].OrganizationID, canonical); err != nil {
+			return nil, err
+		}
+	}
 	out := make([]any, len(targets))
 	for i, t := range targets {
 		destination, err := jsonbOf(t.Destination)
@@ -360,7 +372,7 @@ func TargetsJS(ctx context.Context, db query.DBTX, targets []Target, now int64) 
 		if running {
 			startedAt = audit.ISOTime(started)
 		}
-		out[i] = jsvalue.Object{
+		out[i] = withName(jsvalue.Object{
 			{Key: "id", Value: t.ID}, {Key: "organizationId", Value: t.OrganizationID}, {Key: "projectId", Value: t.ProjectID},
 			{Key: "environmentId", Value: t.EnvironmentID}, {Key: "connectionId", Value: t.ConnectionID},
 			{Key: "destination", Value: destination}, {Key: "mapping", Value: mapping},
@@ -369,7 +381,7 @@ func TargetsJS(ctx context.Context, db query.DBTX, targets []Target, now int64) 
 			{Key: "lastAttemptAt", Value: iso(t.LastAttemptAt)}, {Key: "lastResult", Value: result}, {Key: "lastNotes", Value: notes},
 			{Key: "lastDrift", Value: drift}, {Key: "drained", Value: !running}, {Key: "runStartedAt", Value: startedAt},
 			{Key: "createdAt", Value: audit.ISOTime(t.CreatedAt)}, {Key: "version", Value: t.Version}, {Key: "updatedAt", Value: iso(t.UpdatedAt)},
-		}
+		}, "destinationName", names[t.CanonicalDestination])
 	}
 	return out, nil
 }

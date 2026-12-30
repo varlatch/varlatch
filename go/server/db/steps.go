@@ -954,4 +954,15 @@ ALTER TABLE renewal_enrollments ADD COLUMN machine_name TEXT
   CHECK (machine_name IS NULL OR length(machine_name) BETWEEN 1 AND 64);
 CREATE INDEX renewal_enrollments_chain_idx ON renewal_enrollments (chain_id) WHERE chain_id IS NOT NULL;
 `},
+	// 23: what a platform calls a destination. A new table only, never read
+	// by schema 22's varlatchd: rollback-safe from 18.
+	{To: 23, CompatibleFrom: 18, SQL: `
+CREATE TABLE sync_destination_names (
+  organization_id TEXT NOT NULL REFERENCES organizations (id),
+  canonical_destination TEXT NOT NULL,
+  name TEXT NOT NULL CONSTRAINT sync_destination_names_name_check CHECK (length(name) BETWEEN 1 AND 200),
+  seen_at INTEGER NOT NULL,
+  PRIMARY KEY (organization_id, canonical_destination)
+) STRICT, WITHOUT ROWID;
+`},
 }

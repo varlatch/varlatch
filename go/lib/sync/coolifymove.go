@@ -68,6 +68,9 @@ func (r MoveRow) StoredOtherwise(expands bool) bool {
 type MoveRead struct {
 	// Version is what Coolify's /version answered, trimmed of quotes.
 	Version string
+	// Name is what Coolify calls the application, "" when it was not read
+	// or has none: platform text, for display only.
+	Name string
 	// Rows are the application's variables in Coolify's order, both scopes.
 	Rows []MoveRow
 }
@@ -172,6 +175,7 @@ func ReadCoolifyMove(ctx context.Context, req *Request, application bool) (MoveR
 		if !isJSON || !isObject || o.Value("uuid") != r.uuid {
 			return MoveRead{}, &MoveReadError{Step: "application", Reason: MoveWrongApplication, HTTPStatus: app.status}
 		}
+		out.Name = DestinationName(o.Value("name"))
 	}
 	envs, err := moveGet(ctx, req, "envs", r.path+"/envs")
 	if err != nil {
