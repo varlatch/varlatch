@@ -451,7 +451,7 @@ describe("refused destinations on the Security page (ADR-0057)", () => {
     fake.api.refusedDestinations = vi.fn(async () => ({ ...REFUSED, items: [] }));
     await mount();
     expect(one("look-refused-destinations").props["data-state"]).toBe("fine");
-    expect(text(one("look-refused-destinations"))).toContain("connects to every address you use");
+    expect(text(one("look-refused-destinations"))).toContain("No webhook, connection or sign-in address of yours is blocked");
   });
 
   it("never reads destinations it could not check as allowed", async () => {

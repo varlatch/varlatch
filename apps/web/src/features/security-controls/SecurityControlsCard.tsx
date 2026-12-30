@@ -38,19 +38,19 @@ export const controlReportKey = (org: string) => ["security-control-report", org
 export const CONTROL_TEXT: Record<SecurityControlName, { label: string; line: string }> = {
   "admin-step-up": {
     label: "Ask for a passkey before admin changes",
-    line: "A stolen session can't add people or machines.",
+    line: "When on, adding machines or admins and giving access need one.",
   },
   "requirement-protection": {
     label: "Ask for a passkey before network rules change",
-    line: "A stolen session can't lift the tailnet rule on production.",
+    line: "When on, changing or removing a network rule needs one.",
   },
   "passkey-verification": {
     label: "Only accept sign-ins with a PIN, fingerprint or face",
-    line: "Anyone else has to sign in again.",
+    line: "When on, everyone else has to sign in again.",
   },
   "credential-lifetime": {
     label: "Make machine tokens expire",
-    line: "After a number of days you choose.",
+    line: "When on, new ones end after a number of days you choose.",
   },
 };
 const ORDER = Object.keys(CONTROL_TEXT) as SecurityControlName[];
@@ -142,8 +142,9 @@ const REMOVING_PASSKEYS = "Removing a trusted passkey asks for a passkey too, fo
 /** What turning a control on changes at once, said before saving. */
 export const ENFORCE_NOTE: Record<SecurityControlName, string[]> = {
   "admin-step-up": [
-    "Adding people or machines, giving access, changing integrations, deleting, and exporting a .env file each ask the person for a trusted passkey.",
-    "A machine can't give one, so automation that does any of these stops. Choose Only count first to see which.",
+    "Each of these asks the person for a trusted passkey: adding machines, bringing one back, issuing their tokens, and letting CI sign in as one, or no longer; inviting an admin; promoting, demoting or removing people; any change to access, roles, groups or teams; adding, repointing or removing integrations; deleting; and exporting a .env file.",
+    "Inviting a member doesn't ask, but an invitation that names groups or teams is refused: add the person to them afterwards.",
+    "A machine can't give a passkey, so automation that does any of these stops. Choose Only count first to see which.",
     "Someone who lost every trusted passkey needs whoever runs this server: varlatch admin reenroll, or varlatch admin security reset.",
     REMOVING_PASSKEYS,
   ],
@@ -152,7 +153,7 @@ export const ENFORCE_NOTE: Record<SecurityControlName, string[]> = {
     REMOVING_PASSKEYS,
   ],
   "passkey-verification": [
-    "Everyone here, admins included, is refused until they sign in again with a trusted passkey that asks for a PIN, fingerprint or face. Machines aren't affected.",
+    "Everyone whose sign-in doesn't qualify, admins included, is refused until they sign in again with a trusted passkey that asks for a PIN, fingerprint or face. Machines aren't affected.",
     "Choose Only count first: everyone it counts would be refused.",
     "Your own sign-in has to qualify, or nothing changes.",
     "Someone whose passkeys can't do this gets back in only through whoever runs this server: varlatch admin security reset.",
@@ -453,8 +454,8 @@ function ControlRow({
           </span>
         )}
       </div>
-      {!editing && counts && (control.mode !== "off" || counts.total > 0) && <ControlCounts control={control} counts={counts} days={days} />}
-      {!editing && !counts && countsLoading && control.mode !== "off" && <Skeleton className="mt-3 h-5 w-2/3 rounded-lg" />}
+      {counts && (control.mode !== "off" || counts.total > 0) && <ControlCounts control={control} counts={counts} days={days} />}
+      {!counts && countsLoading && control.mode !== "off" && <Skeleton className="mt-3 h-5 w-2/3 rounded-lg" />}
       {editing && (
         <div className="mt-3 space-y-3 rounded-lg border border-bd bg-inset px-4 py-3.5 text-[13px]" data-testid={`security-control-change-${control.control}`}>
           {askDays && (

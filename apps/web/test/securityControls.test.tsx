@@ -279,8 +279,8 @@ describe("the Security controls section", () => {
     await mount(<Controls />);
     await click("security-control-select-admin-step-up-enforce");
     const note = text(one("security-control-enforce-note-admin-step-up"));
-    expect(note).toContain("each ask the person for a trusted passkey");
-    expect(note).toContain("A machine can't give one");
+    expect(note).toContain("Each of these asks the person for a trusted passkey");
+    expect(note).toContain("A machine can't give a passkey");
     expect(note).toContain("Choose Only count first");
     expect(note).toContain("varlatch admin security reset");
     await click("security-control-save-admin-step-up");
