@@ -165,6 +165,7 @@ it("says what each machine may do next", async () => {
     machine("attic", { sessionExpiresAt: soon }),
     machine("fresh", { sessionExpiresAt: soon, pickedUp: false, rule: "not-activated", askUntil: null }),
     machine("muted", { sessionExpiresAt: soon, rule: "disabled", askUntil: null }),
+    machine("last", { sessionExpiresAt: soon, askUntil: at(hour / 2) }),
     machine("nas", { state: "can-ask", sessionExpiresAt: at(-hour), askUntil: soon }),
     machine("old", { state: "sign-in", sessionExpiresAt: at(-26 * hour), rule: "sign-in-again", askUntil: null, named: false }),
   ]);
@@ -173,6 +174,8 @@ it("says what each machine may do next", async () => {
   expect(row("attic")).toContain(`Signed inUntil ${until}, then it can ask you.`);
   expect(row("fresh")).toContain("Approved; it switches to the new session when it next connects.");
   expect(row("muted")).toContain("then it needs a sign-in: you turned asking off.");
+  // Its session ends with its chain: it cannot ask once that is over.
+  expect(row("last")).toContain(`Until ${until}, then it needs a sign-in: it has been renewed for as long as allowed.`);
   expect(row("nas")).toContain(`Can askSession ended 1h ago. It can ask until ${until}.`);
   expect(row("old")).toContain("Sign in at the machine");
   expect(byTestId("machine-name-it-old")).toHaveLength(1);

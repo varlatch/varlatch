@@ -235,7 +235,9 @@ function nextLine(m: MyMachine, now: number): string {
     if (!m.pickedUp) return `${until}. Approved; it switches to the new session when it next connects`;
     if (m.rule === "disabled") return `${until}, then it needs a sign-in: you turned asking off`;
     if (m.rule === "blocked") return `${until}, then it needs a sign-in: an admin has blocked remote renewal`;
-    if (m.rule === "chain-cap") return `${until}, then it needs a sign-in: it has been renewed for as long as allowed`;
+    // A chain's last session ends with the chain, after its last chance to ask.
+    const last = m.askUntil !== null && m.askUntil < m.sessionExpiresAt;
+    if (m.rule === "chain-cap" || last) return `${until}, then it needs a sign-in: it has been renewed for as long as allowed`;
     return m.rule ? `${until}, then it needs a sign-in` : `${until}, then it can ask you`;
   }
   const ended = `Session ended ${timeAgo(m.sessionExpiresAt, now)}`;

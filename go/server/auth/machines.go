@@ -320,7 +320,7 @@ func (s *Service) ListMachines(ctx context.Context, identityID string) ([]Machin
 	machines := make([]Machine, 0, len(all))
 	listed := map[string]bool{}
 	for _, m := range all {
-		if m.State == MachineSignIn && (listed[nameKey(m.Name)] || m.SessionExpiresAt+micro(machineShownFor) <= now) {
+		if m.State == MachineSignIn && (m.Named && listed[nameKey(m.Name)] || m.SessionExpiresAt+micro(machineShownFor) <= now) {
 			continue
 		}
 		listed[nameKey(m.Name)] = true

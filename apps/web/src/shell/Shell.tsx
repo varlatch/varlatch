@@ -182,6 +182,8 @@ export function Shell() {
       <aside
         ref={sidebar}
         tabIndex={-1}
+        // A link to the page already open changes no path, and closes it too.
+        onClick={(e) => drawer && (e.target as Element).closest("a") && setMenuOpen(false)}
         {...(drawer ? { role: "dialog", "aria-modal": true, "aria-label": "Menu" } : {})}
         className={cn(
           "flex shrink-0 flex-col border-r border-bd bg-raised focus:outline-none",

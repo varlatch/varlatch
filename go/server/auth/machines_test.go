@@ -137,6 +137,21 @@ func TestGenericSessionNames(t *testing.T) {
 	}
 }
 
+// Two machines enrolled before names can share their sessions' name: both
+// are listed.
+func TestUnnamedMachinesDoNotHideEachOther(t *testing.T) {
+	e := newEnv(t)
+	k := newSoftKey(t)
+	me := e.dashboard(k)
+	e.enrollMachine(t, me, k)
+	off := e.enrollMachine(t, me, k)
+	e.exec(`UPDATE renewal_enrollments SET machine_name = NULL`)
+	e.exec(`UPDATE credentials SET expires_at = ? WHERE id = ?`, e.clock.now().Add(-48*time.Hour).UnixMicro(), off.id)
+	if machines, _ := e.machines(t, me); len(machines) != 2 || machines[1].State != auth.MachineSignIn {
+		t.Fatalf("%+v", machines)
+	}
+}
+
 // A renewed machine is one machine and keeps its name; a request shows the
 // name; a revoked one is gone and frees it.
 func TestMachineIsItsChain(t *testing.T) {
