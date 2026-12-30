@@ -233,7 +233,7 @@ func TestPreFlightBackupIsNotNoAnswer(t *testing.T) {
 		phase string
 		age   time.Duration
 		want  bool
-	}{{"verified", 5 * time.Minute, false}, {"verified", 16 * time.Minute, true}, {"held", 3 * time.Minute, true}} {
+	}{{"verified", 5 * time.Minute, false}, {"verified", launcherchan.PreFlightDeadline - time.Minute, false}, {"verified", launcherchan.PreFlightDeadline + time.Minute, true}, {"held", 3 * time.Minute, true}} {
 		op.Phase, op.PhaseStartedAt = c.phase, now.Add(-c.age).Format(time.RFC3339)
 		if st, _ := s.readContainer(); st.NoAnswer != c.want {
 			t.Errorf("%s for %s: noAnswer %v, want %v", c.phase, c.age, st.NoAnswer, c.want)
