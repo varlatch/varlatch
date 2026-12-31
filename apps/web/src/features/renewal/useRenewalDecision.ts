@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import { VarlatchApiError, type RenewalPage } from "@varlatch/sdk";
 import { lacksPermission } from "../../lib/apiError";
 import { useSession } from "../../lib/session";
 import { errorMessage } from "../../shell/Shell";
 import { machinesKey, passkeyRefusal, promptFailed, reasonOf, renewalKey, renewalsKey } from "./renewal";
+
+/** Reading one request's page: a pending one's quote and state move with time, so it is read again. */
+export const renewalQuery = (api: ReturnType<typeof useSession>["api"], id: string) =>
+  queryOptions({
+    queryKey: renewalKey(id),
+    queryFn: () => api.getMyRenewal(id),
+    retry: false,
+    refetchOnWindowFocus: true,
+    refetchInterval: (q) => (q.state.data?.request.status === "pending" ? 30_000 : false),
+  });
 
 /**
  * One renewal request as its person decides it, on its own page (ADR-0074
@@ -17,14 +27,7 @@ import { machinesKey, passkeyRefusal, promptFailed, reasonOf, renewalKey, renewa
 export function useRenewalDecision(id: string) {
   const { api } = useSession();
   const qc = useQueryClient();
-  const loaded = useQuery({
-    queryKey: renewalKey(id),
-    queryFn: () => api.getMyRenewal(id),
-    retry: false,
-    refetchOnWindowFocus: true,
-    // A pending request's quote and state move with time: read it again.
-    refetchInterval: (q) => (q.state.data?.request.status === "pending" ? 30_000 : false),
-  });
+  const loaded = useQuery(renewalQuery(api, id));
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);

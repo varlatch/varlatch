@@ -379,6 +379,7 @@ var BuiltOperations = []string{
 	createRenewalPattern, renewalStatusPattern, cancelRenewalPattern, endRenewalChainsPattern,
 	listMyMachinesPattern, renameMyMachinePattern, startRememberMachinePattern, rememberMachinePattern, forgetMachinePattern,
 	listMyRenewalsPattern, getMyRenewalPattern, startRenewalApprovalPattern, approveRenewalPattern, denyRenewalPattern,
+	startSeveralApprovalPattern, approveSeveralPattern,
 	getMyRenewalEnrollmentPattern, startEnrollmentConfirmPattern, confirmRenewalEnrollmentPattern,
 	disableRemoteRenewalPattern, getRemoteRenewalSettingsPattern, changeRemoteRenewalSettingPattern,
 }

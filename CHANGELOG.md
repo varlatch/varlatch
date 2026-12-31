@@ -33,6 +33,14 @@ possible.
   renewal, the error is followed by the one command that helps: ask your phone, or
   sign in again. `varlatch status --json` has the answer as `canAsk`.
 
+- **Approve several computers at once.** When more than one waits for you under
+  **Account → My computers**, tick the ones you expect and approve them with one
+  passkey check, up to 20. Nothing is ticked for you, and one that changed in the
+  meantime never stops the others. In the API it is
+  `POST /v1/me/renewal-approvals`, for the dashboard's session only.
+- **A request says when it comes from another internet address** than the last one
+  you approved for that computer. It is a note: laptops move.
+
 ### Fixed
 
 - **Search (Ctrl K) finds every page.** It knew only the pages in the menu. Typing

@@ -9,13 +9,14 @@ import { useSession } from "../../lib/session";
 import { displayEmail } from "../../lib/identity";
 import { useMeRealtime } from "../../lib/realtime";
 import { countdown, formatDateTime, formatMoment, timeAgo, useNow } from "../../lib/time";
-import { Badge, Button, Callout, EmptyState, Field, Input, Menu, SectionCard, Skeleton, StatusDot, cn } from "../../components/ui";
+import { Badge, Button, Callout, Checkbox, EmptyState, Field, Input, Menu, SectionCard, Skeleton, StatusDot, cn } from "../../components/ui";
 import { CopyButton } from "../../components/CodeBlock";
 import { Dialog, useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { errorMessage, useCurrentOrg } from "../../shell/Shell";
-import { cappedText, closedText, duration, enableCommand, machinesKey, nameRefusal, passkeyRefusal, promptFailed, rememberText, renewalsKey, secureOrigin } from "../renewal/renewal";
+import { addressChangedText, cappedText, closedText, duration, enableCommand, machinesKey, nameRefusal, passkeyRefusal, promptFailed, rememberText, renewalsKey, secureOrigin } from "../renewal/renewal";
 import { useRenewalDecision } from "../renewal/useRenewalDecision";
+import { useSeveralDecisions, type Outcome } from "../renewal/useSeveralDecisions";
 
 /**
  * Your machines (ADR-0082 Decision 1): the machines that can ask their
@@ -117,6 +118,8 @@ export function YourMachinesPage() {
 
   const waiting = machines?.filter((m) => m.request) ?? [];
   const rest = machines?.filter((m) => !m.request) ?? [];
+  const several = useSeveralDecisions(waiting.map((m) => m.request!.id));
+  const together = (several.approvable.size > 1 || several.busy) && secureOrigin();
   const renamed = machines?.find((m) => m.id === renaming);
   const toRemember = machines?.find((m) => m.id === remembering);
   const actions = (m: MyMachine) => (
@@ -163,17 +166,43 @@ export function YourMachinesPage() {
         </div>
       ) : (
         <>
+          {several.outcome && <SeveralOutcome outcome={several.outcome} />}
           {waiting.length > 0 && (
             <section aria-label="Waiting for you" className="space-y-3" data-testid="machines-waiting">
               <h2 className="flex items-center gap-2 text-[15px] font-semibold">
                 <StatusDot tone="warn" className="animate-pulse" />
                 Waiting for you
               </h2>
+              {together && (
+                <p className="text-[13px] text-muted" data-testid="several-hint">
+                  Tick the ones you expect. One passkey check approves them all.
+                </p>
+              )}
               <div className={cn("grid gap-3", waiting.length > 1 && "xl:grid-cols-2")}>
                 {waiting.map((m) => (
-                  <WaitingMachine key={m.request!.id} machine={m} request={m.request!} actions={actions(m)} />
+                  <WaitingMachine
+                    key={m.request!.id}
+                    machine={m}
+                    request={m.request!}
+                    actions={actions(m)}
+                    ticked={several.chosen.has(m.request!.id)}
+                    onTick={together && several.approvable.has(m.request!.id) ? (on) => several.tick(m.request!.id, on) : undefined}
+                    locked={several.busy}
+                  />
                 ))}
               </div>
+              {several.error && (
+                <p className="text-[13px] text-deny" role="alert" data-testid="several-failed">
+                  {several.error}
+                </p>
+              )}
+              {together && (
+                <div className="sticky bottom-3 z-10 rounded-2xl border border-bd bg-raised p-3 shadow-pop" data-testid="several-bar">
+                  <Button variant="primary" size="lg" className="w-full max-sm:h-12" icon={<Fingerprint size={18} />} loading={several.busy} disabled={several.busy || several.chosen.size === 0} data-testid="several-approve" onClick={() => void several.approve()}>
+                    {several.chosen.size === 0 ? "Tick a computer first" : `Approve ${several.chosen.size} ${several.chosen.size === 1 ? "computer" : "computers"} with passkey`}
+                  </Button>
+                </div>
+              )}
             </section>
           )}
           {waiting.length > 0 && intro}
@@ -364,7 +393,23 @@ function MachineRow({
  * A machine that waits for its person. The time approving gives is the one
  * the server renders for this request, and approving signs exactly that.
  */
-function WaitingMachine({ machine: m, request, actions }: { machine: MyMachine; request: PendingRenewal; actions: React.ReactNode }) {
+function WaitingMachine({
+  machine: m,
+  request,
+  actions,
+  ticked,
+  onTick,
+  locked,
+}: {
+  machine: MyMachine;
+  request: PendingRenewal;
+  actions: React.ReactNode;
+  ticked: boolean;
+  /** Given when several wait: this one is then ticked, and one button below approves them all. */
+  onTick: ((on: boolean) => void) | undefined;
+  /** Several are being approved. */
+  locked: boolean;
+}) {
   const now = useNow(1000);
   const { loaded, busy, error, notice, approve, deny } = useRenewalDecision(request.id);
   const page = loaded.isError ? undefined : loaded.data;
@@ -419,9 +464,18 @@ function WaitingMachine({ machine: m, request, actions }: { machine: MyMachine; 
                 </p>
                 <p className="mt-0.5 text-xs text-muted">
                   {duration(Math.max(60, Math.round((new Date(page.quotedExpiresAt).getTime() - now) / 1000)))} from now
-                  {page.shortensSource && `, sooner than now (${formatMoment(page.sourceExpiresAt, now)})`}
                 </p>
+                {page.shortensSource && (
+                  <p className="mt-1.5 text-xs text-muted" data-testid="waiting-shortens">
+                    That is less time than it has now: it is signed in until {formatMoment(page.sourceExpiresAt, now)}.
+                  </p>
+                )}
               </div>
+            )}
+            {page.addressChanged && (
+              <p className="mt-2 text-[13px] text-muted" data-testid="waiting-address-changed">
+                {addressChangedText}
+              </p>
             )}
             <details className="group mt-2">
               <summary className="flex min-h-9 cursor-pointer list-none items-center gap-1.5 text-[13px] text-muted hover:text-fg max-sm:min-h-11 [&::-webkit-details-marker]:hidden">
@@ -458,23 +512,34 @@ function WaitingMachine({ machine: m, request, actions }: { machine: MyMachine; 
               ) : (
                 <>
                   <div className="flex gap-2">
-                    <Button
-                      variant="primary"
-                      size="lg"
-                      className="min-w-0 flex-1 max-sm:h-12 max-[359px]:px-2 max-[359px]:[&>svg]:hidden"
-                      icon={<Fingerprint size={18} />}
-                      loading={busy === "approve"}
-                      disabled={busy !== null}
-                      data-testid={`waiting-approve-${request.id}`}
-                      onClick={() => void approve(page)}
-                    >
-                      Approve with passkey
-                    </Button>
-                    <Button variant="danger" size="lg" className="max-sm:h-12" loading={busy === "deny"} disabled={busy !== null} data-testid={`waiting-deny-${request.id}`} onClick={() => void deny()}>
+                    {onTick ? (
+                      <Checkbox
+                        className="min-w-0 flex-1 !items-center rounded-lg max-sm:min-h-12 border border-bd px-3.5 font-medium has-[:checked]:border-accent has-[:checked]:bg-accent/10 [&>input]:!mt-0 [&>input]:!size-5"
+                        checked={ticked}
+                        disabled={locked || busy !== null}
+                        onChange={onTick}
+                        label="Approve this one"
+                        data-testid={`waiting-tick-${request.id}`}
+                      />
+                    ) : (
+                      <Button
+                        variant="primary"
+                        size="lg"
+                        className="min-w-0 flex-1 max-sm:h-12 max-[359px]:px-2 max-[359px]:[&>svg]:hidden"
+                        icon={<Fingerprint size={18} />}
+                        loading={busy === "approve"}
+                        disabled={busy !== null || locked}
+                        data-testid={`waiting-approve-${request.id}`}
+                        onClick={() => void approve(page)}
+                      >
+                        Approve with passkey
+                      </Button>
+                    )}
+                    <Button variant="danger" size="lg" className="max-sm:h-12" loading={busy === "deny"} disabled={busy !== null || locked} data-testid={`waiting-deny-${request.id}`} onClick={() => void deny()}>
                       Deny
                     </Button>
                   </div>
-                  <p className="mt-2.5 text-xs text-muted">Approve only if you expect this computer to ask.</p>
+                  {!onTick && <p className="mt-2.5 text-xs text-muted">Approve only if you expect this computer to ask.</p>}
                 </>
               )}
             </div>
@@ -482,6 +547,30 @@ function WaitingMachine({ machine: m, request, actions }: { machine: MyMachine; 
         )}
       </div>
     </article>
+  );
+}
+
+/** What approving several did, for as long as the page is open: the cards it was about may be gone. */
+function SeveralOutcome({ outcome: { approved, not } }: { outcome: Outcome }) {
+  return (
+    <Callout
+      tone={not.length ? "warn" : "success"}
+      role="status"
+      title={approved.length ? `Approved: ${approved.join(", ")}` : "Nothing was approved"}
+      data-testid="several-outcome"
+    >
+      {not.length ? (
+        <ul className="space-y-1">
+          {not.map((line) => (
+            <li key={line} className="[overflow-wrap:anywhere]">
+              Not approved: {line}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        "They are signed in again the next time they connect."
+      )}
+    </Callout>
   );
 }
 

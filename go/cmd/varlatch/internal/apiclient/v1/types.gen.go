@@ -5533,6 +5533,13 @@ type CapabilityExercise struct {
 // CapabilityExerciseItemsKind Present for a one-time code (capability values.totp) and for an OAuth connection's access token (capability oauth.connections).
 type CapabilityExerciseItemsKind string
 
+// ChosenRenewal A renewal request with the quote shown for it.
+type ChosenRenewal struct {
+	QuotedExpiresAt time.Time `json:"quotedExpiresAt"`
+	Renewal         string    `json:"renewal"`
+	SettingsVersion int       `json:"settingsVersion"`
+}
+
 // ConfigItemSearchResult One (project, item name) search hit (ADR-0030). Metadata only — never Values, version history, or value-derived fields. The environments list contains only authorized, navigable Environments in which the name is effectively present; it is bounded and its truncation flag never reveals hidden-candidate counts.
 type ConfigItemSearchResult struct {
 	Environments []struct {
@@ -7978,6 +7985,9 @@ type RenewalOperationId = string
 
 // RenewalPage What a renewal request's page shows (ADR-0074 Decision 3).
 type RenewalPage struct {
+	// AddressChanged A pending request came from another address than the machine's last approved one. A note only.
+	AddressChanged bool `json:"addressChanged"`
+
 	// Capped The quote is under 10 minutes away because of the chain cap; approving closes it as capped.
 	Capped bool `json:"capped"`
 
@@ -8002,6 +8012,16 @@ type RenewalPage struct {
 	// ShortensSource Approving lowers the current session's expiry to the quote.
 	ShortensSource  bool      `json:"shortensSource"`
 	SourceExpiresAt time.Time `json:"sourceExpiresAt"`
+}
+
+// RenewalResult defines model for RenewalResult.
+type RenewalResult struct {
+	// Page What a renewal request's page shows (ADR-0074 Decision 3).
+	Page RenewalPage `json:"page"`
+
+	// QuoteStale Not approved; still pending with a new quote.
+	QuoteStale bool   `json:"quoteStale"`
+	Renewal    string `json:"renewal"`
 }
 
 // RenewalState A renewal request's state as the machine reads it (ADR-0074 Decision 2). Tokens, proofs and candidate hashes never appear.
@@ -9316,6 +9336,18 @@ type UpdateMyProfileJSONBody struct {
 	Name  *string                   `json:"name,omitempty"`
 }
 
+// ApproveSeveralRenewalsJSONBody defines parameters for ApproveSeveralRenewals.
+type ApproveSeveralRenewalsJSONBody struct {
+	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
+	Assertion map[string]interface{} `json:"assertion"`
+	Requests  []ChosenRenewal        `json:"requests"`
+}
+
+// StartSeveralRenewalApprovalsJSONBody defines parameters for StartSeveralRenewalApprovals.
+type StartSeveralRenewalApprovalsJSONBody struct {
+	Requests []ChosenRenewal `json:"requests"`
+}
+
 // ConfirmRenewalEnrollmentJSONBody defines parameters for ConfirmRenewalEnrollment.
 type ConfirmRenewalEnrollmentJSONBody struct {
 	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
@@ -10538,6 +10570,12 @@ type ConfirmMyPasskeyJSONRequestBody ConfirmMyPasskeyJSONBody
 
 // UpdateMyProfileJSONRequestBody defines body for UpdateMyProfile for application/json ContentType.
 type UpdateMyProfileJSONRequestBody UpdateMyProfileJSONBody
+
+// ApproveSeveralRenewalsJSONRequestBody defines body for ApproveSeveralRenewals for application/json ContentType.
+type ApproveSeveralRenewalsJSONRequestBody ApproveSeveralRenewalsJSONBody
+
+// StartSeveralRenewalApprovalsJSONRequestBody defines body for StartSeveralRenewalApprovals for application/json ContentType.
+type StartSeveralRenewalApprovalsJSONRequestBody StartSeveralRenewalApprovalsJSONBody
 
 // ConfirmRenewalEnrollmentJSONRequestBody defines body for ConfirmRenewalEnrollment for application/json ContentType.
 type ConfirmRenewalEnrollmentJSONRequestBody ConfirmRenewalEnrollmentJSONBody

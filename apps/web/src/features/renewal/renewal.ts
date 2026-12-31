@@ -112,6 +112,9 @@ function refusedText(rule: string | null, machine: string): string {
   }
 }
 
+/** A note, not a warning: laptops move (ADR-0082 Decision 4). */
+export const addressChangedText = "It asks from a different internet address than the last time you approved it. That is normal if you moved it.";
+
 /** A refusal's details.reason, when the server gave one. */
 export function reasonOf(err: unknown): string | null {
   if (err instanceof VarlatchApiError && typeof err.details?.reason === "string") return err.details.reason;

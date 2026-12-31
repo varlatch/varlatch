@@ -10,7 +10,7 @@ import { Button, Callout, Spinner } from "../../components/ui";
 import { BrandMark } from "../../shell/BrandMark";
 import { CenteredCard } from "../../shell/AuthScreens";
 import { errorMessage } from "../../shell/Shell";
-import { cappedText, closedText, duration, secureOrigin, sourceLeft } from "./renewal";
+import { addressChangedText, cappedText, closedText, duration, secureOrigin, sourceLeft } from "./renewal";
 import { useRenewalDecision } from "./useRenewalDecision";
 
 /**
@@ -84,6 +84,11 @@ export function RenewalRequestPage() {
                   </p>
                 )}
               </div>
+            )}
+            {page.addressChanged && (
+              <p className="mt-4 text-[13px] text-muted" data-testid="renewal-address-changed">
+                {addressChangedText}
+              </p>
             )}
             {!page.capped && <p className="mt-4 text-[13px] font-medium">Approve only if you expect this machine to ask.</p>}
             {notice && (

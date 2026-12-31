@@ -656,6 +656,25 @@ func (q *Queries) InsertRenewedCredential(ctx context.Context, arg InsertRenewed
 	return err
 }
 
+const lastApprovedRenewalAddress = `-- name: LastApprovedRenewalAddress :one
+SELECT requester_ip FROM renewal_requests
+WHERE identity_id = ? AND chain_id = ? AND status = 'approved'
+ORDER BY decided_at DESC, id DESC LIMIT 1
+`
+
+type LastApprovedRenewalAddressParams struct {
+	IdentityID string
+	ChainID    string
+}
+
+// Where a machine's last approved request came from (ADR-0082 Decision 4).
+func (q *Queries) LastApprovedRenewalAddress(ctx context.Context, arg LastApprovedRenewalAddressParams) (sql.NullString, error) {
+	row := q.db.QueryRowContext(ctx, lastApprovedRenewalAddress, arg.IdentityID, arg.ChainID)
+	var requester_ip sql.NullString
+	err := row.Scan(&requester_ip)
+	return requester_ip, err
+}
+
 const lowerCredentialExpiry = `-- name: LowerCredentialExpiry :one
 UPDATE credentials SET expires_at = ?1
 WHERE id = ?2 AND (expires_at IS NULL OR expires_at > ?1)

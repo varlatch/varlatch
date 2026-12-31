@@ -226,6 +226,26 @@ func TestRemoteRenewalOverHTTP(t *testing.T) {
 	}
 	rp := jsonOf(t, do(s, "GET", "/v1/me/renewals/"+id, "", dash), 200)
 	quote, version := rp["quotedExpiresAt"].(string), rp["settingsVersion"].(float64)
+	// Several at once: the dashboard's session only, 1 to 20, and every
+	// request the caller's own. Approving a set comes further down.
+	set := fmt.Sprintf(`"requests":[{"renewal":%q,"quotedExpiresAt":%q,"settingsVersion":%d}]`, id, quote, int(version))
+	for _, c := range []struct {
+		path, body string
+		headers    map[string]string
+		want       int
+	}{
+		{"/options", "{" + set + "}", asCLI, 403},
+		{"", "{" + set + `,"assertion":{}}`, asCLI, 403},
+		{"/options", `{"requests":[]}`, dash, 422},
+		{"/options", `{}`, dash, 422},
+		{"/options", strings.Replace("{"+set+"}", id, "rnw_nobody", 1), dash, 404},
+		{"", "{" + set + "}", dash, 422},
+		{"", "{" + set + `,"assertion":{}}`, dash, 403},
+	} {
+		if w := do(s, "POST", "/v1/me/renewal-approvals"+c.path, c.body, c.headers); w.Code != c.want {
+			t.Fatalf("several %q %s: %d %s, want %d", c.path, c.body, w.Code, w.Body, c.want)
+		}
+	}
 	options := fmt.Sprintf(`{"quotedExpiresAt":%q,"settingsVersion":%d}`, quote, int(version))
 	approved := jsonOf(t, do(s, "POST", "/v1/me/renewals/"+id+"/approve", assert("/v1/me/renewals/"+id+"/options", options), dash), 200)
 	request := approved["request"].(map[string]any)
@@ -285,6 +305,27 @@ func TestRemoteRenewalOverHTTP(t *testing.T) {
 	if after := chainEnds(); !after[0].Equal(ends[0].Add(-6 * 24 * time.Hour)) {
 		t.Fatalf("chainEndsAt %v after the max age became 1 day, was %v", after[0], ends[0])
 	}
+
+	// The renewed session asks again, approved this time as a set of one.
+	sop := randomOperationID(t)
+	third := auth.GenerateToken(auth.KindCLI)
+	asked := jsonOf(t, m.send("POST", "/v1/auth/renewals", "", fmt.Appendf(nil, `{"operation_id":%q,"candidate_hash":%q}`, sop, auth.HashToken(third)), auth.ProofRenewalCreate, sop, candidate), 201)["id"].(string)
+	rp = jsonOf(t, do(s, "GET", "/v1/me/renewals/"+asked, "", dash), 200)
+	if rp["addressChanged"] != false {
+		t.Fatalf("page %v", rp)
+	}
+	set = fmt.Sprintf(`"requests":[{"renewal":%q,"quotedExpiresAt":%q,"settingsVersion":%d}]`, asked, rp["quotedExpiresAt"], int(rp["settingsVersion"].(float64)))
+	body := strings.TrimSuffix(assert("/v1/me/renewal-approvals/options", "{"+set+"}"), "}") + "," + set + "}"
+	w = do(s, "POST", "/v1/me/renewal-approvals", body, dash)
+	results := jsonOf(t, w, 200)["results"].([]any)
+	if r := results[0].(map[string]any); len(results) != 1 || w.Header().Get("Cache-Control") != "no-store" || r["renewal"] != asked || r["quoteStale"] != false ||
+		r["page"].(map[string]any)["request"].(map[string]any)["status"] != "approved" {
+		t.Fatalf("several %v", results)
+	}
+	if w := do(s, "GET", "/v1/me", "", map[string]string{"Authorization": "Bearer " + third}); w.Code != 200 {
+		t.Fatalf("first use after a set %d %s", w.Code, w.Body)
+	}
+	candidate = third
 
 	// Proof failures, and the generic refusal of an unknown bearer.
 	_, wrong, _ := ed25519.GenerateKey(rand.Reader)
