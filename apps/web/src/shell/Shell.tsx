@@ -317,7 +317,7 @@ export function Shell() {
           </FreezeGate>
         </div>
       </main>
-      <CommandPalette />
+      <CommandPalette currentOrg={org} />
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   );
