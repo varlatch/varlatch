@@ -9,6 +9,10 @@ fixes.
 
 ### Changed
 
+- **The block in `AGENTS.md` is a third of its size**, about 1,800 bytes instead of
+  5,900. Coding agents load it in every session. It keeps the rules that protect
+  your secrets and points to the skill for the steps. Run `varlatch agents install`
+  in a repository to get it; `--check` fails there until you do.
 - **An app you connect also reads values that aren't secret**, as the page where
   you approve it already said. Until now it got only names and secrets, so a
   secret with a reference to such a value, like `${DB_HOST}`, reached the app

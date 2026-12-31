@@ -39,3 +39,11 @@ func TestSkillFilesCurrent(t *testing.T) {
 		}
 	}
 }
+
+// Every session of a coding agent loads the block, in every repository: what
+// only some tasks need belongs in the skill.
+func TestAgentsBlockStaysShort(t *testing.T) {
+	if n := len(AgentsBlock()); n > 2048 {
+		t.Errorf("the AGENTS.md block is %d bytes, over 2048: move steps to the skill", n)
+	}
+}
