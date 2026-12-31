@@ -15,6 +15,7 @@ import {
   Plus,
   ScrollText,
   Search,
+  Server,
   Settings,
   ShieldCheck,
   Sun,
@@ -27,6 +28,9 @@ import { useSession } from "../lib/session";
 import { applyTheme } from "../lib/theme";
 import { modKey } from "../lib/hotkeys";
 import { inMenu, useAccessView, useOrganizationPermission } from "../features/access/shared";
+import { accessTabs } from "../features/access/tabs";
+import { SERVER_TABS, SERVER_TAB_TEXT } from "../features/installation/tabs";
+import { remoteRenewalAvailable } from "../features/renewal/renewal";
 import { keys, useCapability } from "../features/projects/hooks";
 import { environmentCreationAccess, useProjectPermissions } from "../features/projects/permissions";
 import { isTailnetOnly } from "../lib/tailnet";
@@ -114,6 +118,24 @@ const PAGES = [
   { key: "settings", label: "Settings", icon: Settings, keys: ["G", "S"] },
 ] as const;
 
+/**
+ * What a page is made of, each with an address of its own. Offered only while
+ * searching, with the page it belongs to beside it, so that the palette opens
+ * on a short list. A new page or tab belongs here too (commandPalette.test.tsx
+ * checks the routes).
+ */
+const ACCOUNT_TABS = [
+  { key: "profile", label: "Profile", to: "/account" },
+  { key: "security", label: "Security", to: "/account/security", search: "passkeys" },
+  { key: "machines", label: "My computers", to: "/account/machines", search: "machines devices" },
+  { key: "sessions", label: "Sessions", to: "/account/sessions" },
+];
+const ENVIRONMENT_TABS = [
+  { key: "integrations", label: "Integrations" },
+  { key: "activity", label: "Activity" },
+];
+const PROJECT_TABS = [{ key: "contract", label: "Contract" }, ...ENVIRONMENT_TABS];
+
 /** Lower is better: exact, prefix, word start, anywhere. */
 function score(e: Entry, needle: string): number {
   const label = e.label.toLowerCase();
@@ -124,12 +146,13 @@ function score(e: Entry, needle: string): number {
   return 3;
 }
 
-export function CommandPalette() {
+/** `currentOrg` is the menu's Organization, for the pages outside one (account, Server). */
+export function CommandPalette({ currentOrg }: { currentOrg?: string | undefined }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { api } = useSession();
   const route = /^\/o\/([^/]+)(?:\/p\/([^/]+)(?:\/e\/([^/]+))?)?/.exec(location.pathname);
-  const org = route?.[1];
+  const org = route?.[1] ?? currentOrg;
   const routeProject = route?.[2];
   const routeEnv = route?.[3] ? decodeURIComponent(route[3]) : undefined;
   useOrgRealtime(org, ["project", "environment"], [["projects", org], ["environments", org]]);
@@ -138,7 +161,8 @@ export function CommandPalette() {
   const sees = useAccessView(org);
 
   const [open, setOpen] = useState(false);
-  const mayManageOrgProjects = useOrganizationPermission(org, "project.manage", open && canCreate) !== "denied";
+  // Asked wherever the palette opens: on the account and Server pages nothing else does, and `sees` only reads the answer.
+  const mayManageOrgProjects = useOrganizationPermission(org, "project.manage", open) !== "denied";
   const [text, setText] = useState("");
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -225,6 +249,20 @@ export function CommandPalette() {
     staleTime: 30_000,
   });
 
+  // Installation Admins only: the shell's admin-only read answered (useAdminRelease); this asks nothing itself.
+  const admin = Boolean(
+    useQuery({ queryKey: ["installation-backups"], queryFn: () => api.getInstallationBackups(), enabled: false }).data,
+  );
+  // The watcher's tab is there once it is turned on, or when its state cannot be read (WatcherTab).
+  const canWatch = useCapability("installation.watcher");
+  const watcher = useQuery({
+    queryKey: ["installation-watcher"],
+    queryFn: () => api.getInstallationWatcher(),
+    enabled: open && admin && canWatch,
+    retry: false,
+  });
+  const watcherShown = canWatch && (watcher.isError || watcher.data?.enabled === true);
+
   const theme = typeof document !== "undefined" && document.documentElement.dataset.theme === "light" ? "light" : "dark";
 
   const groups = ((): { group: Group; entries: Entry[] }[] => {
@@ -242,6 +280,64 @@ export function CommandPalette() {
           }))
         : []),
       { id: "page:account", group: "pages", label: "My account", icon: <UserRound size={16} />, keys: ["G", "M"], to: "/account" },
+      ...(admin
+        ? [{ id: "page:server", group: "pages" as const, label: "Server", icon: <Server size={16} />, search: "installation", to: "/installation/settings" }]
+        : []),
+    ];
+    const renewal = remoteRenewalAvailable();
+    const projectBase = `${base}/p/${routeProject}`;
+    const envBase = `${projectBase}/e/${encodeURIComponent(routeEnv ?? "")}`;
+    const subpages: Entry[] = [
+      // Of the environment and the project that are open.
+      ...(org && routeProject && routeEnv
+        ? ENVIRONMENT_TABS.map((t) => ({
+            id: `page:environment:${t.key}`,
+            group: "pages" as const,
+            label: t.label,
+            icon: <FolderClosed size={16} />,
+            hint: `${routeProject} / ${routeEnv}`,
+            hintMono: true,
+            to: `${envBase}/${t.key}`,
+          }))
+        : []),
+      ...(org && routeProject
+        ? PROJECT_TABS.map((t) => ({
+            id: `page:project:${t.key}`,
+            group: "pages" as const,
+            label: t.label,
+            icon: <FolderClosed size={16} />,
+            hint: routeProject,
+            hintMono: true,
+            to: `${projectBase}/${t.key}`,
+          }))
+        : []),
+      ...ACCOUNT_TABS.filter((t) => t.key !== "machines" || renewal).map(({ key, ...t }) => ({
+        ...t,
+        id: `page:account:${key}`,
+        group: "pages" as const,
+        icon: <UserRound size={16} />,
+        hint: "My account",
+      })),
+      ...(org && inMenu("access", sees)
+        ? accessTabs(sees).map((t) => ({
+            id: `page:access:${t.key}`,
+            group: "pages" as const,
+            label: t.label,
+            icon: <Users size={16} />,
+            hint: "Access",
+            to: `${base}/access?tab=${t.key}`,
+          }))
+        : []),
+      ...(admin
+        ? SERVER_TABS.filter((t) => (t !== "watcher" || watcherShown) && (t !== "renewal" || renewal)).map((t) => ({
+            id: `page:server:${t}`,
+            group: "pages" as const,
+            label: SERVER_TAB_TEXT[t].label,
+            icon: <Server size={16} />,
+            hint: "Server",
+            to: `/installation/settings?tab=${t}`,
+          }))
+        : []),
     ];
     const projectEntries: Entry[] = projectList.map((p) => ({
       id: p.slug,
@@ -359,7 +455,7 @@ export function CommandPalette() {
       { group: "environments" as const, entries: pick(envEntries, 6) },
       { group: "projects" as const, entries: pick(projectEntries, 6) },
       { group: "items" as const, entries: itemEntries },
-      { group: "pages" as const, entries: pick(pages, 6) },
+      { group: "pages" as const, entries: pick([...pages, ...subpages], 10) },
       { group: "actions" as const, entries: pick(actions, 6) },
     ].filter((g) => g.entries.length > 0);
   })();
