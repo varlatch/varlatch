@@ -5,11 +5,11 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.75.0 (2026-12-31)
 
 A computer you remember can ask your phone for a new session after a weekend or a
-holiday, so you no longer have to sign in there again. Going back to 0.74.0 stays
-possible.
+holiday, so you no longer have to sign in there again, and you approve several
+waiting computers with one passkey check. Going back to 0.74.0 stays possible.
 
 ### Upgrading
 
@@ -32,7 +32,6 @@ possible.
 - **The CLI says what to do when your session has ended.** On a machine with remote
   renewal, the error is followed by the one command that helps: ask your phone, or
   sign in again. `varlatch status --json` has the answer as `canAsk`.
-
 - **Approve several computers at once.** When more than one waits for you under
   **Account → My computers**, tick the ones you expect and approve them with one
   passkey check, up to 20. Nothing is ticked for you, and one that changed in the
