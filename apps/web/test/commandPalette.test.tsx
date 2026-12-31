@@ -135,6 +135,13 @@ describe("the command palette's pages", () => {
     fake.renewal = false;
     await openPalette("/o/acme/projects", { actions: ["organization.read"] });
     for (const text of ["my computers", "roles and teams", "people", "backups", "server"]) expect(await search(text)).toEqual([]);
+    await act(async () => root.unmount());
+
+    // Loaded on an account page, where nothing else asks what the caller may do.
+    fake.capabilities = ["organizations.permissions"];
+    fake.api.myOrganizationPermissions = async () => ({ actions: ["organization.read"], manageIntegrations: false });
+    await openPalette("/account/sessions");
+    for (const text of ["roles and teams", "people", "audit log", "connections"]) expect(await search(text)).toEqual([]);
   });
 
   it("offers every page in the shell", async () => {

@@ -161,7 +161,8 @@ export function CommandPalette({ currentOrg }: { currentOrg?: string | undefined
   const sees = useAccessView(org);
 
   const [open, setOpen] = useState(false);
-  const mayManageOrgProjects = useOrganizationPermission(org, "project.manage", open && canCreate) !== "denied";
+  // Asked wherever the palette opens: on the account and Server pages nothing else does, and `sees` only reads the answer.
+  const mayManageOrgProjects = useOrganizationPermission(org, "project.manage", open) !== "denied";
   const [text, setText] = useState("");
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
