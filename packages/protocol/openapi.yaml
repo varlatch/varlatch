@@ -2362,8 +2362,8 @@ paths:
       summary: >
         Let an app read every value of this environment (capability
         apps.connect): makes a service identity, one Grant of
-        config.metadata.read and secret.reveal on the environment, and one
-        credential, together. Needs identity.manage and policy.manage, and
+        config.metadata.read, config.value.read and secret.reveal on the
+        environment, and one credential, together. Needs identity.manage and policy.manage, and
         always a step-up approval by the person who asks (STEP_UP_REQUIRED,
         operation identity.create), whatever the Organization's Security
         Controls. Only the dashboard's session of a person may call it

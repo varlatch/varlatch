@@ -193,12 +193,12 @@ func TestConnectApp(t *testing.T) {
 	}
 	app := authz.Principal{IdentityID: out["identityId"].(string), IdentityKind: "service", CredentialID: out["credentialId"].(string), OrganizationID: "org_acme"}
 	for _, env := range []string{"env_prod", "env_stg", "env_dev"} {
-		for _, action := range []string{"config.metadata.read", "secret.reveal", "config.value.write", "environment.manage"} {
+		for _, action := range []string{"config.metadata.read", "config.value.read", "secret.reveal", "config.value.write", "environment.manage"} {
 			d, err := authz.Decide(t.Context(), f.store.Reader(), app, action, authz.Resource{OrganizationID: "org_acme", ProjectID: "prj_api", Environment: &authz.Environment{ID: env, RootID: env, Tier: "production"}}, authz.Options{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := env == "env_prod" && (action == "config.metadata.read" || action == "secret.reveal"); d.Allowed != want {
+			if want := env == "env_prod" && (action == "config.metadata.read" || action == "config.value.read" || action == "secret.reveal"); d.Allowed != want {
 				t.Errorf("%s in %s: %v", action, env, d.Allowed)
 			}
 		}

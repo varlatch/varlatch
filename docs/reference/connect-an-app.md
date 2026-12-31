@@ -39,9 +39,10 @@ admin is.
 Varlatch then makes, together:
 
 - a machine identity of the kind `service`, named after the app and its words;
-- a grant with `config.metadata.read` and `secret.reveal` on that environment.
-  Like any grant on an environment, it covers the environments derived from
-  it. It changes nothing and reaches no other environment;
+- a grant with `config.metadata.read`, `config.value.read` and `secret.reveal`
+  on that environment: the app reads its secrets and its other values. Like any
+  grant on an environment, it covers the environments derived from it. It
+  changes nothing and reaches no other environment;
 - a credential. It doesn't expire, unless your organization enforces
   [credential lifetimes](security-controls.md): then it gets the
   organization's default, and the app has to be connected again before that.
@@ -60,6 +61,11 @@ The audit log names the app and your approval with each of the three.
 
 To end it, retire the identity under **Access**, **Machines**. Connecting the
 same app again makes another identity and doesn't end the earlier one.
+
+An app that was connected to Varlatch 0.73.0 or older reads only names and
+secrets. A secret that [refers](contract-semantics.md#validation-reports) to a
+value that isn't secret then reaches it with the reference still in it, such as
+`${DB_HOST}`. Connect the app again to let it read those values too.
 
 ### An app that signs in with its own tokens
 
@@ -163,6 +169,13 @@ In Go:
 info := strings.Join([]string{"varlatch-connect-v1", returnTo, org, project, environment}, "\n")
 token, err := hpke.Open(key, hpke.HKDFSHA256(), hpke.AES256GCM(), []byte(info), sealed)
 ```
+
+With the token, `POST …/environments/{environment}/disclosures` gives the secrets
+you name, and `GET …/environments/{environment}/effective-configuration?include=values`
+what isn't secret. `callerView.unexpanded` in the answer names each item whose
+`value` still has a reference in it, for example to another secret that you
+didn't ask for. Don't start anything with such a value. During a rotation,
+`retiring.value` is the old value as it was stored, with its references.
 
 What's on your side:
 
