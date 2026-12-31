@@ -296,7 +296,8 @@ machine to ask, also sign it out under **Account → My computers**.
   Nothing is renewed, and the machine can ask again.
 - **24-hour grace window:** you do not have to catch a session before it
   expires. An enrolled machine can still ask for a renewal for up to **24
-  hours** after its session expired, as long as the session was not revoked and
+  hours** after its session expired (longer for a
+  [remembered](#remember-a-computer) computer), as long as the session was not revoked and
   the chain has not ended. That covers an overnight run whose session expired
   hours before you see the alert.
 - **Limits:** each machine can have **1 pending request** and make **10 requests

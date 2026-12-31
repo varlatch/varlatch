@@ -98,7 +98,8 @@ on). A session stored with
 at the machine first.
 
 Later, before the session expires (or within the 24-hour grace window after it
-expires):
+expires, longer for a [remembered](../renew-from-your-phone.md#remember-a-computer)
+machine):
 
 ```sh
 varlatch session renew --remote --server https://vault.example.com          # prints the request page
@@ -151,7 +152,7 @@ says after the error which command helps: `varlatch session renew --remote
 
 `varlatch session remote-renewal disable` stops new requests for this
 machine's session (while the stored session is still valid; for an expired
-session still in its 24-hour grace window, use **Stop it asking** in
+session that can still ask, use **Stop it asking** in
 the dashboard's Sessions list) and closes a waiting one on the server. From
 **0.59.0**, the machine remembers it: `status --json` says `disabled`, and
 `remote-renewal enable` and a new `session renew --remote` request refuse with

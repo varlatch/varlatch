@@ -307,7 +307,9 @@ func machineOf(c chain, settings RenewalSettings, request *PendingRenewal, now i
 // ListMachines is GET /v1/me/machines: the person's machines, those waiting
 // for them first, and their CLI sessions without remote renewal. A machine
 // that needs a sign-in is left out once another has its name, or 30 days
-// after its session ended.
+// after its session ended unless it still holds its name (holdsName): a
+// remembered one can ask again once the installation allows it, so its person
+// can still end it.
 func (s *Service) ListMachines(ctx context.Context, identityID string) ([]Machine, []MachineSession, error) {
 	db := s.store.Reader()
 	now := s.micros()
@@ -328,8 +330,10 @@ func (s *Service) ListMachines(ctx context.Context, identityID string) ([]Machin
 		requests[pending[i].SourceCredentialID] = &pending[i]
 	}
 	all := make([]Machine, 0, len(chains))
+	holds := map[string]bool{}
 	for _, c := range chains {
 		all = append(all, machineOf(c, settings, requests[c.tip.ID], now))
+		holds[c.tip.ChainID.String] = c.holdsName(settings, now)
 	}
 	slices.SortStableFunc(all, func(a, b Machine) int {
 		return cmp.Or(cmp.Compare(machineOrder[a.State], machineOrder[b.State]), cmp.Compare(b.SessionExpiresAt, a.SessionExpiresAt), cmp.Compare(a.ChainID, b.ChainID))
@@ -337,7 +341,7 @@ func (s *Service) ListMachines(ctx context.Context, identityID string) ([]Machin
 	machines := make([]Machine, 0, len(all))
 	listed := map[string]bool{}
 	for _, m := range all {
-		if m.State == MachineSignIn && (m.Named && listed[nameKey(m.Name)] || m.SessionExpiresAt+micro(machineShownFor) <= now) {
+		if m.State == MachineSignIn && (m.Named && listed[nameKey(m.Name)] || m.SessionExpiresAt+micro(machineShownFor) <= now && !holds[m.ChainID]) {
 			continue
 		}
 		listed[nameKey(m.Name)] = true

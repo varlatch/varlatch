@@ -375,3 +375,22 @@ func TestRememberedSettings(t *testing.T) {
 		t.Fatalf("%+v %v", st, err)
 	}
 }
+
+// Blocking remembering does not hide a remembered machine that could ask again
+// once it is allowed: its person can still see and end it.
+func TestBlockedRememberedMachineStaysListed(t *testing.T) {
+	e := newEnv(t)
+	k := newSoftKey(t)
+	me := e.dashboard(k)
+	e.remembering(t, me, auth.RemoteRenewalAllowed, 90*86400, 43200)
+	e.enrollTwoKeyed(t, me, k, true)
+	e.remembering(t, me, auth.RemoteRenewalBlocked, 90*86400, 43200)
+	e.clock.add(40 * day)
+	if got := e.onlyMachine(t, me); !got.Remembered || got.State != auth.MachineSignIn {
+		t.Fatalf("%+v", got)
+	}
+	e.clock.add(60 * day)
+	if machines, _ := e.machines(t, me); len(machines) != 0 {
+		t.Fatalf("past its period: %+v", machines)
+	}
+}
