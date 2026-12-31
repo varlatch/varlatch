@@ -220,6 +220,11 @@ func TestConnectAppWithEntryLinks(t *testing.T) {
 	t.Parallel()
 	f := newConnectFixture(t)
 	body := strings.TrimSuffix(f.body(nil), "}") + `, "entryLinks": true}`
+	// Without it, it's no app that may ask for changes, whatever it is granted later.
+	reads, _ := f.approval(f.body(nil))
+	if status, v, _ := f.send("admin", connectPath, f.body(nil), reads); status != 201 || f.text(`SELECT count(*) FROM identities WHERE connected_app IS NOT NULL`) != "0" {
+		t.Errorf("without entry links: %d %v", status, v)
+	}
 	id, summary := f.approval(body)
 	if want := "It can't change anything, but it can send members to a page here where they enter or change a value"; !strings.Contains(summary, want) {
 		t.Errorf("the summary does not say %s:\n%s", want, summary)
@@ -396,7 +401,7 @@ func TestConnectAppWithTokens(t *testing.T) {
 	})
 	id, summary := f.approvalAt(connectTokensPath, body)
 	for _, want := range []string{`Let apps.example.com use the secrets of \"production\", \"staging\" in project \"api\"`, `"workspace one"`, `"acme/api/production, acme/api/staging"`, "list the names, and let its machines use every secret, there and in environments derived from it, which gives the machines the values. It can't change anything",
-		"ask members to enter missing values", `workspace:w1`, `machine:*`, `production: tokens of`, `each for the run in claim \"job\"`} {
+		"send members to a page here where they enter or change a value", `workspace:w1`, `machine:*`, `production: tokens of`, `each for the run in claim \"job\"`} {
 		if !strings.Contains(summary, want) {
 			t.Errorf("the summary does not say %s:\n%s", want, summary)
 		}
@@ -417,6 +422,10 @@ func TestConnectAppWithTokens(t *testing.T) {
 	}
 	if now := f.text(`SELECT count(*) FROM credentials`); now != credentials {
 		t.Errorf("%s credentials, then %s", credentials, now)
+	}
+	// Only the app itself may ask for changes, not what its machines are.
+	if got := f.text(`SELECT group_concat(id) FROM identities WHERE connected_app IS NOT NULL`); got != out["identityId"] {
+		t.Errorf("%s may ask for changes, not only %v", got, out["identityId"])
 	}
 	connection := out["connection"].(string)
 	if len(connection) < 20 {

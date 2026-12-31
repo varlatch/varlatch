@@ -1911,7 +1911,8 @@ CREATE TABLE sync_destination_names (
 -- an entry link whose value is entered with the right to write of whoever
 -- enters it, not of its maker: never a link anyone may open. connected_app is
 -- the address in connect_apps of the app that a machine was made for on
--- /connect: NULL for any other identity, and for one made before.
+-- /connect, with an approval that it can ask members to change values: NULL
+-- for any other identity, and for one made before.
 ALTER TABLE entry_links ADD COLUMN as_enterer INTEGER NOT NULL DEFAULT 0
   CHECK (as_enterer = 0 OR as_enterer = 1 AND restricted_to <> 'anyone');
 ALTER TABLE identities ADD COLUMN connected_app TEXT CHECK (connected_app <> '');

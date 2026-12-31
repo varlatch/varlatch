@@ -1712,7 +1712,7 @@
       "sync_destination_names": "What a platform last called a sync destination, by Organization, for display only: Go only, schema version 23."
     },
     "columns": {
-      "identities.connected_app": "The address in connect_apps of the app a machine was made for on /connect: Go only, schema version 24.",
+      "identities.connected_app": "The address in connect_apps of the app a machine was made for on /connect, when its approval let it ask for changes: Go only, schema version 24.",
       "webhooks.url_envelope": "The webhook's URL sealed under the Organization KEK (envelope purpose webhook-url): Go only, schema version 9. url keeps the plaintext in this release, and PostgreSQL's url is what goes back.",
       "credentials.renewal_key": "The machine key a remote renewal chain's requests are signed with (ADR-0074), an Ed25519 public key: Go only, schema version 18.",
       "credentials.chain_id": "The remote renewal chain the credential belongs to (ADR-0074): Go only, schema version 18.",

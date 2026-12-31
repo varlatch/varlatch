@@ -5080,7 +5080,7 @@ export interface components {
             accepts?: "value" | "otpauth";
             /** @description Replace the value there is now. Entering is refused when it is another one by then. */
             replace?: boolean;
-            /** @description Let the link do what whoever enters the value may do there themselves: replace a value, or set an item that the active Contract does not name. They then need config.value.write (PERMISSION_DENIED, reason enterer-may-not-write), and the caller does not. Not with restrictedTo anyone. Capability values.entry-links-for-apps. */
+            /** @description Let the link do what whoever enters the value may do there themselves: replace a value, or set an item that the active Contract does not name. They then need config.value.write (PERMISSION_DENIED, reason enterer-may-not-write), and the caller does not. Only for an app that was connected with entryLinks and is in connect_apps (reason not-a-connected-app). Not with restrictedTo anyone. Capability values.entry-links-for-apps. */
             asEnterer?: boolean;
             /**
              * @description member when absent.
@@ -5116,7 +5116,7 @@ export interface components {
                 name: string;
                 /** @enum {string} */
                 kind: "human" | "service" | "workload" | "ci" | "broker" | "agent";
-                /** @description The address in connect_apps of the app this identity was made for on /connect, which the page may lead back to; absent for any other identity */
+                /** @description The address in connect_apps of the app this identity was made for on /connect with entryLinks, which the page may lead back to; absent for any other identity */
                 connectedApp?: string;
             };
             /** Format: date-time */

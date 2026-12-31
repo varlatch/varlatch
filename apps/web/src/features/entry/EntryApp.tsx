@@ -8,7 +8,7 @@ import { CenteredCard } from "../../shell/CenteredCard";
 import { showPreferredTheme } from "../../lib/theme";
 import { qrReader } from "../values/qr";
 import { AppForm, AppTitle } from "./AppWindow";
-import { backTo, EntryRefusal, lookup, signIn, signedIn, strayEnds, submit, takeTokens, type OpenLink } from "./client";
+import { backTo, EntryRefusal, lookup, signIn, signedIn, strayEnds, submit, takeTokens, webAddress, type OpenLink } from "./client";
 import { CORRECTABLE } from "./correctable";
 
 /**
@@ -73,6 +73,7 @@ export function EntryApp() {
         ? `${stored.current.length > 0 ? ` Stored before that: ${stored.current.join(", ")}.` : ""}${state.current === null ? " Open the address again to see what is left to enter." : ""}`
         : "";
     if (err instanceof EntryRefusal) {
+      if (state.current !== null) app.current ??= webAddress(err.connectedApp);
       if (err.reason === "not-for-you") return setStep({ kind: "sign-in", wrong: err.message });
       if (err.code === "AUTHENTICATION_REQUIRED" || err.code === "INVALID_CREDENTIAL") {
         bearer.current = null;
@@ -266,12 +267,20 @@ export function EntryApp() {
           const mine = turn.current;
           if (!confirmed.current) {
             // Somebody signed in long ago confirms that it is them.
-            const somebody = await signIn(false);
-            if (turn.current !== mine) return false;
+            const somebody = await signIn(false).catch((err: unknown) => {
+              if (turn.current === mine) throw err;
+              return null;
+            });
+            if (turn.current !== mine || somebody === null) return false;
             bearer.current = somebody;
             confirmed.current = true;
           }
-          await submit(link.token, bearer.current, value);
+          try {
+            await submit(link.token, bearer.current, value);
+          } catch (err) {
+            if (turn.current === mine) throw err;
+            return false;
+          }
           if (turn.current !== mine) return false;
           stored.current.push(link.view.item ?? "");
           return true;

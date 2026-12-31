@@ -54,9 +54,14 @@ environment, as in the dashboard. Somebody without it is refused, before they
 type anything, with 403 `PERMISSION_DENIED`, reason `enterer-may-not-write`. The
 link stays, for somebody who may.
 
-The maker still needs `entry-link.create`, and nothing more. Such a link is never
-open to anyone: they have to sign in. `/v1/meta` lists
-`values.entry-links-for-apps`; an older server refuses the field.
+Only an app that was [connected](connect-an-app.md) with an approval that says it may
+ask for changes can make such a link, while `connect_apps` names it: 403
+`PERMISSION_DENIED`, reason `not-a-connected-app`, otherwise. `entry-link.create`
+alone, granted by hand or before, only asks for what is missing, as it always did.
+Such a link is never open to anyone: they have to sign in.
+
+Use the field only when `/v1/meta` lists `values.entry-links-for-apps`: an older
+server ignores it, and makes an ordinary link or refuses to replace.
 
 ## When a link ends
 
@@ -203,9 +208,14 @@ https://varlatch.example.com/entry#vlt_entry_…&state=…
   that `state` is one you gave this person.
 
 The address to go back to is not in the link: it is the one the app had when it was
-connected, and Varlatch knows it from that approval. For a link that anyone else made,
+connected with `entry_links` or `entryLinks`, and Varlatch knows it from that
+approval, as long as `connect_apps` still names it. For a link that anyone else made,
 `state` changes nothing, and the page shows whose words are whose as always. An app
 connected before this release has to be connected again.
+
+Somebody who may not change values there is told so, and led back with
+`entry=cancelled`. When the link is unknown or ended already, the page can't know
+where they came from, and says that they can close it.
 
 The page has `Cross-Origin-Opener-Policy: same-origin`, so the window that opened it
 can't see it, or whether it was closed. Let your own page, where the person comes back,

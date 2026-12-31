@@ -207,7 +207,7 @@ func (s ConnectSignIn) words() string {
 func (in ConnectTokensInput) binding(organizationID string) *auth.Binding {
 	may := "list the names, and let its machines use every secret, there and in environments derived from it, which gives the machines the values. It can't change anything"
 	if in.EntryLinks {
-		may += ", but it can ask members to enter missing values"
+		may += ", but it can send members to a page here where they enter or change a value"
 	}
 	names := make([]string, len(in.Uses))
 	places := make([]string, len(in.Uses))
@@ -285,9 +285,6 @@ func ConnectAppWithTokens(ctx context.Context, w *write.Writer, approvals *auth.
 			}); err != nil {
 				return "", err
 			}
-			if err := madeFor(ctx, tx, id, in.ReturnTo); err != nil {
-				return "", err
-			}
 			_, err := audit.Record(ctx, tx, audit.Event{
 				Type: "identity.created", Decision: audit.Info, ActorIdentityID: &actor, OrganizationID: &organizationID,
 				Action: &action, Resource: jsvalue.Object{{Key: "identityId", Value: id}}, Metadata: append(jsvalue.Object{{Key: "kind", Value: kind}}, made()...),
@@ -317,6 +314,11 @@ func ConnectAppWithTokens(ctx context.Context, w *write.Writer, approvals *auth.
 		name := in.host() + ": " + in.Label
 		if out.IdentityID, err = machine("ci", name); err != nil {
 			return err
+		}
+		if in.EntryLinks {
+			if err := mayAskForChanges(ctx, tx, out.IdentityID, in.ReturnTo); err != nil {
+				return err
+			}
 		}
 		if err := grant(out.IdentityID, in.appActions(), environments); err != nil {
 			return err

@@ -965,8 +965,8 @@ CREATE TABLE sync_destination_names (
   PRIMARY KEY (organization_id, canonical_destination)
 ) STRICT, WITHOUT ROWID;
 `},
-	// 24: links with the right of whoever enters the value, and which app a
-	// machine was connected for. Neither is read by schema 23's varlatchd,
+	// 24: links with the right of whoever enters the value, and which
+	// connected app may make them. Neither is read by schema 23's varlatchd,
 	// which refuses to replace with such a link, as its maker may not:
 	// rollback-safe from 18.
 	{To: 24, CompatibleFrom: 18, SQL: `

@@ -87,8 +87,8 @@ Varlatch makes, together:
 
 - a `ci` identity for the app itself, with `capability.issue` and
   `config.metadata.read` on the environments you chose, and with
-  `entry-link.create` when it asked to send people a page for a value that is
-  missing. It reads no value;
+  `entry-link.create` when it asked to send people a page where they fill in or
+  change a value, with their own rights. It reads no value;
 - for each environment a `broker` identity that the app's machines sign in to.
   It has no grants, exercises Capabilities only, and only those of the job its
   token is for;
@@ -226,7 +226,8 @@ Your app needs an OIDC issuer: discovery and keys at an `https` address with the
   match two uses, or a use and `app`: give each a claim or subject with a value of
   its own. `runIdClaim` names the claim with the job,
   which is the `runId` of the Capabilities that a token may exercise.
-- `entryLinks` is optional.
+- `entryLinks` is optional: to send people to [a page](entry-links.md) where they
+  fill in or change a value.
 
 The browser comes back with `state` and `answer`, base64url of this JSON:
 

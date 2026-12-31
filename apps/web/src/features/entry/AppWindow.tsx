@@ -77,6 +77,7 @@ export function AppForm({
   }, [seconds]);
 
   const valueOf = (l: OpenLink) => values[l.token] ?? "";
+  const replaced = links.filter((l) => l.view.replace);
   const todo = links.filter((l) => !saved.includes(l.token));
 
   const send = async () => {
@@ -156,7 +157,7 @@ export function AppForm({
         />
       ))}
       <p className="text-[13px] leading-relaxed text-muted">
-        {!several && links[0]!.view.replace && "It takes the place of the old one. "}
+        {replaced.length > 0 && (several ? `${replaced.map((l) => l.view.item).join(" and ")} had a value: the new one takes its place. ` : "It takes the place of the old one. ")}
         What you type goes straight to Varlatch. {host} never shows it.
       </p>
       {problem && (

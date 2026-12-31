@@ -416,7 +416,7 @@ func New(opts Options) (*Server, error) {
 	}
 	opts.RootKeys = kekenv.EnsureKeyRing(opts.RootKeys, opts.RootKEK)
 	s := &Server{opts: opts, window: newRequestWindow(opts.Now)}
-	s.entry = &entry.Service{Writer: opts.Writer, RootKEK: opts.RootKEK, RootKeys: opts.RootKeys, Now: opts.Now}
+	s.entry = &entry.Service{Writer: opts.Writer, RootKEK: opts.RootKEK, RootKeys: opts.RootKeys, Now: opts.Now, ConnectApps: opts.ConnectApps}
 	if opts.Writer != nil && (opts.Outbound != nil || opts.OIDCFetch != nil) {
 		fetch := opts.OIDCFetch
 		if fetch == nil {

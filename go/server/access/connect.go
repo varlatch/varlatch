@@ -130,8 +130,9 @@ func (in ConnectInput) binding(organizationID string, effective *int64) *auth.Bi
 		})
 }
 
-// madeFor marks a machine as the one of the app at returnTo.
-func madeFor(ctx context.Context, tx *storage.Tx, identityID, returnTo string) error {
+// mayAskForChanges marks a machine as the one of the app at returnTo, whose
+// approval said that it can ask members to change values.
+func mayAskForChanges(ctx context.Context, tx *storage.Tx, identityID, returnTo string) error {
 	return query.New(tx).SetIdentityConnectedApp(ctx, query.SetIdentityConnectedAppParams{ID: identityID, ConnectedApp: sql.NullString{String: returnTo, Valid: true}})
 }
 
@@ -169,8 +170,10 @@ func ConnectApp(ctx context.Context, w *write.Writer, approvals *auth.Service, r
 		}); err != nil {
 			return err
 		}
-		if err := madeFor(ctx, tx, identityID, in.ReturnTo); err != nil {
-			return err
+		if in.EntryLinks {
+			if err := mayAskForChanges(ctx, tx, identityID, in.ReturnTo); err != nil {
+				return err
+			}
 		}
 		d := Declaration{SubjectIdentityID: &identityID, Actions: in.actions(), Scope: jsvalue.Object{
 			{Key: "kind", Value: "environments"}, {Key: "projectId", Value: in.ProjectID},

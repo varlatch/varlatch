@@ -239,6 +239,39 @@ describe("the window of a connected app", () => {
     expect(all("app-form")).toEqual([]);
     expect(replace).not.toHaveBeenCalled();
   });
+  it("leads back somebody who may not change values there", async () => {
+    answers["/v1/entry-links/lookup"] = () => [403, { error: { code: "PERMISSION_DENIED", message: "Only somebody who may change values can do this", details: { reason: "enterer-may-not-write", connectedApp: APP } } }];
+    await render(<EntryApp />);
+    expect(text()).toContain("Only somebody who may change values");
+    await act(async () => one("entry-back").props.onClick());
+    expect(replace).toHaveBeenCalledExactlyOnceWith(`${APP}#state=s1&entry=cancelled`);
+  });
+  it("shows nothing of a link that another one took the place of meanwhile", async () => {
+    let refuse = () => {};
+    await render(<EntryApp />);
+    await fill("entry-value-STRIPE_KEY", "made-up");
+    const before = globalThis.fetch;
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+      if (!path.endsWith("submit")) return before(path, init);
+      await new Promise<void>((r) => (refuse = r));
+      return { ok: false, status: 409, json: async () => ({ error: { code: "STATE_CHANGED", message: "The first one ended" } }) };
+    });
+    await save();
+    page.location.hash = `#${other}&state=s2`;
+    answers["/v1/entry-links/lookup"] = () => [200, { ...forApp, item: "OTHER_KEY" }];
+    await act(async () => page.listeners.hashchange!.forEach((f) => f()));
+    await flush();
+    await act(async () => refuse());
+    await flush();
+    expect(text()).toContain("New value for OTHER_KEY");
+    expect(text()).not.toContain("The first one ended");
+  });
+  it("says which of several values it replaces", async () => {
+    page.location.hash = `#${TOKEN}.${other}&state=s1`;
+    answers["/v1/entry-links/lookup"] = (b) => [200, { ...forApp, replace: b.token === TOKEN, item: b.token === TOKEN ? "STRIPE_KEY" : "MAIL_PASSWORD" }];
+    await render(<EntryApp />);
+    expect(text()).toContain("STRIPE_KEY had a value");
+  });
   it("leads back when the link can't be used any more", async () => {
     answers["/v1/entry-links/submit"] = () => refusal(409, "STATE_CHANGED", "The value changed after this link was made", "value-changed");
     await render(<EntryApp />);

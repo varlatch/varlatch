@@ -425,6 +425,17 @@ func TestWithTheRightOfWhoeverEnters(t *testing.T) {
 	version := func(item string) string {
 		return fmt.Sprint(paritytest.Rows(t, w.store, "SELECT v.current_version_id AS id FROM env_values v WHERE v.environment_id = ? AND v.item_name = ?", w.env("production"), item))
 	}
+	// Being allowed to ask for missing values is not being allowed to ask for
+	// changes: only what was approved as an app's on /connect may, while the
+	// operator names that app.
+	for _, app := range []any{nil, "https://removed.example.com/connected"} {
+		w.exec("UPDATE identities SET connected_app = ? WHERE id = ?", app, w.idn("svc"))
+		for _, b := range []with{{"item": "SECRET_A", "replace": true, "asEnterer": true}, {"item": "NODE_OPTIONS", "asEnterer": true}} {
+			w.wantReason("no app", w.call("POST", prodEntry, "svc", b), 403, "PERMISSION_DENIED", "not-a-connected-app")
+		}
+	}
+	connected := testIssuer + "/connected"
+	w.exec("UPDATE identities SET connected_app = ? WHERE id = ?", connected, w.idn("svc"))
 	// It has to be asked for, and never of somebody unknown.
 	w.want("replace", w.call("POST", prodEntry, "svc", with{"item": "SECRET_A", "replace": true}), 403, "PERMISSION_DENIED")
 	w.wantReason("not in the Contract", w.call("POST", prodEntry, "svc", with{"item": "NODE_OPTIONS"}), 422, "VALIDATION_FAILED", "not-in-contract")
@@ -433,7 +444,6 @@ func TestWithTheRightOfWhoeverEnters(t *testing.T) {
 	// What is there must still be said to be replaced.
 	w.wantReason("not said", w.call("POST", prodEntry, "svc", with{"item": "SECRET_A", "asEnterer": true}), 409, "VERSION_CONFLICT", "value-exists")
 
-	connected := false
 	for _, c := range []with{{"item": "SECRET_A", "replace": true, "asEnterer": true}, {"item": "NOT_IN_CONTRACT", "asEnterer": true}} {
 		item := c["item"].(string)
 		l := ask(item, c)
@@ -448,19 +458,25 @@ func TestWithTheRightOfWhoeverEnters(t *testing.T) {
 		if version(item) != before {
 			t.Fatalf("%s was written", item)
 		}
-		// Only what the server knows of the app goes to the page, never a name.
-		seen := w.want("alice looks", w.lookup("alice", l), 200, "").body["requestedBy"].(map[string]any)
-		if _, there := seen["connectedApp"]; there != connected {
-			t.Errorf("connected %t: %v", connected, seen)
+		if by := w.want("alice looks", w.lookup("alice", l), 200, "").body["requestedBy"].(map[string]any); by["connectedApp"] != connected {
+			t.Errorf("asked by %v", by)
 		}
-		w.exec("UPDATE identities SET connected_app = 'https://apps.example.com/connected' WHERE id = ?", w.idn("svc"))
-		connected = true
 		w.want("alice", w.submit("alice", l, nil), 200, "")
 		if version(item) == before {
 			t.Errorf("%s was not written", item)
 		}
 		w.want("again", w.submit("alice", l, nil), 410, "CONSUMED")
 	}
+	// An app that isn't one any more leads nobody anywhere, and its links end.
+	changes := ask("replace", with{"item": "SECRET_A", "replace": true, "asEnterer": true})
+	w.exec("UPDATE identities SET connected_app = 'https://removed.example.com/connected' WHERE id = ?", w.idn("svc"))
+	w.wantReason("removed", w.submit("alice", changes, nil), 403, "PERMISSION_DENIED", "requester-not-allowed")
+	w.want("delete", w.call("DELETE", strings.Replace(envPath, "development", "production", 1)+"/values/SECRET_A", "alice", nil), 204, "")
+	plain := ask("missing", with{"item": "SECRET_A"})
+	if by := w.want("plain", w.lookup("alice", plain), 200, "").body["requestedBy"].(map[string]any); by["connectedApp"] != nil {
+		t.Errorf("asked by %v", by)
+	}
+	w.exec("UPDATE identities SET connected_app = ? WHERE id = ?", connected, w.idn("svc"))
 	// The app's own right still counts, and what is replaced is what it saw.
 	l := ask("replace", with{"item": "SECRET_A", "replace": true, "asEnterer": true})
 	w.want("set", w.call("PUT", strings.Replace(envPath, "development", "production", 1)+"/values/SECRET_A", "alice", map[string]any{"value": "made-up other"}), 200, "")

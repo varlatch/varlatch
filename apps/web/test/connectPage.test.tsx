@@ -375,7 +375,7 @@ describe("an app that signs in with its own tokens", () => {
     expect(oneByTestId(root, "connect-organization").props.value).toBe("acme");
     expect(oneByTestId(root, "connect-project").props.value).toBe("+new");
     expect(shown()).toContain("The machine that uses a secret does get its value.");
-    expect(shown()).toContain("ask people here to fill in one that is missing");
+    expect(shown()).toContain("send people here to a page where they fill in or change one themselves");
     expect(textOfNode(oneByTestId(root, "connect-places"))).toContain("project apps with environments invoices, shop-login, empty");
     expect(fake.api.createProject).not.toHaveBeenCalled();
     await clickTestId(root, "connect-approve");

@@ -45,10 +45,13 @@ function decodeHash(hash: string): Taken {
   return fine ? { tokens, state: state ?? null } : { tokens: [], state: null };
 }
 
+/** An address a page can lead to; null for anything else. */
+export const webAddress = (address: string | null | undefined): string | null => (address && /^https?:\/\//.test(address) ? address : null);
+
 /** The address of the connected app that made these links; null when none did. */
 export function backTo(links: OpenLink[]): string | null {
   const app = links[0]?.view.requestedBy?.connectedApp;
-  return app && links.every((l) => l.view.requestedBy?.connectedApp === app) && /^https?:\/\//.test(app) ? app : null;
+  return links.every((l) => l.view.requestedBy?.connectedApp === app) ? webAddress(app) : null;
 }
 
 /** A refusal, in the words the person reads. */
@@ -57,6 +60,8 @@ export class EntryRefusal extends Error {
     message: string,
     readonly code: string,
     readonly reason: string | null,
+    /** The connected app that made the link, where a refusal says so. */
+    readonly connectedApp: string | null = null,
   ) {
     super(message);
   }
@@ -78,10 +83,10 @@ async function post<T>(path: string, body: unknown, bearer: string | null): Prom
   } catch {
     throw new EntryRefusal("Varlatch could not be reached. Nothing was entered as far as this page knows: try again.", "UNREACHABLE", null);
   }
-  const json = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string; details?: { reason?: string } } } | null;
+  const json = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string; details?: { reason?: string; connectedApp?: string } } } | null;
   if (!res.ok) {
     const code = json?.error?.code ?? `HTTP_${res.status}`;
-    throw new EntryRefusal(json?.error?.message ?? "Varlatch did not answer as expected. Try again.", code, json?.error?.details?.reason ?? null);
+    throw new EntryRefusal(json?.error?.message ?? "Varlatch did not answer as expected. Try again.", code, json?.error?.details?.reason ?? null, json?.error?.details?.connectedApp ?? null);
   }
   return json as T;
 }

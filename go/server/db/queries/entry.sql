@@ -82,7 +82,7 @@ DELETE FROM entry_links WHERE organization_id = ?;
 
 -- name: EntryLinkPlace :one
 -- The names the page shows. Only live ones: no row otherwise.
-SELECT o.name AS organization, p.name AS project, e.name AS environment, i.name AS requester, i.kind AS requester_kind, i.connected_app,
+SELECT o.name AS organization, p.name AS project, e.name AS environment, i.name AS requester, i.kind AS requester_kind,
   i.disabled AS requester_disabled, i.organization_id AS requester_organization
 FROM organizations o JOIN projects p ON p.organization_id = o.id JOIN environments e ON e.project_id = p.id, identities i
 WHERE o.id = sqlc.arg(organization_id) AND p.id = sqlc.arg(project_id) AND e.id = sqlc.arg(environment_id) AND i.id = sqlc.arg(requested_by)

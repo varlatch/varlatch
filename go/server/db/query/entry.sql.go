@@ -330,7 +330,7 @@ func (q *Queries) EntryLinkPerson(ctx context.Context, arg EntryLinkPersonParams
 }
 
 const entryLinkPlace = `-- name: EntryLinkPlace :one
-SELECT o.name AS organization, p.name AS project, e.name AS environment, i.name AS requester, i.kind AS requester_kind, i.connected_app,
+SELECT o.name AS organization, p.name AS project, e.name AS environment, i.name AS requester, i.kind AS requester_kind,
   i.disabled AS requester_disabled, i.organization_id AS requester_organization
 FROM organizations o JOIN projects p ON p.organization_id = o.id JOIN environments e ON e.project_id = p.id, identities i
 WHERE o.id = ?1 AND p.id = ?2 AND e.id = ?3 AND i.id = ?4
@@ -350,7 +350,6 @@ type EntryLinkPlaceRow struct {
 	Environment           string
 	Requester             string
 	RequesterKind         string
-	ConnectedApp          sql.NullString
 	RequesterDisabled     bool
 	RequesterOrganization sql.NullString
 }
@@ -370,7 +369,6 @@ func (q *Queries) EntryLinkPlace(ctx context.Context, arg EntryLinkPlaceParams) 
 		&i.Environment,
 		&i.Requester,
 		&i.RequesterKind,
-		&i.ConnectedApp,
 		&i.RequesterDisabled,
 		&i.RequesterOrganization,
 	)
