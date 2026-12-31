@@ -1009,6 +1009,7 @@
         "string": "https://1.א/"
       },
       "internationalizedHost": true,
+      "bidiDomain": true,
       "note": "an internationalized host: its verdict needs UTS #46 processing"
     },
     {
@@ -1091,6 +1092,7 @@
         "string": "https://1.2.א/"
       },
       "internationalizedHost": true,
+      "bidiDomain": true,
       "note": "an internationalized host: its verdict needs UTS #46 processing"
     },
     {

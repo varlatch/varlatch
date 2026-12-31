@@ -16,6 +16,11 @@ expressions and parsers commonly differ, such as non-ASCII digits, Unicode
 case folding and whitespace, a trailing newline, and URL hosts. They hold any
 implementation of the rules in another language to the same results.
 
+One kind of URL is an exception. In TypeScript the Typed Accessor uses the URL
+parser of the Node.js it runs on. From Node.js 26.15.1 that parser refuses a
+host with a right-to-left label when another label starts with a digit, such as
+`https://1.א/`. The server still accepts it.
+
 ## Versions
 
 Every contract revision records the semantics version it is evaluated with.
