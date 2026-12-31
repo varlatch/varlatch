@@ -7,6 +7,12 @@ fixes.
 
 ## Unreleased
 
+## 0.74.0 (2026-12-31)
+
+People can change a value from the app that uses it, in a small window of
+Varlatch, and connected apps also read values that aren't secret. Going back to
+0.73.0 stays possible.
+
 ### Upgrading
 
 - **Database schema version 24, rollback-safe** (compatible from 18). It adds a
