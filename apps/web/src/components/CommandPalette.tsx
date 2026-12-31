@@ -11,16 +11,9 @@ import {
   Keyboard,
   Lock,
   Moon,
-  Plug,
   Plus,
-  ScrollText,
   Search,
-  Server,
-  Settings,
-  ShieldCheck,
   Sun,
-  UserRound,
-  Users,
 } from "lucide-react";
 import type { Tier } from "@varlatch/protocol";
 import { useOrgRealtime } from "../lib/realtime";
@@ -28,11 +21,10 @@ import { useSession } from "../lib/session";
 import { applyTheme } from "../lib/theme";
 import { modKey } from "../lib/hotkeys";
 import { inMenu, useAccessView, useOrganizationPermission } from "../features/access/shared";
-import { accessTabs } from "../features/access/tabs";
-import { SERVER_TABS, SERVER_TAB_TEXT } from "../features/installation/tabs";
 import { remoteRenewalAvailable } from "../features/renewal/renewal";
 import { keys, useCapability } from "../features/projects/hooks";
 import { environmentCreationAccess, useProjectPermissions } from "../features/projects/permissions";
+import { ACCOUNT_PAGE, ORG_PAGES, SERVER_PAGE, shownTabs, tabbedPages } from "../shell/pages";
 import { isTailnetOnly } from "../lib/tailnet";
 import { useTailnetConnection } from "../lib/tailnetConnection";
 import { openPaletteDialog, usePaletteHost } from "./PaletteDialogs";
@@ -108,33 +100,6 @@ function recentFor(pathname: string): Recent | null {
   }
   return { path: `/o/${org}/p/${project}`, label: project };
 }
-
-const PAGES = [
-  { key: "projects", label: "Projects", icon: FolderClosed, keys: ["G", "P"] },
-  { key: "access", label: "Access", icon: Users, keys: ["G", "A"] },
-  { key: "connections", label: "Connections", icon: Plug, keys: ["G", "C"] },
-  { key: "audit", label: "Audit log", icon: ScrollText, keys: ["G", "L"] },
-  { key: "security", label: "Security", icon: ShieldCheck, keys: ["G", "K"] },
-  { key: "settings", label: "Settings", icon: Settings, keys: ["G", "S"] },
-] as const;
-
-/**
- * What a page is made of, each with an address of its own. Offered only while
- * searching, with the page it belongs to beside it, so that the palette opens
- * on a short list. A new page or tab belongs here too (commandPalette.test.tsx
- * checks the routes).
- */
-const ACCOUNT_TABS = [
-  { key: "profile", label: "Profile", to: "/account" },
-  { key: "security", label: "Security", to: "/account/security", search: "passkeys" },
-  { key: "machines", label: "My computers", to: "/account/machines", search: "machines devices" },
-  { key: "sessions", label: "Sessions", to: "/account/sessions" },
-];
-const ENVIRONMENT_TABS = [
-  { key: "integrations", label: "Integrations" },
-  { key: "activity", label: "Activity" },
-];
-const PROJECT_TABS = [{ key: "contract", label: "Contract" }, ...ENVIRONMENT_TABS];
 
 /** Lower is better: exact, prefix, word start, anywhere. */
 function score(e: Entry, needle: string): number {
@@ -270,75 +235,34 @@ export function CommandPalette({ currentOrg }: { currentOrg?: string | undefined
     const base = org ? `/o/${org}` : "";
     const pages: Entry[] = [
       ...(org
-        ? PAGES.filter((p) => inMenu(p.key, sees)).map((p) => ({
+        ? ORG_PAGES.filter((p) => inMenu(p.key, sees)).map((p) => ({
             id: `page:${p.key}`,
             group: "pages" as const,
             label: p.label,
             icon: <p.icon size={16} />,
-            keys: [...p.keys],
+            keys: ["G", p.hotkey.toUpperCase()],
             to: `${base}/${p.key}`,
           }))
         : []),
-      { id: "page:account", group: "pages", label: "My account", icon: <UserRound size={16} />, keys: ["G", "M"], to: "/account" },
+      { id: "page:account", group: "pages", label: ACCOUNT_PAGE.label, icon: <ACCOUNT_PAGE.icon size={16} />, keys: ["G", ACCOUNT_PAGE.hotkey.toUpperCase()], to: ACCOUNT_PAGE.to },
       ...(admin
-        ? [{ id: "page:server", group: "pages" as const, label: "Server", icon: <Server size={16} />, search: "installation", to: "/installation/settings" }]
+        ? [{ id: "page:server", group: "pages" as const, label: SERVER_PAGE.label, icon: <SERVER_PAGE.icon size={16} />, search: "installation", to: SERVER_PAGE.to }]
         : []),
     ];
-    const renewal = remoteRenewalAvailable();
-    const projectBase = `${base}/p/${routeProject}`;
-    const envBase = `${projectBase}/e/${encodeURIComponent(routeEnv ?? "")}`;
-    const subpages: Entry[] = [
-      // Of the environment and the project that are open.
-      ...(org && routeProject && routeEnv
-        ? ENVIRONMENT_TABS.map((t) => ({
-            id: `page:environment:${t.key}`,
-            group: "pages" as const,
-            label: t.label,
-            icon: <FolderClosed size={16} />,
-            hint: `${routeProject} / ${routeEnv}`,
-            hintMono: true,
-            to: `${envBase}/${t.key}`,
-          }))
-        : []),
-      ...(org && routeProject
-        ? PROJECT_TABS.map((t) => ({
-            id: `page:project:${t.key}`,
-            group: "pages" as const,
-            label: t.label,
-            icon: <FolderClosed size={16} />,
-            hint: routeProject,
-            hintMono: true,
-            to: `${projectBase}/${t.key}`,
-          }))
-        : []),
-      ...ACCOUNT_TABS.filter((t) => t.key !== "machines" || renewal).map(({ key, ...t }) => ({
-        ...t,
-        id: `page:account:${key}`,
+    const shown = { sees, renewal: remoteRenewalAvailable(), watcher: watcherShown };
+    // Offered only while searching, so that the palette opens on a short list.
+    const subpages: Entry[] = tabbedPages({ org, project: routeProject, env: routeEnv, access: inMenu("access", sees), admin }).flatMap((page) =>
+      shownTabs(page.tabs, shown).map((t) => ({
+        id: `page:${page.key}:${t.key}`,
         group: "pages" as const,
-        icon: <UserRound size={16} />,
-        hint: "My account",
+        label: t.label,
+        icon: <page.icon size={16} />,
+        hint: page.hint,
+        hintMono: page.mono ?? false,
+        ...(t.search ? { search: t.search } : {}),
+        to: `${page.base}${t.path}`,
       })),
-      ...(org && inMenu("access", sees)
-        ? accessTabs(sees).map((t) => ({
-            id: `page:access:${t.key}`,
-            group: "pages" as const,
-            label: t.label,
-            icon: <Users size={16} />,
-            hint: "Access",
-            to: `${base}/access?tab=${t.key}`,
-          }))
-        : []),
-      ...(admin
-        ? SERVER_TABS.filter((t) => (t !== "watcher" || watcherShown) && (t !== "renewal" || renewal)).map((t) => ({
-            id: `page:server:${t}`,
-            group: "pages" as const,
-            label: SERVER_TAB_TEXT[t].label,
-            icon: <Server size={16} />,
-            hint: "Server",
-            to: `/installation/settings?tab=${t}`,
-          }))
-        : []),
-    ];
+    );
     const projectEntries: Entry[] = projectList.map((p) => ({
       id: p.slug,
       group: "projects",
