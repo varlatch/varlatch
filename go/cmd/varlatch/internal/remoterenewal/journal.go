@@ -29,6 +29,8 @@ type Journal struct {
 	History map[string]Outcome `json:"history,omitempty"`
 	// RetryAfter is the server's last retryAfter, "" when none.
 	RetryAfter string `json:"retryAfter,omitempty"`
+	// Ask is the last answer to CheckCanAsk, nil when never asked.
+	Ask *AskAnswer `json:"ask,omitempty"`
 }
 
 // Outcome is a cleared renewal's outcome.
@@ -229,7 +231,7 @@ func (f Files) WriteJournal(j *Journal) error {
 	if err != nil {
 		return err
 	}
-	if j.Renewal == nil && len(j.ChainEnds) == 0 && len(j.History) == 0 && j.RetryAfter == "" {
+	if j.Renewal == nil && len(j.ChainEnds) == 0 && len(j.History) == 0 && j.RetryAfter == "" && j.Ask == nil {
 		return remove(p)
 	}
 	j.Version, j.Server = 1, f.server
