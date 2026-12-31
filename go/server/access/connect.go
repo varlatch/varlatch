@@ -43,6 +43,15 @@ import (
 // still in it.
 var connectActions = []string{"config.metadata.read", "config.value.read", "secret.reveal"}
 
+// actions are what this app gets: connectActions, and with EntryLinks the
+// right to send members to the entry page, where they enter a value.
+func (in ConnectInput) actions() []string {
+	if in.EntryLinks {
+		return append(slices.Clone(connectActions), entryLinkAction)
+	}
+	return slices.Clone(connectActions)
+}
+
 // ConnectInfo is what a sealed credential is bound to (HPKE's info): the
 // app opens it with the names it was told, so an answer meant for another
 // place does not open.
@@ -72,6 +81,8 @@ type ConnectInput struct {
 	// PublicKey is as sent; Key is what it says.
 	PublicKey string
 	Key       hpke.PublicKey
+	// EntryLinks lets the app ask members to enter values.
+	EntryLinks bool
 
 	Organization, Project, Environment string // slugs, slug and name
 	ProjectID, EnvironmentID           string
@@ -99,20 +110,30 @@ func (in ConnectInput) binding(organizationID string, effective *int64) *auth.Bi
 	if effective != nil {
 		ttl, expires = *effective, "after "+identities.DurationWords(*effective)+" (the organization's default)"
 	}
+	may := "read the names and values there, and in environments derived from it. It can't change anything"
+	if in.EntryLinks {
+		may += ", but it can send members to a page here where they enter or change a value"
+	}
 	return binding("identity.create", organizationID, map[string]string{"organizationId": organizationID, "environmentId": in.EnvironmentID},
 		jsvalue.Object{
 			{Key: "connectedApp", Value: in.ReturnTo}, {Key: "label", Value: in.Label}, {Key: "publicKey", Value: in.PublicKey},
-			{Key: "actions", Value: stringsJS(connectActions)}, {Key: "effectiveTtlSeconds", Value: ttl},
+			{Key: "actions", Value: stringsJS(in.actions())}, {Key: "effectiveTtlSeconds", Value: ttl},
 		}, nil, auth.ApprovalSummary{
 			Title: fmt.Sprintf("Let %s read every value of %s in project %s", in.host(), security.Quoted(in.Environment), security.Quoted(in.Project)),
 			Changes: []auth.ApprovalChange{
 				added("connectedApp", in.ReturnTo),
 				added("appSays", in.Label),
 				added("environment", in.Organization+"/"+in.Project+"/"+in.Environment),
-				added("access", "read the names and values there, and in environments derived from it. It can't change anything"),
+				added("access", may),
 				added("credentialExpiry", expires),
 			},
 		})
+}
+
+// mayAskForChanges marks a machine as the one of the app at returnTo, whose
+// approval said that it can ask members to change values.
+func mayAskForChanges(ctx context.Context, tx *storage.Tx, identityID, returnTo string) error {
+	return query.New(tx).SetIdentityConnectedApp(ctx, query.SetIdentityConnectedAppParams{ID: identityID, ConnectedApp: sql.NullString{String: returnTo, Valid: true}})
 }
 
 // ConnectApp is POST …/environments/{environment}/connected-apps: a
@@ -149,7 +170,12 @@ func ConnectApp(ctx context.Context, w *write.Writer, approvals *auth.Service, r
 		}); err != nil {
 			return err
 		}
-		d := Declaration{SubjectIdentityID: &identityID, Actions: slices.Clone(connectActions), Scope: jsvalue.Object{
+		if in.EntryLinks {
+			if err := mayAskForChanges(ctx, tx, identityID, in.ReturnTo); err != nil {
+				return err
+			}
+		}
+		d := Declaration{SubjectIdentityID: &identityID, Actions: in.actions(), Scope: jsvalue.Object{
 			{Key: "kind", Value: "environments"}, {Key: "projectId", Value: in.ProjectID},
 			{Key: "selector", Value: jsvalue.Object{{Key: "kind", Value: "environments"}, {Key: "environmentIds", Value: []any{in.EnvironmentID}}}},
 		}}

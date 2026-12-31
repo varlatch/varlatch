@@ -946,7 +946,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Let an app read every value of this environment (capability apps.connect): makes a service identity, one Grant of config.metadata.read, config.value.read and secret.reveal on the environment, and one credential, together. Needs identity.manage and policy.manage, and always a step-up approval by the person who asks (STEP_UP_REQUIRED, operation identity.create), whatever the Organization's Security Controls. Only the dashboard's session of a person may call it (PERMISSION_DENIED for a machine and for the CLI's sign-in): the approval names the app, and the caller is who gets the answer. An app whose returnTo is not in connect_apps is refused (PERMISSION_DENIED, reason unknown-app). While the Organization enforces credential-lifetime the credential gets its default lifetime, and none ends it otherwise but revocation. The credential is in this answer only, sealed to the app's key; the answer is never cacheable, and an Idempotency-Key is not read. */
+        /** Let an app read every value of this environment (capability apps.connect): makes a service identity, one Grant of config.metadata.read, config.value.read and secret.reveal on the environment, with entry-link.create too when entryLinks is true, and one credential, together. Needs identity.manage and policy.manage, and always a step-up approval by the person who asks (STEP_UP_REQUIRED, operation identity.create), whatever the Organization's Security Controls. Only the dashboard's session of a person may call it (PERMISSION_DENIED for a machine and for the CLI's sign-in): the approval names the app, and the caller is who gets the answer. An app whose returnTo is not in connect_apps is refused (PERMISSION_DENIED, reason unknown-app). While the Organization enforces credential-lifetime the credential gets its default lifetime, and none ends it otherwise but revocation. The credential is in this answer only, sealed to the app's key; the answer is never cacheable, and an Idempotency-Key is not read. */
         post: operations["connectApp"];
         delete?: never;
         options?: never;
@@ -964,7 +964,7 @@ export interface paths {
         /** The environment's entry links (capability values.entry-links, ADR-0063), newest first, at most 200, kept until a day after they expire. A person holding config.value.write sees all of them; a machine identity, and a person without it, see what they asked for. Never a link's address, and nothing of a value. */
         get: operations["listEntryLinks"];
         put?: never;
-        /** Make a link a person enters one Secret's value with, once, on Varlatch's own page. A service, workload, ci or broker identity needs entry-link.create here (entry-link.create-open when restrictedTo is anyone), which no built-in role holds; a person needs config.value.write. Replacing a value needs config.value.write of either. Whoever makes the link gets no value by it, and their right is decided again when the value is entered. The item must have no value here, inherited ones included (VERSION_CONFLICT otherwise), unless replace; it must be sensitive, and no OAuth connection (VALIDATION_FAILED, reason not-sensitive or oauth-connection), and one the active Contract names when the caller has no config.value.write (not-in-contract). Under passkey-verification's enforce a link open to anyone is refused (PERMISSION_DENIED, reason passkey-verification). RATE_LIMITED beyond 100 pending links, or 300 an hour, of one identity. The link ends with the credential of this request: when a machine's is revoked or its identity retired, or a service credential expires (the link's expiresAt is never later), or an OIDC binding of the identity is revoked after an exchanged one was issued (its own expiry ends no link); when a person revokes it, or another browser session, from elsewhere, or is no member any more (signing out ends no link). PERMISSION_DENIED, reason credential-ended, for an exchanged credential whose identity's binding was revoked already. The address is in this answer only; it is never cacheable, and an Idempotency-Key is not read. */
+        /** Make a link a person enters one Secret's value with, once, on Varlatch's own page. A service, workload, ci or broker identity needs entry-link.create here (entry-link.create-open when restrictedTo is anyone), which no built-in role holds; a person needs config.value.write. Replacing a value needs config.value.write of either, or of whoever enters the new one, with asEnterer. Whoever makes the link gets no value by it, and their right is decided again when the value is entered. The item must have no value here, inherited ones included (VERSION_CONFLICT otherwise), unless replace; it must be sensitive, and no OAuth connection (VALIDATION_FAILED, reason not-sensitive or oauth-connection), and one the active Contract names when the caller has no config.value.write (not-in-contract), unless asEnterer. Under passkey-verification's enforce a link open to anyone is refused (PERMISSION_DENIED, reason passkey-verification). RATE_LIMITED beyond 100 pending links, or 300 an hour, of one identity. The link ends with the credential of this request: when a machine's is revoked or its identity retired, or a service credential expires (the link's expiresAt is never later), or an OIDC binding of the identity is revoked after an exchanged one was issued (its own expiry ends no link); when a person revokes it, or another browser session, from elsewhere, or is no member any more (signing out ends no link). PERMISSION_DENIED, reason credential-ended, for an exchanged credential whose identity's binding was revoked already. The address is in this answer only; it is never cacheable, and an Idempotency-Key is not read. */
         post: operations["createEntryLink"];
         delete?: never;
         options?: never;
@@ -5010,6 +5010,8 @@ export interface components {
             label: string;
             /** @description The app's HPKE public key for MLKEM768-X25519, base64url without padding. Best made anew for each request. */
             publicKey: string;
+            /** @description Also let the app make entry links for members there (entry-link.create). Capability values.entry-links-for-apps. */
+            entryLinks?: boolean;
         };
         /** @description Whose OIDC tokens sign in as an identity. */
         ConnectSignIn: {
@@ -5078,6 +5080,8 @@ export interface components {
             accepts?: "value" | "otpauth";
             /** @description Replace the value there is now. Entering is refused when it is another one by then. */
             replace?: boolean;
+            /** @description Let the link do what whoever enters the value may do there themselves: replace a value, or set an item that the active Contract does not name. They then need config.value.write (PERMISSION_DENIED, reason enterer-may-not-write), and the caller does not. Only for an app that was connected with entryLinks and is in connect_apps (reason not-a-connected-app). Not with restrictedTo anyone. Capability values.entry-links-for-apps. */
+            asEnterer?: boolean;
             /**
              * @description member when absent.
              * @enum {string}
@@ -5112,6 +5116,8 @@ export interface components {
                 name: string;
                 /** @enum {string} */
                 kind: "human" | "service" | "workload" | "ci" | "broker" | "agent";
+                /** @description The address in connect_apps of the app this identity was made for on /connect with entryLinks, which the page may lead back to; absent for any other identity */
+                connectedApp?: string;
             };
             /** Format: date-time */
             expiresAt?: string;

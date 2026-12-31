@@ -104,7 +104,7 @@ export function ChooseForTokens({ request, access }: { request: ConnectRequest; 
       <h1 className="text-[20px] font-semibold">Connect {host}?</h1>
       <p className="mt-3 text-[14px] leading-relaxed">
         <strong>{host}</strong> asks to use the secrets you keep for it, when it works for you. It gets no key to your secrets and can't change them
-        {access.entryLinks ? ", but it can ask people here to fill in one that is missing" : ""}. The machine that uses a secret does get its value.
+        {access.entryLinks ? ", but it can send people here to a page where they fill in or change one themselves" : ""}. The machine that uses a secret does get its value.
       </p>
       <dl className="mt-4 rounded-lg border border-bd bg-inset px-4 py-3 text-[13px]">
         <div className="flex flex-col gap-x-3 gap-y-1 sm:flex-row">

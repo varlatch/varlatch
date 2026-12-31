@@ -275,6 +275,20 @@ func (q *Queries) OrganizationIdentities(ctx context.Context, organizationID str
 	return items, nil
 }
 
+const setIdentityConnectedApp = `-- name: SetIdentityConnectedApp :exec
+UPDATE identities SET connected_app = ?1 WHERE id = ?2
+`
+
+type SetIdentityConnectedAppParams struct {
+	ConnectedApp sql.NullString
+	ID           string
+}
+
+func (q *Queries) SetIdentityConnectedApp(ctx context.Context, arg SetIdentityConnectedAppParams) error {
+	_, err := q.db.ExecContext(ctx, setIdentityConnectedApp, arg.ConnectedApp, arg.ID)
+	return err
+}
+
 const setIdentityDisabled = `-- name: SetIdentityDisabled :exec
 UPDATE identities SET disabled = ? WHERE id = ?
 `

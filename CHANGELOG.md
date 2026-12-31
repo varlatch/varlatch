@@ -7,6 +7,22 @@ fixes.
 
 ## Unreleased
 
+### Upgrading
+
+- **Database schema version 24, rollback-safe** (compatible from 18). It adds a
+  column to entry links and one to identities.
+
+### Added
+
+- **Change a value from the app that uses it.** An app you connect may ask to send
+  people of your organization to a small window of Varlatch, where they fill in or
+  change a value and then are back in the app. What they type goes to Varlatch only,
+  they need the right to change values there themselves, and the app can still change
+  nothing. The page where you approve an app says when it asks for this. For apps:
+  `asEnterer` on [entry links](docs/reference/entry-links.md#with-the-right-of-whoever-enters-it),
+  `entry_links` when [connecting](docs/reference/connect-an-app.md), and capability
+  `values.entry-links-for-apps`. Connect an app again to let it do this.
+
 ### Changed
 
 - **An app you connect also reads values that aren't secret**, as the page where

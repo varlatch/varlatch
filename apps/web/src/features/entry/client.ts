@@ -16,17 +16,42 @@ const MAX_LINKS = 10;
  * The links' secrets, taken out of the address before anything else happens:
  * one, or several with a dot between them, which are entered on one page.
  */
-export function takeTokens(): string[] {
-  const tokens = decodeHash(window.location.hash);
+export function takeTokens(): Taken {
+  const taken = decodeHash(window.location.hash);
   // No history entry keeps them, and nothing that reads the address sees them.
   if (window.location.hash !== "") window.history.replaceState(null, "", window.location.pathname);
-  return tokens;
+  return taken;
 }
 
-function decodeHash(hash: string): string[] {
-  const all = hash.replace(/^#/, "").split(".");
-  const fine = all.length <= MAX_LINKS && new Set(all).size === all.length && all.every((raw) => /^vlt_entry_[A-Za-z0-9_-]{10,100}$/.test(raw));
-  return fine ? all : [];
+/**
+ * What an address holds. With a state, an app that opened the page wants the
+ * person back: where to is never in the address, but what the server says of
+ * who made the links (backTo).
+ */
+export type Taken = { tokens: string[]; state: string | null };
+
+/** A link that can be used, and what the server says of it. */
+export type OpenLink = { token: string; view: EntryLinkView };
+
+function decodeHash(hash: string): Taken {
+  const [links, state, ...more] = hash.replace(/^#/, "").split("&state=");
+  const tokens = links!.split(".");
+  const fine =
+    tokens.length <= MAX_LINKS &&
+    new Set(tokens).size === tokens.length &&
+    tokens.every((raw) => /^vlt_entry_[A-Za-z0-9_-]{10,100}$/.test(raw)) &&
+    more.length === 0 &&
+    (state === undefined || /^[A-Za-z0-9_-]{1,200}$/.test(state));
+  return fine ? { tokens, state: state ?? null } : { tokens: [], state: null };
+}
+
+/** An address a page can lead to; null for anything else. */
+export const webAddress = (address: string | null | undefined): string | null => (address && /^https?:\/\//.test(address) ? address : null);
+
+/** The address of the connected app that made these links; null when none did. */
+export function backTo(links: OpenLink[]): string | null {
+  const app = links[0]?.view.requestedBy?.connectedApp;
+  return links.every((l) => l.view.requestedBy?.connectedApp === app) ? webAddress(app) : null;
 }
 
 /** A refusal, in the words the person reads. */
@@ -35,6 +60,8 @@ export class EntryRefusal extends Error {
     message: string,
     readonly code: string,
     readonly reason: string | null,
+    /** The connected app that made the link, where a refusal says so. */
+    readonly connectedApp: string | null = null,
   ) {
     super(message);
   }
@@ -56,10 +83,10 @@ async function post<T>(path: string, body: unknown, bearer: string | null): Prom
   } catch {
     throw new EntryRefusal("Varlatch could not be reached. Nothing was entered as far as this page knows: try again.", "UNREACHABLE", null);
   }
-  const json = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string; details?: { reason?: string } } } | null;
+  const json = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string; details?: { reason?: string; connectedApp?: string } } } | null;
   if (!res.ok) {
     const code = json?.error?.code ?? `HTTP_${res.status}`;
-    throw new EntryRefusal(json?.error?.message ?? "Varlatch did not answer as expected. Try again.", code, json?.error?.details?.reason ?? null);
+    throw new EntryRefusal(json?.error?.message ?? "Varlatch did not answer as expected. Try again.", code, json?.error?.details?.reason ?? null, json?.error?.details?.connectedApp ?? null);
   }
   return json as T;
 }

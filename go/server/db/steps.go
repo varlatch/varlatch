@@ -965,4 +965,13 @@ CREATE TABLE sync_destination_names (
   PRIMARY KEY (organization_id, canonical_destination)
 ) STRICT, WITHOUT ROWID;
 `},
+	// 24: links with the right of whoever enters the value, and which
+	// connected app may make them. Neither is read by schema 23's varlatchd,
+	// which refuses to replace with such a link, as its maker may not:
+	// rollback-safe from 18.
+	{To: 24, CompatibleFrom: 18, SQL: `
+ALTER TABLE entry_links ADD COLUMN as_enterer INTEGER NOT NULL DEFAULT 0
+  CHECK (as_enterer = 0 OR as_enterer = 1 AND restricted_to <> 'anyone');
+ALTER TABLE identities ADD COLUMN connected_app TEXT CHECK (connected_app <> '');
+`},
 }

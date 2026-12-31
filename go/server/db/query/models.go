@@ -290,6 +290,7 @@ type EntryLink struct {
 	CreatedAt      int64
 	ExpiresAt      int64
 	EndedAt        sql.NullInt64
+	AsEnterer      int64
 }
 
 type EnvValue struct {
@@ -428,6 +429,7 @@ type Identity struct {
 	OrganizationID      sql.NullString
 	LastSeenAt          sql.NullInt64
 	SuspendedByDeletion sql.NullString
+	ConnectedApp        sql.NullString
 }
 
 type Installation struct {

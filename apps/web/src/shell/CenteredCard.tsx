@@ -11,7 +11,7 @@ import { BrandMark } from "./BrandMark";
 /** Centered card on the dot-grid backdrop: every signed-out screen. */
 export function CenteredCard({ children, testId }: { children: React.ReactNode; testId?: string }) {
   return (
-    <main className="relative grid min-h-screen place-items-center overflow-hidden p-6" data-testid={testId}>
+    <main className="relative grid min-h-screen grid-cols-[minmax(0,1fr)] place-items-center overflow-hidden p-6" data-testid={testId}>
       <div className="dot-grid pointer-events-none absolute inset-0" aria-hidden="true" />
       <div className="relative w-full max-w-[420px]">{children}</div>
     </main>

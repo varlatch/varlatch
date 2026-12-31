@@ -5522,6 +5522,9 @@ type ConfigItemSearchResult struct {
 
 // ConnectAppInput defines model for ConnectAppInput.
 type ConnectAppInput struct {
+	// EntryLinks Also let the app make entry links for members there (entry-link.create). Capability values.entry-links-for-apps.
+	EntryLinks *bool `json:"entryLinks,omitempty"`
+
 	// Label The app's own words for what it needs the values for.
 	Label string `json:"label"`
 
@@ -5889,6 +5892,9 @@ type EntryLinkInput struct {
 	// Accepts value when absent.
 	Accepts *EntryLinkInputAccepts `json:"accepts,omitempty"`
 
+	// AsEnterer Let the link do what whoever enters the value may do there themselves: replace a value, or set an item that the active Contract does not name. They then need config.value.write (PERMISSION_DENIED, reason enterer-may-not-write), and the caller does not. Only for an app that was connected with entryLinks and is in connect_apps (reason not-a-connected-app). Not with restrictedTo anyone. Capability values.entry-links-for-apps.
+	AsEnterer *bool `json:"asEnterer,omitempty"`
+
 	// Description A few words for the person, shown on the page as the caller's own: plain text in one line, with no link, address or markup (VALIDATION_FAILED otherwise). In the audit log.
 	Description *string `json:"description,omitempty"`
 
@@ -5927,8 +5933,10 @@ type EntryLinkView struct {
 	Project          *string                   `json:"project,omitempty"`
 	Replace          *bool                     `json:"replace,omitempty"`
 	RequestedBy      *struct {
-		Kind EntryLinkViewRequestedByKind `json:"kind"`
-		Name string                       `json:"name"`
+		// ConnectedApp The address in connect_apps of the app this identity was made for on /connect with entryLinks, which the page may lead back to; absent for any other identity
+		ConnectedApp *string                      `json:"connectedApp,omitempty"`
+		Kind         EntryLinkViewRequestedByKind `json:"kind"`
+		Name         string                       `json:"name"`
 	} `json:"requestedBy,omitempty"`
 	RestrictedTo EntryLinkViewRestrictedTo `json:"restrictedTo"`
 

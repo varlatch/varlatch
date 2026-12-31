@@ -80,6 +80,16 @@ describe("connecting an app", () => {
     expect(fake.replace).toHaveBeenCalledExactlyOnceWith(`${APP}#state=s1&organization=acme&project=shop&environment=production&sealed=c2VhbGVk&expires=`);
   });
 
+  it("asks for entry links only when the app did, and says so", async () => {
+    await mount(hash());
+    expect(shown()).toContain("It cannot change anything.");
+    await mount(`${hash()}&entry_links=1`);
+    expect(shown()).toContain("send people of the organization to a page here");
+    await clickTestId(root, "connect-approve");
+    expect(fake.api.connectApp).toHaveBeenCalledExactlyOnceWith("acme", "shop", "production", { returnTo: APP, label: asked.label, publicKey: asked.key, entryLinks: true });
+    expect(fake.replace).toHaveBeenCalledExactlyOnceWith(`${APP}#state=s1&organization=acme&project=shop&environment=production&sealed=c2VhbGVk&expires=&entry_links=1`);
+  });
+
   describe("where values are still missing", () => {
     beforeEach(() => {
       vi.stubGlobal("window", { addEventListener: () => {} });
@@ -365,7 +375,7 @@ describe("an app that signs in with its own tokens", () => {
     expect(oneByTestId(root, "connect-organization").props.value).toBe("acme");
     expect(oneByTestId(root, "connect-project").props.value).toBe("+new");
     expect(shown()).toContain("The machine that uses a secret does get its value.");
-    expect(shown()).toContain("ask people here to fill in one that is missing");
+    expect(shown()).toContain("send people here to a page where they fill in or change one themselves");
     expect(textOfNode(oneByTestId(root, "connect-places"))).toContain("project apps with environments invoices, shop-login, empty");
     expect(fake.api.createProject).not.toHaveBeenCalled();
     await clickTestId(root, "connect-approve");

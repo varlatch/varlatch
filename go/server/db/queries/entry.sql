@@ -4,8 +4,8 @@
 
 -- name: InsertEntryLink :exec
 INSERT INTO entry_links (id, token_hash, organization_id, project_id, environment_id, item_name, accepts, replaces, bound_version_id,
-  restricted_to, identity_id, description, requested_by, credential_id, created_at, expires_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+  restricted_to, identity_id, description, requested_by, credential_id, created_at, expires_at, as_enterer)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: EntryLinkByToken :one
 SELECT * FROM entry_links WHERE token_hash = ?;

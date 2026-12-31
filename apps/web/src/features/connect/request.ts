@@ -17,6 +17,8 @@ export type ConnectRequest = {
   publicKey: string;
   /** For an app that signs in with its own tokens: whose they are. */
   access: TokenAccess | null;
+  /** Whether the app also wants to send people to a page here to enter or change a value; TokenAccess has its own. */
+  entryLinks: boolean;
   /** The app's own mark on this request, given back as it came. */
   state: string;
   /**
@@ -82,7 +84,7 @@ export function connectRequest(hash: string): ConnectRequest | null {
   if (q.has("access") ? !access || q.has("key") || q.has("environment") : !TOKEN.test(r.publicKey) || r.publicKey.length > 4096) return null;
   const suggested = { organization: one("organization"), project: one("project"), environment: one("environment") };
   const newEnvironment = ENVIRONMENT.test(suggested.environment);
-  return { ...r, access, suggested: { ...suggested, newEnvironment, newProject: (newEnvironment || access !== null) && SLUG.test(suggested.project) } };
+  return { ...r, access, entryLinks: access === null && one("entry_links") === "1", suggested: { ...suggested, newEnvironment, newProject: (newEnvironment || access !== null) && SLUG.test(suggested.project) } };
 }
 
 /** The address the browser goes back to with the answer, in the fragment again. */

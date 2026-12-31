@@ -7,7 +7,8 @@
 // A link is a bearer secret that can do one thing: write one item of one
 // environment, while that item is still what it was when the link was made.
 // It reads nothing. Whose right it uses is its maker's, decided when it is
-// made and again in the job that writes the value; who may use it is said
+// made and again in the job that writes the value; or, for a link made
+// asEnterer, that of whoever enters the value. Who may use it is said
 // when it is made (whoever holds it, a signed-in member, one person). It ends
 // with the credential that made it (credentialEnded).
 //
@@ -28,6 +29,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -82,7 +84,10 @@ type Service struct {
 	RootKEK  []byte
 	RootKeys *envelope.KeyRing
 	Now      func() time.Time
-	limit    limiter
+	// ConnectApps are the apps that may ask for changes: the operator's
+	// connect_apps, by address.
+	ConnectApps []string
+	limit       limiter
 }
 
 // Request is who asks, and the environment a link is of.
@@ -120,6 +125,10 @@ func resourceOf(t values.Target) authz.Resource {
 type Input struct {
 	Item, Accepts, RestrictedTo string
 	Replace                     bool
+	// AsEnterer is a link that may do what whoever enters the value may do
+	// there themselves: replace a value, or set an item that the Contract
+	// does not name. They need config.value.write then, and its maker doesn't.
+	AsEnterer bool
 	// IdentityID is the person, with RestrictedTo Identity.
 	IdentityID string
 	// Description is "" for none.
@@ -154,6 +163,15 @@ func passkeyMode(ctx context.Context, db query.DBTX, organizationID string) (str
 	return active[0].Mode, active[0].Version, nil
 }
 
+// app is the connected app that id is of: "" when no approval on /connect let
+// it ask for changes, or the operator doesn't name it any more.
+func (s *Service) app(id query.Identity) string {
+	if !slices.Contains(s.ConnectApps, id.ConnectedApp.String) {
+		return ""
+	}
+	return id.ConnectedApp.String
+}
+
 // Create makes a link: the maker's right (and config.value.write, to replace
 // a value), the item as it is now, and the row. The address is in the answer
 // and nowhere else.
@@ -173,6 +191,9 @@ func (s *Service) Create(ctx context.Context, req Request, in Input, base *url.U
 	}
 	if (in.RestrictedTo == Identity) != (in.IdentityID != "") {
 		return nil, nil, domainerr.New("VALIDATION_FAILED", "identityId: the person the link is for, with restrictedTo identity and with nothing else")
+	}
+	if in.AsEnterer && in.RestrictedTo == Anyone {
+		return nil, nil, domainerr.New("VALIDATION_FAILED", "asEnterer: whoever enters the value has to sign in, so not with restrictedTo anyone")
 	}
 	var description sql.NullString
 	if in.Description != "" {
@@ -204,7 +225,17 @@ func (s *Service) Create(ctx context.Context, req Request, in Input, base *url.U
 		if err != nil {
 			return err
 		}
-		if in.Replace && !writes.Allowed {
+		if in.AsEnterer {
+			// Only what a person approved as such: whoever else may ask for
+			// missing values doesn't get to ask for changes by it.
+			id, err := query.New(tx).GetIdentity(ctx, req.Principal.Identity.ID)
+			if err != nil {
+				return err
+			}
+			if s.app(id) == "" {
+				return refuse("PERMISSION_DENIED", "not-a-connected-app", "asEnterer: only for an app that was connected on /connect with the right to ask for changes: connect it again")
+			}
+		} else if in.Replace && !writes.Allowed {
 			return denial(writes)
 		}
 		if err := write.CheckLive(ctx, tx, req.scope("")); err != nil {
@@ -255,7 +286,7 @@ func (s *Service) Create(ctx context.Context, req Request, in Input, base *url.U
 				return domainerr.New("VALIDATION_FAILED", "identityId: must name a person who is a member of this organization")
 			}
 		}
-		current, err := values.Enterable(ctx, tx, req.Target, in.Item, in.Accepts == OTPAuth, writes.Allowed, at)
+		current, err := values.Enterable(ctx, tx, req.Target, in.Item, in.Accepts == OTPAuth, writes.Allowed || in.AsEnterer, at)
 		if err != nil {
 			return err
 		}
@@ -281,16 +312,22 @@ func (s *Service) Create(ctx context.Context, req Request, in Input, base *url.U
 		if in.Replace {
 			row.Replaces, row.BoundVersionID = 1, sql.NullString{String: current.VersionID, Valid: current.VersionID != ""}
 		}
+		if in.AsEnterer {
+			row.AsEnterer = 1
+		}
 		if err := q.InsertEntryLink(ctx, query.InsertEntryLinkParams{
 			ID: row.ID, TokenHash: row.TokenHash, OrganizationID: row.OrganizationID, ProjectID: row.ProjectID, EnvironmentID: row.EnvironmentID,
 			ItemName: row.ItemName, Accepts: row.Accepts, Replaces: row.Replaces, BoundVersionID: row.BoundVersionID, RestrictedTo: row.RestrictedTo,
 			IdentityID: row.IdentityID, Description: row.Description, RequestedBy: row.RequestedBy, CredentialID: row.CredentialID,
-			CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt,
+			CreatedAt: row.CreatedAt, ExpiresAt: row.ExpiresAt, AsEnterer: row.AsEnterer,
 		}); err != nil {
 			return err
 		}
 		md := jsvalue.Object{{Key: "entryLink", Value: row.RestrictedTo}, {Key: "accepts", Value: row.Accepts}, {Key: "replace", Value: in.Replace},
 			{Key: "expiresAt", Value: audit.ISOTime(row.ExpiresAt)}}
+		if in.AsEnterer {
+			md = append(md, jsvalue.Member{Key: "asEnterer", Value: true})
+		}
 		if row.IdentityID.Valid {
 			md = append(md, jsvalue.Member{Key: "identityId", Value: row.IdentityID.String})
 		}
@@ -574,10 +611,16 @@ var (
 	changed     = no("STATE_CHANGED", "value-changed", "The value changed after this link was made, so nothing was entered and the link has ended: ask for another one")
 )
 
-// link is where a link writes, and whether its maker may write there anyway.
+// mayNotWrite is why somebody can't use a link made asEnterer.
+const mayNotWrite = "enterer-may-not-write"
+
+// link is where a link writes, and whether its maker, or whoever enters the
+// value, may write there anyway.
 type link struct {
 	values.Target
 	writes bool
+	// app is the connected app that made the link, "" for any other maker.
+	app string
 }
 
 // usable decides, in db and at now, that a pending link may still be used
@@ -624,12 +667,24 @@ func (s *Service) usable(ctx context.Context, db query.DBTX, l query.EntryLink, 
 	if t.Env.ExpiresAt.Valid && t.Env.ExpiresAt.Int64 <= now {
 		return t, gone, nil
 	}
-	may, writes, err := s.maker(ctx, db, l, t.Target)
+	may, writes, app, err := s.maker(ctx, db, l, t.Target)
 	if err != nil {
 		return t, nil, err
 	}
-	if !may || l.Replaces == 1 && !writes {
+	t.app = app
+	if !may || l.AsEnterer == 1 && app == "" || l.AsEnterer == 0 && l.Replaces == 1 && !writes {
 		return t, notAllowed, nil
+	}
+	if l.AsEnterer == 1 {
+		if writes, err = enterer(ctx, db, p, t.Target); err != nil {
+			return t, nil, err
+		}
+		if !writes {
+			// The page can lead them back to the app they came from.
+			return t, &refusal{reason: mayNotWrite, err: &domainerr.Error{Code: "PERMISSION_DENIED",
+				Message: "Only somebody who may change values in this environment can do this: ask an admin",
+				Details: jsvalue.Object{{Key: "reason", Value: mayNotWrite}, {Key: "connectedApp", Value: app}}}}, nil
+		}
 	}
 	t.writes = writes
 	if l.RestrictedTo == Anyone {
@@ -645,23 +700,34 @@ func (s *Service) usable(ctx context.Context, db query.DBTX, l query.EntryLink, 
 }
 
 // maker reports whether whoever made the link is live and may still make it,
-// and whether they may write values there, as of now: a removed Grant takes
+// whether they may write values there, and which connected app they are, as of now: a removed Grant takes
 // its links away. Their credential is ended's (a retired machine is too).
-func (s *Service) maker(ctx context.Context, db query.DBTX, l query.EntryLink, t values.Target) (may, writes bool, err error) {
+func (s *Service) maker(ctx context.Context, db query.DBTX, l query.EntryLink, t values.Target) (may, writes bool, app string, err error) {
 	id, err := query.New(db).GetIdentity(ctx, l.RequestedBy)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, false, nil
+		return false, false, "", nil
 	}
 	if err != nil || id.Disabled {
-		return false, false, err
+		return false, false, "", err
 	}
 	p := authz.Principal{IdentityID: id.ID, IdentityKind: id.Kind, OrganizationID: id.OrganizationID.String}
 	made, err := authz.DecideEntryLink(ctx, db, p, l.RestrictedTo == Anyone, resourceOf(t), authz.Options{})
 	if err != nil {
-		return false, false, err
+		return false, false, "", err
 	}
 	written, err := authz.Decide(ctx, db, p, "config.value.write", resourceOf(t), authz.Options{})
-	return made.Allowed, written.Allowed, err
+	return made.Allowed, written.Allowed, s.app(id), err
+}
+
+// enterer reports whether p, who enters a value, may write values there
+// themselves: a link made asEnterer gives them nothing they could not do in
+// the dashboard.
+func enterer(ctx context.Context, db query.DBTX, p *auth.Principal, t values.Target) (bool, error) {
+	if p == nil {
+		return false, nil
+	}
+	d, err := authz.Decide(ctx, db, principalOf(p), "config.value.write", resourceOf(t), authz.Options{})
+	return d.Allowed, err
 }
 
 // Lookup is what a link's page shows. It writes nothing.
@@ -691,10 +757,16 @@ func (s *Service) Lookup(ctx context.Context, p *auth.Principal, token, client s
 	if err != nil {
 		return nil, err
 	}
+	by := jsvalue.Object{{Key: "name", Value: place.Requester}, {Key: "kind", Value: place.RequesterKind}}
+	if t.app != "" {
+		// Whose words the description is, and the one address the page may
+		// lead back to: said here, never in the link.
+		by = append(by, jsvalue.Member{Key: "connectedApp", Value: t.app})
+	}
 	return jsvalue.Object{{Key: "restrictedTo", Value: l.RestrictedTo}, {Key: "signInRequired", Value: false},
 		{Key: "organization", Value: place.Organization}, {Key: "project", Value: place.Project}, {Key: "environment", Value: place.Environment},
 		{Key: "item", Value: l.ItemName}, {Key: "accepts", Value: l.Accepts}, {Key: "replace", Value: l.Replaces == 1}, {Key: "description", Value: text(l.Description)},
-		{Key: "requestedBy", Value: jsvalue.Object{{Key: "name", Value: place.Requester}, {Key: "kind", Value: place.RequesterKind}}},
+		{Key: "requestedBy", Value: by},
 		{Key: "expiresAt", Value: audit.ISOTime(l.ExpiresAt)},
 		{Key: "expiresInSeconds", Value: max(0, (l.ExpiresAt-now)/1_000_000)}}, nil
 }
