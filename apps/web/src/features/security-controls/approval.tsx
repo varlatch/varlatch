@@ -73,6 +73,7 @@ const FIELD_LABELS: Record<string, string> = {
   environment: "Environment",
   // Connecting an app to an environment.
   connectedApp: "App",
+  appSays: "The app says it's for",
   access: "It may",
   appSignIn: "The app signs in with",
   machinesSignIn: "Its machines sign in with",

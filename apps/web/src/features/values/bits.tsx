@@ -126,7 +126,7 @@ export function SaveBar({
         </Button>
         <Button variant="primary" className="rounded-full pr-2" data-testid="review-save" onClick={onReview}>
           Review &amp; save
-          <Kbd className="border-accent-fg/20 bg-accent-fg/10 text-accent-fg/80">{mod === "⌘" ? "⌘S" : "Ctrl S"}</Kbd>
+          <Kbd className="max-sm:hidden border-accent-fg/20 bg-accent-fg/10 text-accent-fg/80">{mod === "⌘" ? "⌘S" : "Ctrl S"}</Kbd>
         </Button>
       </div>
     </div>

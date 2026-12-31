@@ -60,7 +60,7 @@ check("dashboard.enrollment-dashboard-origin", "enrollment on dashboard origin",
     /1\. Install the CLI/.test(steps) && /2\. Sign in from your terminal/.test(steps) && /varlatch run -- <your command>/.test(steps),
   );
   check("dashboard.without-cli-download-verified-route-no-install-sh", "without cli.download, the verified route and no install.sh", /Install it from its signed release/.test(steps) && !/install\.sh/.test(steps));
-  check("dashboard.short-lived-credential-folded-away", "the short-lived credential is folded away", await page.$eval("#status details", (d) => !d.open && /API credential/.test(d.textContent)));
+  check("dashboard.short-lived-credential-folded-away", "the short-lived credential is folded away", await page.$eval("#command-line details", (d) => !d.open && /API credential/.test(d.textContent)));
   // The target's own enroll page against its own /v1/meta: the install line
   // only when the server lists cli.download, the verified route otherwise.
   // (The page's handling of a failing or stalled /v1/meta is a component

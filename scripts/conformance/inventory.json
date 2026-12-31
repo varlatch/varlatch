@@ -1399,6 +1399,26 @@
       "kind": "component",
       "title": "the sign-in and run steps"
     },
+    "enroll-steps.invited-person-greeted": {
+      "suite": "enroll-steps",
+      "kind": "component",
+      "title": "an invitation asks no name and greets its person"
+    },
+    "enroll-steps.command-line-folded-away": {
+      "suite": "enroll-steps",
+      "kind": "component",
+      "title": "the command line is folded away, Open Varlatch is not"
+    },
+    "enroll-steps.invited-person-not-sent-to-terminal": {
+      "suite": "enroll-steps",
+      "kind": "component",
+      "title": "an invited person is not sent to a terminal"
+    },
+    "enroll-steps.administrator-sent-back-to-setup": {
+      "suite": "enroll-steps",
+      "kind": "component",
+      "title": "the first administrator is greeted by name and sent back to setup"
+    },
     "enroll-steps.meta-off-verified-route-only": {
       "suite": "enroll-steps",
       "kind": "component",

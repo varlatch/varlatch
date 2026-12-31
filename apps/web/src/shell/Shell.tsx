@@ -442,15 +442,18 @@ export function slugify(name: string): string {
 
 export function NewOrgDialog({
   open,
+  suggested = "",
   onClose,
   onCreated,
 }: {
   open: boolean;
+  /** A name to start with, which the person can change. */
+  suggested?: string;
   onClose: () => void;
   onCreated: (slug: string, made: Organization) => void;
 }) {
   const { api } = useSession();
-  const [name, setName] = useState("");
+  const [name, setName] = useState(suggested);
   const [slug, setSlug] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
   const effectiveSlug = slugTouched ? slug : slugify(name);

@@ -6,6 +6,8 @@ import { Button, Callout, Field } from "../../components/ui";
 import { Select } from "../../components/Select";
 import { useSession } from "../../lib/session";
 import { NewOrgDialog } from "../../shell/Shell";
+import { Connected } from "./Connected";
+import { lackingNow, type Lacking } from "./lacking";
 import { Frame, MEMBERS, message, NEW, tierOf } from "./parts";
 import { answerAddress, encodeAnswer, type ConnectRequest, type TokenAccess } from "./request";
 
@@ -30,6 +32,7 @@ export function ChooseForTokens({ request, access }: { request: ConnectRequest; 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [creatingOrg, setCreatingOrg] = useState(false);
+  const [done, setDone] = useState<{ org: string; project: string; environments: string[]; lacking: Lacking[]; address: string } | null>(null);
   const host = new URL(request.returnTo).host;
 
   const orgs = useQuery({ queryKey: ["orgs"], queryFn: () => api.listOrganizations() });
@@ -78,7 +81,11 @@ export function ChooseForTokens({ request, access }: { request: ConnectRequest; 
         ...access,
         uses: access.uses.map((u, i) => ({ ...u, environment: places[i]!.environment })),
       });
-      leave({ answer: encodeAnswer(connected) });
+      const address = answerAddress(request, { answer: encodeAnswer(connected) });
+      const given = places.map((p) => p.environment);
+      const lacking = await lackingNow(api, org, project, given);
+      if (lacking.length > 0) setDone({ org, project, environments: given, lacking, address });
+      else location.replace(address);
     } catch (err) {
       setError(left.length > 0 ? `${message(err).replace("Nothing changed", "The app isn't connected")} Made already, and empty: ${left.join(", ")}.` : message(err));
       setBusy(false);
@@ -91,6 +98,7 @@ export function ChooseForTokens({ request, access }: { request: ConnectRequest; 
     }
   };
 
+  if (done) return <Connected {...done} returnTo={request.returnTo} />;
   return (
     <Frame>
       <h1 className="text-[20px] font-semibold">Connect {host}?</h1>
@@ -207,6 +215,7 @@ export function ChooseForTokens({ request, access }: { request: ConnectRequest; 
       <p className="mt-4 text-[13px] text-muted">This lasts until you end it under Access, Machines.</p>
       <NewOrgDialog
         open={creatingOrg}
+        suggested={suggested.organization}
         onClose={() => setCreatingOrg(false)}
         onCreated={(slug, created) => {
           setCreatingOrg(false);

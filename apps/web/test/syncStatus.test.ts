@@ -110,6 +110,12 @@ describe("destinations and mappings", () => {
     expect(targetDestination(target({}), github)).toEqual({ primary: "acme-org/api", qualifier: "environment production" });
   });
 
+  it("names a Coolify application once its name is known, with the UUID beside it", () => {
+    const app = target({ destination: { applicationUuid: "k4s8w0c0o4kw" } });
+    expect(targetDestination(app)).toEqual({ primary: "k4s8w0c0o4kw", qualifier: "application" });
+    expect(targetDestination({ ...app, destinationName: "shop-api" })).toEqual({ primary: "shop-api", qualifier: "application k4s8w0c0o4kw" });
+  });
+
   it("uses the deployment host for Convex", () => {
     expect(
       targetDestination(target({ destination: {} }), { ...github, platform: "convex", baseIdentity: "https://happy-animal-123.convex.cloud" }),

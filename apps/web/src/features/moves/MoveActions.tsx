@@ -383,14 +383,14 @@ export function MoveAdopted({
       {undoUnsettled ? (
         <Callout tone="warn" title="Moved in, Undo not confirmed" data-testid="move-adopted-unsettled">
           Its secrets were created in <span className="font-mono">{move.environmentName}</span>, with an integration for{" "}
-          <span className="font-mono">{move.applicationUuid}</span>. An Undo here did not finish with a clear answer, so whether that integration
+          {move.applicationName ?? <span className="font-mono">{move.applicationUuid}</span>}. An Undo here did not finish with a clear answer, so whether that integration
           still keeps the application up to date or has stopped already is not confirmed. {UNDO_AGAIN}
           <MovedInLinks org={org} project={project} move={move} />
         </Callout>
       ) : (
         <Callout tone="success" icon={<CircleCheck size={16} />} title="Moved in" data-testid={justNow ? "handover-published" : undefined}>
           {move.adoptable} secret{move.adoptable === 1 ? "" : "s"} moved into <span className="font-mono">{move.environmentName}</span>, and Varlatch keeps{" "}
-          <span className="font-mono">{move.applicationUuid}</span> up to date.{justNow && " The move itself changed nothing in Coolify."}
+          {move.applicationName ?? <span className="font-mono">{move.applicationUuid}</span>} up to date.{justNow && " The move itself changed nothing in Coolify."}
           <MovedInLinks org={org} project={project} move={move} />
         </Callout>
       )}

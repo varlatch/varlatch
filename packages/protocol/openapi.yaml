@@ -7470,6 +7470,15 @@ paths:
               type: object
               properties:
                 token: { type: string, minLength: 1, maxLength: 200 }
+                personName:
+                  type: string
+                  maxLength: 200
+                  description: >
+                    With a setup token: what the person enrolling is called.
+                    It names a new administrator. A token that names its
+                    person already (an invitation, or a link for someone who
+                    exists) keeps that name; the options' user.displayName
+                    says which one applies.
       responses:
         "200":
           description: Creation options

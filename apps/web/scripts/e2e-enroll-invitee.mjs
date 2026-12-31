@@ -39,7 +39,8 @@ try {
     },
   });
   await page.goto(enrollUrl);
-  await page.fill("#name", name);
+  // An invitation names its person; other links ask.
+  if (await page.isVisible("#name")) await page.fill("#name", name);
   await page.click("#enroll");
   await page.waitForFunction(() => /API credential|failed/.test(document.getElementById("status").textContent), null, { timeout: 20000 });
   const status = await page.textContent("#status");

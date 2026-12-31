@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // The steps after the unit is ready (slice 6.4b): the first administrator's
@@ -30,7 +31,28 @@ type bootstrapStatus struct {
 		ID         string `json:"id"`
 		Enabled    bool   `json:"enabled"`
 		HasPasskey bool   `json:"hasPasskey"`
+		Name       string `json:"name"`
 	} `json:"admins"`
+}
+
+// called is what setup calls that administrator: the name they typed when
+// they made their passkey, on one line and without what a terminal would
+// act on.
+func (s bootstrapStatus) called(id string) string {
+	for _, a := range s.Admins {
+		if a.ID == id && a.Name != "" {
+			return strings.Map(func(r rune) rune {
+				switch {
+				case unicode.IsPrint(r), r == '\u200c', r == '\u200d': // the joiners are part of some names
+					return r
+				case unicode.IsSpace(r):
+					return ' '
+				}
+				return '?'
+			}, a.Name)
+		}
+	}
+	return id
 }
 
 // ready is the first enabled Installation Admin with a passkey ("" when
@@ -91,7 +113,7 @@ func (r *run) admin(ctx context.Context) error {
 		return err
 	}
 	if id := st.ready(); id != "" {
-		return r.adminReady(id)
+		return r.adminReady(st.called(id))
 	}
 	issue := st.issue()
 	out, err := r.h.Admin(ctx, issue...)
@@ -145,7 +167,7 @@ func (r *run) admin(ctx context.Context) error {
 			return err
 		}
 		if id := st.ready(); id != "" {
-			return r.adminReady(id)
+			return r.adminReady(st.called(id))
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("%w: no passkey was enrolled in %s; run setup again for a new link", ErrPending, r.o.AdminWait)
@@ -156,7 +178,7 @@ func (r *run) admin(ctx context.Context) error {
 // adminReady says the first administrator has a passkey, and removes the
 // link's file, which an earlier run wrote and nothing needs any more (only
 // a regular file that holds a link).
-func (r *run) adminReady(id string) error {
+func (r *run) adminReady(name string) error {
 	if p := r.o.AdminLinkOut; p != "" && filepath.IsAbs(p) {
 		if info, err := os.Lstat(p); err == nil && info.Mode().IsRegular() {
 			got, err := os.ReadFile(p)
@@ -172,7 +194,7 @@ func (r *run) adminReady(id string) error {
 			}
 		}
 	}
-	return r.o.Say("The first administrator (" + id + ") has a passkey.")
+	return r.o.Say("The first administrator, " + name + ", has a passkey.")
 }
 
 // writeLink puts the link in the operator's file, 0600: a new file, or one
@@ -378,7 +400,7 @@ func (r *run) backup(ctx context.Context) error {
 	return r.o.Say("The first backup " + res.ArchiveID + " is made and verified: its integrity, its compatibility and the Root KEK" + delivered + ".")
 }
 
-// doctor: `varlatch doctor`, its report shown. Setup is done either way;
+// doctor: `varlatch doctor`, its outcome shown. Setup is done either way;
 // a mandatory check that fails ends the run with ErrDoctor, and a rerun
 // runs doctor again.
 func (r *run) doctor(ctx context.Context) error {

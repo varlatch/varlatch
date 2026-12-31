@@ -1200,7 +1200,7 @@ describe("one environment's missing values", () => {
   const settle = async () => {
     for (let i = 0; i < 6; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
   };
-  const editor = async () => {
+  const editor = async (hash = "") => {
     const context: EnvironmentContext = { org: "acme", project: PROJECT, environments: [DEV_ENV, PROD_ENV], environment: DEV_ENV };
     await mount(
       <Routes>
@@ -1208,7 +1208,7 @@ describe("one environment's missing values", () => {
           <Route index element={<EditorPage />} />
         </Route>
       </Routes>,
-      ["/o/acme/p/api/e/development"],
+      [`/o/acme/p/api/e/development${hash}`],
     );
     await settle();
   };
@@ -1351,6 +1351,126 @@ describe("one environment's missing values", () => {
     await act(async () => client.invalidateQueries());
     await settle();
     expect(all("missing-values")).toHaveLength(0);
+  });
+
+  describe("asked for by a link", () => {
+    const APP = "https://apps.example.com/connect/done";
+    const LINK = `#add=NEW_KEY,LOG_LEVEL,NEW_KEY,lower&return_to=${encodeURIComponent(APP)}&state=s1`;
+    const replace = vi.fn();
+    const kept = new Map<string, string>();
+    beforeEach(() => {
+      replace.mockReset();
+      kept.clear();
+      vi.stubGlobal("location", { replace });
+      vi.stubGlobal("sessionStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), removeItem: (k: string) => kept.delete(k) });
+      fake.capabilities.push("apps.connect");
+      fake.api.listConnectApps = vi.fn(async () => ({ items: [{ returnTo: APP }], nextCursor: null }));
+    });
+
+    it("has a field for a name without a value, saves nothing by itself, and goes back to the app", async () => {
+      await editor(LINK);
+      expect(fields()).toEqual(["gap-MAIL_FROM", "gap-MAIL_KEY", "gap-NEW_KEY"]);
+      const callout = text(all("asked-values")[0]!);
+      expect(callout).toContain("This link asks for a value");
+      expect(callout).toContain("LOG_LEVEL has a value already");
+      expect(text(root.root)).not.toContain("unsaved change");
+      await act(async () => field("NEW_KEY").props.onChange({ target: { value: "v" } }));
+      expect(text(root.root)).toContain("1 unsaved change");
+      await act(async () => all("back-to-app")[0]!.props.onClick());
+      // Not saved: asked first.
+      expect(replace).not.toHaveBeenCalled();
+      fake.confirmResult = true;
+      await act(async () => all("back-to-app")[0]!.props.onClick());
+      expect(replace).toHaveBeenCalledExactlyOnceWith(`${APP}#state=s1&add=done`);
+    });
+
+    it("names no way back to an app the operator did not name", async () => {
+      fake.api.listConnectApps = vi.fn(async () => ({ items: [{ returnTo: "https://apps.example.com/other" }], nextCursor: null }));
+      await editor(LINK);
+      expect(all("asked-values")).toHaveLength(1);
+      expect(all("back-to-app")).toHaveLength(0);
+      expect(text(root.root)).not.toContain("apps.example.com");
+    });
+
+    it("adds no field once it is ignored, or for someone who can't add values", async () => {
+      await editor(LINK);
+      await act(async () => all("asked-dismiss")[0]!.props.onClick());
+      expect(fields()).toEqual(["gap-MAIL_FROM", "gap-MAIL_KEY"]);
+      await act(async () => root.unmount());
+      fake.api.myOrganizationPermissions = viewerPerms();
+      fake.capabilities.push("projects.permissions");
+      fake.api.myProjectPermissions = vi.fn(async () => ({
+        projectId: "prj_1",
+        role: "viewer",
+        actions: ["project.read"],
+        environments: [DEV_ENV, PROD_ENV].map((e) => ({ id: e.id, actions: [], conditionalActions: [] })),
+      }));
+      await editor(LINK);
+      expect(fields()).toEqual([]);
+      expect(text(all("asked-values")[0]!)).toContain("You can't add values here");
+    });
+
+    it("claims nothing about rights or values it could not read, and keeps the way back", async () => {
+      fake.capabilities.push("projects.permissions");
+      fake.api.myProjectPermissions = vi.fn(async () => Promise.reject(new Error("HTTP 500")));
+      await editor(LINK);
+      expect(text(all("asked-values")[0]!)).toContain("Could not check whether you can add values here");
+      expect(all("back-to-app").length).toBeGreaterThan(0);
+      await act(async () => root.unmount());
+      fake.api.effectiveConfiguration = vi.fn(async () => Promise.reject(new Error("HTTP 500")));
+      await editor(LINK);
+      expect(text(all("asked-values")[0]!)).toContain("Could not check which of them have a value here");
+      expect(all("back-to-app").length).toBeGreaterThan(0);
+    });
+
+    describe("from an app that was just connected", () => {
+      const waiting = { identityId: "idn_viewer", org: "acme", project: "api", environments: ["production", "development"], returnTo: APP, address: `${APP}#state=s1&sealed=abc`, until: Date.now() + 60_000 };
+      const keep = (over: object = {}) => kept.set("varlatch-connected-app", JSON.stringify({ ...waiting, ...over }));
+
+      it("says what is missing here and in the other environments, and forgets the answer only when gone", async () => {
+        keep();
+        await editor();
+        const callout = text(all("app-waiting")[0]!);
+        expect(callout).toContain("2 values are still missing here");
+        expect(callout).toContain("production misses 2 values too");
+        await act(async () => all("back-to-app")[0]!.props.onClick());
+        expect(replace).toHaveBeenCalledExactlyOnceWith(waiting.address);
+        expect(kept.size).toBe(1);
+      });
+
+      it("isn't done while another environment misses values, or can't be checked", async () => {
+        const load = fake.api.effectiveConfiguration!;
+        const full = async (org: string, project: string, env: string) => {
+          const answer = await load(org, project, env);
+          return { ...answer, items: [...answer.items, ...["MAIL_KEY", "MAIL_FROM"].map((name) => ({ name, sensitive: true, source: "self", versionId: "ver_9", value: null }))] };
+        };
+        keep();
+        fake.api.effectiveConfiguration = vi.fn((org: string, project: string, env: string) => (env === "development" ? full(org, project, env) : load(org, project, env)));
+        await editor();
+        expect(text(all("app-waiting")[0]!)).toContain("Nothing is missing in development.production misses 2 values too");
+        await act(async () => root.unmount());
+        fake.api.effectiveConfiguration = vi.fn((org: string, project: string, env: string) => (env === "development" ? full(org, project, env) : Promise.reject(new Error("HTTP 500"))));
+        await editor();
+        expect(text(all("app-waiting")[0]!)).toContain("Could not check production");
+        await act(async () => root.unmount());
+        fake.api.effectiveConfiguration = vi.fn(full);
+        await editor();
+        expect(text(all("app-waiting")[0]!)).toContain("Nothing is missing. It gets its access");
+      });
+
+      it.each([
+        ["somebody else", { identityId: "idn_other" }],
+        ["another environment", { environments: ["production"] }],
+        ["another organization", { org: "other" }],
+        ["an hour later", { until: Date.now() - 1 }],
+        ["an address that isn't the app's", { address: "https://evil.example/#x" }],
+      ])("offers no way back to %s", async (_, over) => {
+        keep(over);
+        await editor();
+        expect(all("missing-values")).toHaveLength(1);
+        expect(all("app-waiting")).toHaveLength(0);
+      });
+    });
   });
 });
 

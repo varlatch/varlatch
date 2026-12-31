@@ -30,7 +30,7 @@ is told that the app isn't allowed.
 The page says who asks and, in the app's own words, what for. You choose the
 organization, the project and the environment, then approve with a trusted
 passkey. When the project or environment that the app suggests doesn't exist
-yet, you can choose to have it made: see
+yet, the page can make it: see
 [Something new](#something-new). That approval is asked for **always**, also while every
 [security control](security-controls.md) is off, and you need to be allowed to
 manage identities and access (`identity.manage` and `policy.manage`), as an
@@ -45,6 +45,11 @@ Varlatch then makes, together:
 - a credential. It doesn't expire, unless your organization enforces
   [credential lifetimes](security-controls.md): then it gets the
   organization's default, and the app has to be connected again before that.
+
+When the environment still misses values that its contract needs, Varlatch names
+them after the approval. **Add them now** takes you to the environment, where a
+button brings you back to the app; or you go back right away and add them later.
+The app gets its access when you are back there.
 
 Only a dashboard session can ask for this, not the CLI's sign-in or a machine:
 the approval names the app, and whoever asks gets the answer. Approve only what
@@ -97,9 +102,10 @@ you become its admin. If your team already has one, ask an admin there to
 
 An app you just started somewhere may have no project here yet. The lists then
 end with **Create project** or **Create environment**, with the name that the
-app suggests. It's never chosen for you, and what exists comes first. When you
-choose it and continue, the page first makes it, with your own rights, and then
-asks for your passkey.
+app suggests. A project that isn't there is chosen as a new one, and the page says
+what it makes; what exists is in the same list. A new environment in a project
+that is there already is yours to choose. When you continue, the page first makes
+it, with your own rights, and then asks for your passkey.
 
 What's made is empty, so the app gets no values until you add them. A new
 environment inherits nothing from another one. It gets the tier `production`,
@@ -161,7 +167,8 @@ token, err := hpke.Open(key, hpke.HKDFSHA256(), hpke.AES256GCM(), []byte(info), 
 What's on your side:
 
 - **Take an answer only from the person who started the request**, in the same
-  session, once, and within minutes. Otherwise somebody could send another
+  session, and once. Give them an hour: they may create an account or add
+  missing values first. Without this, somebody could send another
   person an answer of their own, and have that person's app use the wrong
   environment.
 - **Show which environment you were given.** The person may have chosen another
@@ -225,7 +232,8 @@ and may be valid for at most 24 hours.
 What's on your side:
 
 - **Take an answer only from the person who started the request**, in the same
-  session, once, and within minutes. All your customers share your issuer, so
+  session, and once. Give them an hour: they may add missing values first. All
+  your customers share your issuer, so
   this is what keeps them apart: a customer could send somebody else a link with
   their own subject in it. Varlatch gives `connection` to the browser of
   who approved, and shows it to nobody but those who manage identities in that
@@ -234,3 +242,29 @@ What's on your side:
 - **Let no customer choose a claim that a binding looks at**, `varlatch_connection`
   above all.
 - **Show which environments you were given.**
+
+### Ask for a value by name
+
+When your app needs a value that isn't there, send a person who may add it to the
+environment's page with the names in the link. `/v1/meta` lists `values.add-link`
+when the server understands it:
+
+```
+https://varlatch.example.com/o/acme/p/shop/e/production#add=STRIPE_KEY,MAIL_KEY
+```
+
+| Parameter | What it is |
+| --- | --- |
+| `add` | up to 50 names, separated by commas: capitals, digits and `_`, starting with a letter |
+| `return_to` | optional: your address, exactly as in `connect_apps` |
+| `state` | needed with `return_to`: at most 200 letters, digits, `_` and `-` |
+
+The page opens with an empty field for each name that has no value yet, and says
+that the names came from a link. It never takes a value from a link, and it saves
+nothing until the person does. Names that have a value already are listed as such
+and stay as they are.
+
+With `return_to` and `state` the page has a button back to your app, which opens
+`return_to` with `#state=…&add=done`. That says that the person came back, not that
+they saved something: look for yourself with the access you have. Check that
+`state` is one you gave this person.

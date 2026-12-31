@@ -16,6 +16,8 @@ export type Gap = {
   draft: string | undefined;
   /** It has a value by now: someone else was first. */
   taken: boolean;
+  /** Only a link asks for it: the contract doesn't need it. */
+  extra?: boolean;
 };
 
 /** Empty fields shown before the rest folds away: a new environment can miss dozens. */
@@ -61,7 +63,8 @@ export function MissingValues({
     if (todo.filter((t) => seen.current.has(t.name)).length >= SHOWN) break;
     seen.current.add(g.name);
   }
-  const shown = gaps.filter((g) => all || g.draft !== undefined || seen.current.has(g.name));
+  const shown = gaps.filter((g) => all || g.extra || g.draft !== undefined || seen.current.has(g.name));
+  const extra = todo.some((g) => g.extra);
   // The same query as the item's panel, where a link can be cancelled.
   const linksKey = ["entry-links", asking?.org, asking?.project, asking?.env];
   const links = useQuery({
@@ -83,13 +86,15 @@ export function MissingValues({
     <>
       {gaps.length > 0 && (
         <Callout
-          tone={todo.length > 0 || !checked ? "danger" : "info"}
+          tone={!checked || todo.some((g) => !g.extra) ? "danger" : "info"}
           data-testid="missing-values"
           className="px-5 py-4"
           title={
             <span className="text-[15px] font-semibold">
               {!checked
                 ? "Could not check what else is missing"
+                : extra
+                  ? todo.length === 1 ? "1 value to fill in" : `${todo.length} values to fill in`
                 : todo.length === 0
                   ? "Nothing is missing once you save"
                   : todo.length === 1

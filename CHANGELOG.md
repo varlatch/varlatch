@@ -24,6 +24,13 @@ fixes.
   `applicationName` on a move and an import allowance. No extra request is made
   for it, and an integration that has not been read since the upgrade has no name
   yet.
+- **What is still missing after connecting an app.** When the environment misses
+  values, `/connect` names them and offers to add them first. A button there takes
+  you back to the app.
+- **Links that ask for values by name**, for apps: `#add=NAME,NAME` after an
+  environment's address opens it with an empty field for each. A link never
+  carries a value, and nothing is saved until you do (capability `values.add-link`,
+  [Connect an app](docs/reference/connect-an-app.md#ask-for-a-value-by-name)).
 - **The audit log's `eventType` filter takes several**, separated by commas, up to
   50 event types and prefixes (capability `audit.filters.types`).
 
@@ -61,6 +68,18 @@ fixes.
 - **Giving access asks where.** It used to start at the whole organization.
 - The menu leaves out Access, Audit and Connections for people who could only read
   there that they have no access.
+- **`varlatch setup` ends in a few lines**: that it is done, where to sign in, and
+  what is worth a look. `varlatch doctor`'s whole report shows only when
+  something Varlatch needs is wrong.
+- **The page where you make your first passkey** says what to do next: open
+  Varlatch, or go back to your terminal when `varlatch setup` gave you the link. It greets you by
+  name, and the command line's steps are under **Set up the command line**. An
+  invitation, which names its person, no longer asks for a name.
+- `varlatchd admin bootstrap-status` also says each administrator's `name`, and
+  `POST /auth/passkey/registration/options` takes a `personName`.
+- **Connecting an app** suggests the new project the app asked for, when it isn't
+  there yet. What you approve is in plainer words, and what the app says about
+  itself is on a line of its own.
 - A **network requirement** is now called a **network rule** in the dashboard.
 - `GET /v1/organizations/{organization}/me/permissions` also says whether you may
   manage integrations (`manageIntegrations`).
@@ -91,6 +110,8 @@ fixes.
 - Integrations speak plainer: **Stop sending** instead of Revoke, **Some values
   not sent** instead of Values held, **Try again** when a push failed. A Coolify
   application is picked by name; its UUID and the build options fold away.
+- **Coolify applications and services go by their name** on integrations, moves and
+  allowances, once Varlatch has read it. The UUID stays beside an integration's name.
 - **Moving a Coolify app in reads as one sentence**: how many settings move in
   and how many stay, then what happens after. The button is **Move it in**, and
   a plan you do not want is thrown away.
@@ -107,6 +128,9 @@ fixes.
 
 - The dashboard no longer says that you lack access when the server only asked
   you to wait (too many requests).
+- **The first administrator has the name they typed.** They were called
+  "Installation Admin" whatever they typed on the passkey page, and `varlatch
+  setup` showed an ID.
 - An environment without a contract no longer says "valid".
 - Viewers no longer see a loading bar that never ends on the Projects page.
 - An item's history describes OAuth connections and entry links in words.

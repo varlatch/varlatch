@@ -92,7 +92,7 @@ func (in ConnectInput) host() string {
 }
 
 func (in ConnectInput) binding(organizationID string, effective *int64) *auth.Binding {
-	expires := "never"
+	expires := "never, until you end it"
 	var ttl any
 	if effective != nil {
 		ttl, expires = *effective, "after "+identities.DurationWords(*effective)+" (the organization's default)"
@@ -102,11 +102,12 @@ func (in ConnectInput) binding(organizationID string, effective *int64) *auth.Bi
 			{Key: "connectedApp", Value: in.ReturnTo}, {Key: "label", Value: in.Label}, {Key: "publicKey", Value: in.PublicKey},
 			{Key: "actions", Value: stringsJS(connectActions)}, {Key: "effectiveTtlSeconds", Value: ttl},
 		}, nil, auth.ApprovalSummary{
-			Title: fmt.Sprintf("Let %s read every value of %s in project %s, for its %s", in.host(), security.Quoted(in.Environment), security.Quoted(in.Project), security.Quoted(in.Label)),
+			Title: fmt.Sprintf("Let %s read every value of %s in project %s", in.host(), security.Quoted(in.Environment), security.Quoted(in.Project)),
 			Changes: []auth.ApprovalChange{
 				added("connectedApp", in.ReturnTo),
+				added("appSays", in.Label),
 				added("environment", in.Organization+"/"+in.Project+"/"+in.Environment),
-				added("access", "read names and values there and in environments derived from it, change nothing"),
+				added("access", "read the names and values there, and in environments derived from it. It can't change anything"),
 				added("credentialExpiry", expires),
 			},
 		})

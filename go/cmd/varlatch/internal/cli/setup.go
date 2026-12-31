@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/setup"
 	"github.com/varlatch/varlatch/go/lib/backup"
 	"github.com/varlatch/varlatch/go/lib/backup/hosted"
@@ -389,24 +390,44 @@ func (r *Run) showEnrollLink(link, expires string) error {
 	return r.outShowing("  "+link+"\n\n", m[2])
 }
 
-// setupDoctor is setup's last step: `varlatch doctor`'s report, and
-// whether every mandatory check passed.
+// setupDoctor is setup's last step: what `varlatch doctor` found, and
+// whether every mandatory check passed. With a mandatory check failing the
+// whole report is shown; otherwise one line, each advisory check that
+// failed, and each mandatory one that could not be made: on a new
+// installation most of the report says that what was just made is there.
 func (r *Run) setupDoctor() (bool, error) {
-	if err := r.out("\nvarlatch doctor:\n"); err != nil {
-		return false, err
-	}
 	report, err := r.varlatchdDoctor("")
 	if err != nil {
 		return false, err
 	}
 	report.Checks = append(report.Checks, doctorCLIChecks(report, "")...)
-	if err := r.showDoctor(report); err != nil {
-		return false, err
-	}
+	var later []string
 	for _, c := range report.Checks {
-		if c.Class == "mandatory" && c.Status == "fail" {
-			return false, nil
+		// Whether live updates reach a browser, only a browser can tell.
+		unknown := c.Status == "unknown" && c.Class == "mandatory" && c.ID != "realtime.browser"
+		if c.Status != "fail" && !unknown {
+			continue
 		}
+		if c.Status == "fail" && c.Class == "mandatory" {
+			if err := r.out("\nvarlatch doctor:\n"); err != nil {
+				return false, err
+			}
+			return false, r.showDoctor(report)
+		}
+		line := "  - " + c.Title
+		if unknown {
+			line += " (could not be checked)"
+		}
+		if c.Detail != "" {
+			line += ": " + c.Detail
+		}
+		if c.Remedy != "" {
+			line += "\n    to do: " + c.Remedy
+		}
+		later = append(later, clientctx.MaskUserinfoInText(line)+"\n")
 	}
-	return true, nil
+	if len(later) == 0 {
+		return true, r.out("\nvarlatch doctor found no problem.\n")
+	}
+	return true, r.out("\nvarlatch doctor found nothing that stops Varlatch. Worth a look (sudo varlatch doctor shows everything):\n" + strings.Join(later, ""))
 }

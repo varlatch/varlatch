@@ -1151,8 +1151,8 @@ recover --identity <id> [--enable] | --new-admin [--cli-credential]`
 (with `--config <file>`) print exactly what the TypeScript admin CLI
 prints: a one-time enrollment URL, or a CLI credential on the last line.
 `--revoke-unused` (Go only; what setup runs) first revokes the bootstrap and recovery links issued before and never used, in the same write job, and adds their count to the issued event's metadata (`revokedUnused`; `TestReissueRevokesUnusedLinks`).
-`varlatchd admin bootstrap-status` prints the TypeScript server's JSON,
-`{"initialized","bootstrapped","admins":[{"id","enabled","hasPasskey"}]}`,
+`varlatchd admin bootstrap-status` prints JSON,
+`{"initialized","bootstrapped","admins":[{"id","enabled","hasPasskey","name"}]}`,
 read-only (the database opened read-only, beside a running daemon or
 without one; `TestBootstrapStatus`): what `varlatch setup` waits on for the
 first administrator's passkey (slice 6.4b). A build with the `conformance` tag also has `varlatchd admin
@@ -3027,8 +3027,7 @@ The server's packages:
     document's browser-session section (`server/api/browser`), served at
     `/auth/...` and listed as `auth.session` in `/v1/meta`: its cookies,
     the CSRF and Origin checks on every POST, and the ceremonies; and the
-    enrollment page, `/enroll` (the TypeScript server's page, byte for
-    byte) with its own script, `/enroll.js`.
+    enrollment page, `/enroll`, with its own script, `/enroll.js`.
 - `server/auth`: authentication (ADR-0059 Decision 6): opaque credentials
   stored hashed, setup grants, browser sessions of its own, WebAuthn with
   go-webauthn's `protocol` package (BSD-3-Clause), passkey provenance,

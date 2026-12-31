@@ -162,7 +162,7 @@ function AllowanceRow({
           <TierChip tier={a.environmentTier as Tier} />
         </span>
         <span className="min-w-0 truncate text-xs text-muted" title={a.applicationUuid}>
-          from <Mono>{a.applicationUuid}</Mono>
+          from {a.applicationName ?? <Mono>{a.applicationUuid}</Mono>}
           {showConnection && connection && <> through {connection}</>}
         </span>
         <span className="flex-1" />

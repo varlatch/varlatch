@@ -263,6 +263,17 @@ func (s *Service) SignIn(ctx context.Context, binding string, response json.RawM
 // The person's passkeys are excluded, so an authenticator holding one is
 // not registered twice.
 func (s *Service) RegistrationOptions(ctx context.Context, binding string, setupToken string, session *Session) (CreationOptions, error) {
+	return s.registrationOptions(ctx, binding, setupToken, "", session)
+}
+
+// EnrollmentOptions starts an enrollment as RegistrationOptions does, with
+// the name the person typed: a new administrator's name, unless the setup
+// grant names its person already.
+func (s *Service) EnrollmentOptions(ctx context.Context, binding, setupToken, personName string) (CreationOptions, error) {
+	return s.registrationOptions(ctx, binding, setupToken, personName, nil)
+}
+
+func (s *Service) registrationOptions(ctx context.Context, binding, setupToken, personName string, session *Session) (CreationOptions, error) {
 	if s.rp == nil {
 		return CreationOptions{}, errNoPublicURL
 	}
@@ -275,6 +286,9 @@ func (s *Service) RegistrationOptions(ctx context.Context, binding string, setup
 			return CreationOptions{}, err
 		}
 		c.grantToken, c.grantID, displayName = setupToken, g.ID, g.DisplayName
+		if personName != "" && !g.Named {
+			c.personName, displayName = personName, personName
+		}
 		// The user handle carries the grant id, as Better Auth's provisional
 		// user did; a passkey is found by its credential id, never by it.
 		c.userHandle = []byte("setup:" + g.ID)
@@ -376,7 +390,7 @@ func (s *Service) Register(ctx context.Context, binding string, session *Session
 		}
 		var identityID, userID, grantKind string
 		if c.grantToken != "" {
-			consumed, ok, err := consumeSetupGrant(ctx, tx, now, c.grantToken, "")
+			consumed, ok, err := consumeSetupGrant(ctx, tx, now, c.grantToken, c.personName)
 			if err != nil {
 				return err
 			}

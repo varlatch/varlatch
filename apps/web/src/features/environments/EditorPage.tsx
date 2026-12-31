@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Eye, KeyRound, Link2, Lock, TriangleAlert } from "lucide-react";
 import { useOrgRealtime } from "../../lib/realtime";
@@ -8,6 +8,10 @@ import { useSession } from "../../lib/session";
 import { useViewActive } from "../../lib/orgView";
 import { useMedia } from "../../lib/useMedia";
 import { MissingValues } from "./MissingValues";
+import { addLink, type AddLink } from "./addLink";
+import { AskedValues } from "./AskedValues";
+import { goBack } from "../connect/back";
+import { useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { FilterInput, Highlight, matchesFilter } from "../../components/FilterInput";
 import { Drawer, SidePanel } from "../../components/Drawer";
@@ -72,6 +76,9 @@ type Row = {
 };
 type Segment = "all" | "secrets";
 
+/** How long leaving for an app may take before this page counts as still in use. */
+const LEAVING_MS = 10_000;
+
 export function EditorPage() {
   const { org, project, environment, environments } = useEnvironmentContext();
   const slug = project.slug;
@@ -96,6 +103,7 @@ export function EditorPage() {
 
   const values = useEnvValues(org, slug, environment);
   const perms = useProjectPermissions(org, slug);
+  const confirm = useConfirm();
   const canWrite = perms.canEnv(environment.id, "config.value.write");
   const canReveal = perms.canEnvOrConditional(environment.id, "secret.reveal");
   // A Tailnet Requirement covers this environment: its values are read
@@ -149,6 +157,13 @@ export function EditorPage() {
       setActive(itemParam);
     }
   }, [itemParam]);
+  // What a link asks for (addLink.ts). Kept here: choosing an item rewrites the address.
+  const { hash } = useLocation();
+  const [asked, setAsked] = useState<AddLink | null>(() => addLink(hash));
+  useEffect(() => {
+    const link = addLink(hash);
+    if (link) setAsked(link);
+  }, [hash]);
   const revealParam = params.get("reveal") === "1";
   const revealedOnce = useRef(false);
 
@@ -156,7 +171,8 @@ export function EditorPage() {
   const serverOf = useCallback(() => serverByName, [serverByName]);
 
   const rows: Row[] = useMemo(() => {
-    const names = new Set<string>([...contract.items.map((i) => i.name), ...(values.data?.items ?? []).map((i) => i.name)]);
+    // A name only a link asks for is there while its field is.
+    const names = new Set<string>([...contract.items.map((i) => i.name), ...(values.data?.items ?? []).map((i) => i.name), ...(asked && values.isSuccess && canWrite ? asked.names : [])]);
     const known = [...names].sort();
     const added = [...(drafts.drafts.get(envName)?.keys() ?? [])].filter((n) => !names.has(n));
     return [...known, ...added].map((name) => {
@@ -164,7 +180,7 @@ export function EditorPage() {
       const c = contract.byName.get(name);
       return { name, server, contract: c, sensitive: isSensitive(server, c), state: cellStateOf(server, c, environment) };
     });
-  }, [contract.items, contract.byName, values.data, serverByName, drafts.drafts, envName, environment]);
+  }, [contract.items, contract.byName, values.data, serverByName, drafts.drafts, envName, environment, asked, values.isSuccess, canWrite]);
 
   // Said first and filled in there. One typed there stays there until it is
   // saved, whatever a refetch says meanwhile; one changed elsewhere (its
@@ -175,10 +191,12 @@ export function EditorPage() {
     return d?.op === "set" ? d.value : undefined;
   };
   const gapsChecked = contract.known && values.isSuccess;
+  const isAsked = (r: Row) => canWrite && values.isSuccess && r.server === undefined && (asked?.names.includes(r.name) ?? false);
   const gaps = rows.filter((r) => {
     if (editing === r.name) return false;
     if (typedAbove.has(r.name)) return true;
-    return draftOf(r.name) === undefined && gapsChecked && r.state === "missing_required";
+    if (draftOf(r.name) !== undefined) return false;
+    return (gapsChecked && r.state === "missing_required") || isAsked(r);
   });
   const secretCount = rows.filter((r) => r.sensitive).length;
   const gapsAbove = canWrite && filter === "" && segment === "all";
@@ -219,10 +237,34 @@ export function EditorPage() {
       if (hit) toast.info("Pasted values saved", { description: PASTE_SAVED_CHECKLIST });
     },
   });
-  useUnsavedGuard(
-    drafts.count > 0 || adding,
-    drafts.count > 0 ? `You have ${plural(drafts.count, "unsaved change")} in ${envName}.` : `You typed a new setting for ${envName} and did not add it.`,
-  );
+  // Going back to an app leaves the dashboard: asked here first, so that the
+  // browser doesn't ask again.
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const unsaved = drafts.count > 0 || adding;
+  const whatIsUnsaved = drafts.count > 0 ? `You have ${plural(drafts.count, "unsaved change")} in ${envName}.` : `You typed a new setting for ${envName} and did not add it.`;
+  useUnsavedGuard(unsaved && leaving === null, whatIsUnsaved);
+  useEffect(() => {
+    if (!leaving) return;
+    const stay = goBack(leaving);
+    // Still here after this: the browser was stopped, or the app doesn't answer.
+    const timer = setTimeout(() => {
+      stay();
+      setLeaving(null);
+    }, LEAVING_MS);
+    return () => clearTimeout(timer);
+  }, [leaving]);
+  const backToApp = async (address: string) => {
+    const go =
+      !unsaved ||
+      (await confirm({
+        title: "Go back without saving?",
+        description: `${whatIsUnsaved} Going back now discards what you did not save.`,
+        tone: "danger",
+        confirmLabel: "Discard and go back",
+        cancelLabel: "Keep editing",
+      }));
+    if (go) setLeaving(address);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -476,9 +518,28 @@ export function EditorPage() {
 
   return (
     <div className="space-y-4">
+      <AskedValues
+        org={org}
+        project={slug}
+        env={envName}
+        asked={asked}
+        has={values.isSuccess ? (name) => serverByName?.has(name) ?? false : undefined}
+        unread={values.isError}
+        missing={gapsChecked ? rows.filter((r) => r.state === "missing_required").length : undefined}
+        canWrite={perms.isLoading ? undefined : perms.known || perms.denied || perms.unsupported ? canWrite : "unknown"}
+        onBack={(address) => void backToApp(address)}
+        onDismiss={() => setAsked(null)}
+      />
       {(gapsAbove || !canWrite) && (
         <MissingValues
-          gaps={gaps.map((r) => ({ name: r.name, contract: r.contract, sensitive: r.sensitive, draft: draftOf(r.name), taken: r.server !== undefined }))}
+          gaps={gaps.map((r) => ({
+            name: r.name,
+            contract: r.contract,
+            sensitive: r.sensitive,
+            draft: draftOf(r.name),
+            taken: r.server !== undefined,
+            extra: r.state !== "missing_required" && isAsked(r),
+          }))}
           checked={gapsChecked}
           canWrite={canWrite}
           onChange={(name, value) => {

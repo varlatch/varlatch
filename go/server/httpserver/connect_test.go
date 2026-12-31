@@ -139,8 +139,8 @@ func TestConnectApp(t *testing.T) {
 	f := newConnectFixture(t)
 	before := f.made()
 	id, summary := f.approval(f.body(nil))
-	for _, want := range []string{`Let apps.example.com read every value of \"production\" in project \"api\", for its \"acme/shop/production\"`, `"` + connectTo + `"`,
-		`"acme/api/production"`, "read names and values there and in environments derived from it, change nothing", `"never"`} {
+	for _, want := range []string{`Let apps.example.com read every value of \"production\" in project \"api\"`, `"appSays"`, `"acme/shop/production"`, `"` + connectTo + `"`,
+		`"acme/api/production"`, "read the names and values there, and in environments derived from it. It can't change anything", `"never, until you end it"`} {
 		if !strings.Contains(summary, want) {
 			t.Errorf("the summary does not say %s:\n%s", want, summary)
 		}
@@ -366,7 +366,7 @@ func TestConnectAppWithTokens(t *testing.T) {
 			"machines": map[string]any{"issuer": "https://apps.example.com/oidc", "subject": "machine:*", "claims": map[string]any{"environment": "staging"}}}}
 	})
 	id, summary := f.approvalAt(connectTokensPath, body)
-	for _, want := range []string{`Let apps.example.com use the secrets of \"production\", \"staging\" in project \"api\", for its \"workspace one\"`, `"acme/api/production, acme/api/staging"`, "use every secret there", "gives them the values",
+	for _, want := range []string{`Let apps.example.com use the secrets of \"production\", \"staging\" in project \"api\"`, `"workspace one"`, `"acme/api/production, acme/api/staging"`, "list the names, and let its machines use every secret, there and in environments derived from it, which gives the machines the values. It can't change anything",
 		"ask members to enter missing values", `workspace:w1`, `machine:*`, `production: tokens of`, `each for the run in claim \"job\"`} {
 		if !strings.Contains(summary, want) {
 			t.Errorf("the summary does not say %s:\n%s", want, summary)

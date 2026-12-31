@@ -300,6 +300,9 @@ type ceremony struct {
 	identityID string
 	sessionID  string
 	userHandle []byte
+	// personName is what someone enrolling typed, for a grant that names
+	// nobody.
+	personName string
 }
 
 type ceremonyStore struct {

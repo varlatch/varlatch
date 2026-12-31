@@ -13913,6 +13913,8 @@ export interface operations {
             content: {
                 "application/json": {
                     token?: string;
+                    /** @description With a setup token: what the person enrolling is called. It names a new administrator. A token that names its person already (an invitation, or a link for someone who exists) keeps that name; the options' user.displayName says which one applies. */
+                    personName?: string;
                 };
             };
         };

@@ -79,7 +79,7 @@ func enroll(linkFile, connect string, insecure bool) error {
 	}
 	b.csrf = session.CsrfToken
 	var opts struct{ PublicKey auth.CreationOptions }
-	if err := b.do("POST", "/auth/passkey/registration/options", map[string]any{"token": link.Fragment}, &opts); err != nil {
+	if err := b.do("POST", "/auth/passkey/registration/options", map[string]any{"token": link.Fragment, "personName": "Setup Admin"}, &opts); err != nil {
 		return fmt.Errorf("the registration options: %v", err)
 	}
 	key := authtest.New(tb{})

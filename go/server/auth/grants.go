@@ -225,6 +225,10 @@ type PeekedGrant struct {
 	ID          string
 	Kind        string
 	DisplayName string
+	// Named is whether the grant names its person: an invitation does, and
+	// so does a link for someone who exists already. Otherwise the person
+	// enrolling says their name.
+	Named bool
 }
 
 // PeekSetupGrant checks a setup grant without consuming it (issue #23):
@@ -238,16 +242,16 @@ func (s *Service) PeekSetupGrant(ctx context.Context, token string) (PeekedGrant
 	if err != nil {
 		return PeekedGrant{}, err
 	}
-	name := "Installation Admin"
+	name, named := "Installation Admin", false
 	if row.Kind == GrantInvite {
 		name = "Invited user"
 		if row.InviteName.Valid {
-			name = row.InviteName.String
+			name, named = row.InviteName.String, true
 		}
 	} else if row.SubjectName.Valid {
-		name = row.SubjectName.String
+		name, named = row.SubjectName.String, true
 	}
-	return PeekedGrant{ID: row.ID, Kind: row.Kind, DisplayName: name}, nil
+	return PeekedGrant{ID: row.ID, Kind: row.Kind, DisplayName: name, Named: named}, nil
 }
 
 // Consumed is a consumed setup grant: the identity it enrolls.
