@@ -80,6 +80,16 @@ describe("connecting an app", () => {
     expect(fake.replace).toHaveBeenCalledExactlyOnceWith(`${APP}#state=s1&organization=acme&project=shop&environment=production&sealed=c2VhbGVk&expires=`);
   });
 
+  it("asks for entry links only when the app did, and says so", async () => {
+    await mount(hash());
+    expect(shown()).toContain("It cannot change anything.");
+    await mount(`${hash()}&entry_links=1`);
+    expect(shown()).toContain("send people of the organization to a page here");
+    await clickTestId(root, "connect-approve");
+    expect(fake.api.connectApp).toHaveBeenCalledExactlyOnceWith("acme", "shop", "production", { returnTo: APP, label: asked.label, publicKey: asked.key, entryLinks: true });
+    expect(fake.replace).toHaveBeenCalledExactlyOnceWith(`${APP}#state=s1&organization=acme&project=shop&environment=production&sealed=c2VhbGVk&expires=&entry_links=1`);
+  });
+
   describe("where values are still missing", () => {
     beforeEach(() => {
       vi.stubGlobal("window", { addEventListener: () => {} });

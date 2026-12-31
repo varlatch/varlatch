@@ -24,6 +24,9 @@ SELECT id, kind, disabled FROM identities WHERE id = ? AND organization_id = ?;
 -- name: InsertMachineIdentity :exec
 INSERT INTO identities (id, kind, name, organization_id, created_at) VALUES (?, ?, ?, ?, ?);
 
+-- name: SetIdentityConnectedApp :exec
+UPDATE identities SET connected_app = sqlc.arg(connected_app) WHERE id = sqlc.arg(id);
+
 -- name: SetIdentityDisabled :exec
 UPDATE identities SET disabled = ? WHERE id = ?;
 

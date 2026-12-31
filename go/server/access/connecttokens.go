@@ -285,6 +285,9 @@ func ConnectAppWithTokens(ctx context.Context, w *write.Writer, approvals *auth.
 			}); err != nil {
 				return "", err
 			}
+			if err := madeFor(ctx, tx, id, in.ReturnTo); err != nil {
+				return "", err
+			}
 			_, err := audit.Record(ctx, tx, audit.Event{
 				Type: "identity.created", Decision: audit.Info, ActorIdentityID: &actor, OrganizationID: &organizationID,
 				Action: &action, Resource: jsvalue.Object{{Key: "identityId", Value: id}}, Metadata: append(jsvalue.Object{{Key: "kind", Value: kind}}, made()...),

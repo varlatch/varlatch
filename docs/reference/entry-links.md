@@ -18,7 +18,8 @@ nothing about it lets whoever made it read, reveal or overwrite anything.
 
 - It lives 15 minutes, or as long as `ttlSeconds` says: 60 seconds to an hour.
 - It is for an item that has **no value** there, an inherited one included. To
-  replace a value the maker says `replace`, and needs `config.value.write`. If
+  replace a value the maker says `replace`, and needs `config.value.write`, or
+  leaves that to [whoever enters it](#with-the-right-of-whoever-enters-it). If
   the value is another one when somebody enters theirs, nothing is written and
   the link ends.
 - The item is a **Secret**: one the Contract marks sensitive. A maker without
@@ -36,12 +37,26 @@ nothing about it lets whoever made it read, reveal or overwrite anything.
 | --- | --- |
 | A service, workload, ci or broker identity | `entry-link.create` in the environment; for a link open to anyone, `entry-link.create-open` instead |
 | A person | `config.value.write` in the environment |
-| Anyone of these, to replace a value | `config.value.write` too |
+| Anyone of these, to replace a value | `config.value.write` too, unless the link is `asEnterer` |
 | An agent | not possible |
 
 No built-in role holds the two actions, so an admin grants each on purpose, as
 any grant. The right is decided again when the value is entered: remove the
 grant, and its links no longer work.
+
+### With the right of whoever enters it
+
+An app that may only read can still ask somebody to change a value, when that
+person may do it anyway. With **`asEnterer`** the link may replace a value (say
+`replace` too), or set an item the Contract doesn't name, and what counts is the
+right of whoever enters the value: they need `config.value.write` in the
+environment, as in the dashboard. Somebody without it is refused, before they
+type anything, with 403 `PERMISSION_DENIED`, reason `enterer-may-not-write`. The
+link stays, for somebody who may.
+
+The maker still needs `entry-link.create`, and nothing more. Such a link is never
+open to anyone: they have to sign in. `/v1/meta` lists
+`values.entry-links-for-apps`; an older server refuses the field.
 
 ## When a link ends
 
@@ -165,6 +180,37 @@ older one says that there is no link in the address.
 - Opened again, the address shows the values that are still missing. A link that
   ended meanwhile is left out, and the page says so.
 
+## A window of your own app
+
+An app that was [connected](connect-an-app.md) can open the page as a small window
+and have the person back afterwards. Add `&state=…` to the address, at most 200
+letters, digits, `_` and `-` (`values.entry-links-for-apps` again):
+
+```
+https://varlatch.example.com/entry#vlt_entry_…&state=…
+```
+
+- The page then says no more than the person needs: "New value for STRIPE_KEY",
+  the project and organization, the field, **Save with passkey** and **Cancel**.
+- `description` is part of the field's label there, after "New value, " or the
+  item's name, without the warning that it is somebody else's. Write what fits, and
+  say where the value comes from: "from your account at Stripe".
+- The person confirms with their passkey, also when they are signed in already.
+- Every field has to be filled in.
+- After saving, or **Cancel**, the browser goes to the app's address in
+  `connect_apps`, with `#state=…&entry=done` or `entry=cancelled`. This says that the
+  person came back, not that a value was saved: ask for the link's `status`. Check
+  that `state` is one you gave this person.
+
+The address to go back to is not in the link: it is the one the app had when it was
+connected, and Varlatch knows it from that approval. For a link that anyone else made,
+`state` changes nothing, and the page shows whose words are whose as always. An app
+connected before this release has to be connected again.
+
+The page has `Cross-Origin-Opener-Policy: same-origin`, so the window that opened it
+can't see it, or whether it was closed. Let your own page, where the person comes back,
+tell the window they came from (`BroadcastChannel`) and close itself.
+
 ## The page
 
 `/entry` is Varlatch's own page, on your Varlatch's address. It shows the
@@ -207,7 +253,8 @@ with how in `credential`: `revoked`, `expired`, `binding-revoked` or
 - Whoever may make links can ask any member for a value of a name they choose.
   They cannot read it, but a person may be talked into giving a value that
   belongs elsewhere. The name of the maker and of the item, and the warning on
-  the page, are what there is against it.
+  the page, are what there is against it. A connected app's words are shown
+  without that warning in its own window, so connect only apps you trust.
 - Making a link tells its maker whether the item has a value there.
 - A revocation made by an earlier release's server, while it ran on the
   database, ends a machine's links and not a person's.

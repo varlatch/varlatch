@@ -42,7 +42,10 @@ Varlatch then makes, together:
 - a grant with `config.metadata.read`, `config.value.read` and `secret.reveal`
   on that environment: the app reads its secrets and its other values. Like any
   grant on an environment, it covers the environments derived from it. It
-  changes nothing and reaches no other environment;
+  changes nothing and reaches no other environment. When the app asks for it, the
+  page says so and the grant also has `entry-link.create`: the app may then send
+  people of your organization to a [page here](entry-links.md) where they fill in or
+  change a value, with their own rights. It never sees them do it;
 - a credential. It doesn't expire, unless your organization enforces
   [credential lifetimes](security-controls.md): then it gets the
   organization's default, and the app has to be connected again before that.
@@ -141,6 +144,7 @@ https://varlatch.example.com/connect#return_to=…&label=…&key=…&state=…
 | `label` | what the values are for, such as `acme/shop/production`: at most 100 letters, digits, spaces and `. _ / -` |
 | `key` | the public key, base64url without padding |
 | `state` | at most 200 letters, digits, `_` and `-`; it comes back as it was |
+| `entry_links` | optional: `1` to also ask for `entry-link.create`, so that you can open [a window](entry-links.md#a-window-of-your-own-app) where a person fills in or changes a value. Only when `/v1/meta` lists `values.entry-links-for-apps` |
 | `organization`, `project`, `environment` | optional: what the page chooses at first, or offers to make when it isn't there |
 
 The browser comes back to `return_to` with the answer in the fragment, so no
@@ -148,7 +152,8 @@ server's log gets it:
 
 - `state`, and `error=cancelled` when the person didn't want to; or
 - `state`, `organization`, `project`, `environment`, `sealed`, and `expires`
-  (empty when the credential doesn't).
+  (empty when the credential doesn't); with `entry_links=1` when you asked for that
+  and got it.
 
 `sealed` is the credential's token, sealed to your key: base64url without
 padding, the encapsulated key followed by the ciphertext. Open it with HPKE in

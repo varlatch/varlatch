@@ -106,12 +106,14 @@ afterEach(async () => {
 
 describe("the link's secret", () => {
   it("is taken out of the address at once, and is nothing else's", () => {
-    expect(takeTokens()).toEqual([TOKEN]);
+    expect(takeTokens()).toEqual({ tokens: [TOKEN], state: null });
     expect(page.replaced).toEqual(["/entry"]);
-    for (const hash of ["", "#", "#x", "#vlt_entry_", "#vlt_entry_<script>", `#${TOKEN}%00`, `#${TOKEN}&x=1`, "#/evil", `#${TOKEN}.`, `#${TOKEN}.${TOKEN}`, `#${TOKEN}.x`, `#${Array.from({ length: 11 }, (_, i) => TOKEN + i).join(".")}`]) {
+    for (const hash of ["", "#", "#x", "#vlt_entry_", "#vlt_entry_<script>", `#${TOKEN}%00`, `#${TOKEN}&x=1`, `#${TOKEN}&state=`, `#${TOKEN}&state=a&state=b`, `#${TOKEN}&state=a&return_to=https://evil.example`, `#${TOKEN}&state=<b>`, "#&state=a", "#/evil", `#${TOKEN}.`, `#${TOKEN}.${TOKEN}`, `#${TOKEN}.x`, `#${Array.from({ length: 11 }, (_, i) => TOKEN + i).join(".")}`]) {
       page.location.hash = hash;
-      expect(takeTokens()).toEqual([]);
+      expect(takeTokens()).toEqual({ tokens: [], state: null });
     }
+    page.location.hash = `#${TOKEN}&state=s-1`;
+    expect(takeTokens()).toEqual({ tokens: [TOKEN], state: "s-1" });
   });
   it("is sent in bodies alone, with no cookie and no referrer", async () => {
     await render(<EntryApp />);
@@ -123,6 +125,128 @@ describe("the link's secret", () => {
       expect(a.body.token).toBe(TOKEN);
       expect(JSON.stringify(a.init.headers)).not.toContain(TOKEN);
     }
+  });
+});
+
+describe("the window of a connected app", () => {
+  const APP = "https://apps.example.com/connected";
+  const forApp: EntryLinkView = {
+    ...view, restrictedTo: "member", item: "STRIPE_KEY", project: "shop", replace: true, description: "from your account at Stripe",
+    requestedBy: { name: "apps.example.com: acme/shop/production", kind: "service", connectedApp: APP },
+  };
+  const other = `vlt_entry_${"b".repeat(43)}`;
+  const replace = vi.fn();
+  const fill = (id: string, value: string) => act(async () => one(id).props.onChange({ target: { value } }));
+  const save = async () => {
+    await act(async () => one("app-form").props.onSubmit({ preventDefault: () => undefined }));
+    await flush();
+  };
+  beforeEach(() => {
+    replace.mockReset();
+    (page.location as Record<string, unknown>).replace = replace;
+    vi.stubGlobal("document", { getElementById: () => null });
+    page.location.hash = `#${TOKEN}&state=s1`;
+    answers["/v1/entry-links/lookup"] = (_b, init) => (JSON.stringify(init.headers).includes("Bearer") ? [200, forApp] : [200, { restrictedTo: "member", signInRequired: true }]);
+    session.browserSession.mockResolvedValue({ csrfToken: "c", identityId: "idn_a" });
+    session.authPost.mockImplementation(async () => ({ ok: true, json: async () => ({ token: "vlt_browser_x" }) }));
+  });
+  afterEach(() => void vi.useRealTimers());
+
+  it("asks for the new value plainly, confirms the person, and goes back to the app", async () => {
+    await render(<EntryApp />);
+    for (const s of ["New value for STRIPE_KEY", "For shop of Acme", "New value, from your account at Stripe", "takes the place of the old one", "Save with passkey", "fingerprint, face or PIN"]) expect(text()).toContain(s);
+    expect(text()).not.toContain("Varlatch's words");
+    await fill("entry-value-STRIPE_KEY", "made-up");
+    expect(session.signInWithPasskey).not.toHaveBeenCalled();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await act(async () => {
+      one("app-form").props.onSubmit({ preventDefault: () => undefined });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(session.signInWithPasskey).toHaveBeenCalledOnce();
+    expect(asked.at(-1)!.body).toEqual({ token: TOKEN, value: "made-up" });
+    expect(text()).toContain("This window closes by itself.");
+    expect(text()).toContain("New value for STRIPE_KEY");
+    expect(text()).not.toContain("made-up");
+    expect(replace).not.toHaveBeenCalled();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1200)));
+    expect(replace).toHaveBeenCalledExactlyOnceWith(`${APP}#state=s1&entry=done`);
+  });
+  it("saves nothing when the passkey isn't given, and keeps what was typed", async () => {
+    session.signInWithPasskey.mockRejectedValueOnce(new Error("NotAllowedError"));
+    await render(<EntryApp />);
+    await fill("entry-value-STRIPE_KEY", "made-up");
+    await save();
+    expect(asked.map((a) => a.path)).not.toContain("/v1/entry-links/submit");
+    expect(text()).toContain("Nothing is saved yet");
+    expect(one("entry-value-STRIPE_KEY").props.value).toBe("made-up");
+    await save();
+    expect(asked.at(-1)!.path).toBe("/v1/entry-links/submit");
+  });
+  it("asks for the passkey once when somebody signs in here first", async () => {
+    session.browserSession.mockResolvedValue({ csrfToken: "c", identityId: null });
+    await render(<EntryApp />);
+    session.browserSession.mockResolvedValue({ csrfToken: "c", identityId: "idn_a" });
+    await act(async () => one("entry-sign-in-button").props.onClick());
+    await flush();
+    expect(text()).not.toContain("Save with passkey");
+    await fill("entry-value-STRIPE_KEY", "made-up");
+    await save();
+    expect(session.signInWithPasskey).toHaveBeenCalledOnce();
+    expect(asked.at(-1)!.body).toEqual({ token: TOKEN, value: "made-up" });
+  });
+  it("says what is still empty, and sends nothing until all is filled in", async () => {
+    page.location.hash = `#${TOKEN}.${other}&state=s1`;
+    answers["/v1/entry-links/lookup"] = (b) => [200, { ...forApp, replace: false, item: b.token === TOKEN ? "STRIPE_KEY" : "MAIL_PASSWORD", description: null }];
+    await render(<EntryApp />);
+    expect(text()).toContain("Fill in two values");
+    await fill("entry-value-STRIPE_KEY", "made-up 1");
+    await save();
+    expect(text()).toContain("MAIL_PASSWORD is still empty.");
+    expect(session.signInWithPasskey).not.toHaveBeenCalled();
+    await fill("entry-value-MAIL_PASSWORD", "made-up 2");
+    expect(text()).not.toContain("still empty");
+    await save();
+    expect(asked.filter((a) => a.path.endsWith("submit")).map((a) => a.body.value)).toEqual(["made-up 1", "made-up 2"]);
+    expect(session.signInWithPasskey).toHaveBeenCalledOnce();
+  });
+  it("goes back when the person cancels, and says when it was open too long", async () => {
+    await render(<EntryApp />);
+    await act(async () => one("app-cancel").props.onClick());
+    expect(replace).toHaveBeenCalledExactlyOnceWith(`${APP}#state=s1&entry=cancelled`);
+    await act(async () => root?.unmount());
+    page.location.hash = `#${TOKEN}&state=s1`;
+    answers["/v1/entry-links/lookup"] = () => [200, { ...forApp, expiresInSeconds: 0 }];
+    await render(<EntryApp />);
+    expect(text()).toContain("open too long");
+  });
+  it("is only for an app the server knows of, whatever a link says", async () => {
+    for (const requestedBy of [
+      { name: "apps.example.com: acme/shop/production", kind: "service" as const },
+      { name: "x", kind: "service" as const, connectedApp: "javascript:alert(1)" },
+    ]) {
+      page.location.hash = `#${TOKEN}&state=s1`;
+      answers["/v1/entry-links/lookup"] = () => [200, { ...forApp, requestedBy }];
+      await render(<EntryApp />);
+      expect(text()).toContain("These are not Varlatch's words");
+      expect(all("app-form")).toEqual([]);
+      await act(async () => root?.unmount());
+    }
+    // And only when it asked to have the person back.
+    answers["/v1/entry-links/lookup"] = () => [200, forApp];
+    page.location.hash = `#${TOKEN}`;
+    await render(<EntryApp />);
+    expect(all("app-form")).toEqual([]);
+    expect(replace).not.toHaveBeenCalled();
+  });
+  it("leads back when the link can't be used any more", async () => {
+    answers["/v1/entry-links/submit"] = () => refusal(409, "STATE_CHANGED", "The value changed after this link was made", "value-changed");
+    await render(<EntryApp />);
+    await fill("entry-value-STRIPE_KEY", "made-up");
+    await save();
+    expect(text()).toContain("The value changed meanwhile");
+    await act(async () => one("entry-back").props.onClick());
+    expect(replace).toHaveBeenCalledExactlyOnceWith(`${APP}#state=s1&entry=cancelled`);
   });
 });
 

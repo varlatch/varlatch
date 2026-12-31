@@ -49,6 +49,7 @@ var connectAppBody = zStrict{
 	{name: "returnTo", schema: zString{min: 1, max: 2048}},
 	{name: "label", schema: zString{min: 1, max: 100, pattern: regexp.MustCompile(connectLabel), source: connectLabel}},
 	{name: "publicKey", schema: zString{min: 1, max: 4096}},
+	{name: "entryLinks", schema: zBool{}, optional: true},
 }
 
 // connectSignIn is whose tokens sign in as one of the identities.
@@ -119,7 +120,7 @@ func (o *operations) ConnectApp(ctx context.Context, _ api.ConnectAppRequestObje
 	if err != nil {
 		return nil, err
 	}
-	in := access.ConnectInput{ReturnTo: str(body, "returnTo"), Label: str(body, "label"), PublicKey: str(body, "publicKey"),
+	in := access.ConnectInput{ReturnTo: str(body, "returnTo"), Label: str(body, "label"), PublicKey: str(body, "publicKey"), EntryLinks: boolean(body, "entryLinks"),
 		Organization: p.org.Slug, Project: p.project.Slug, Environment: env.Name, ProjectID: p.project.ID, EnvironmentID: env.ID}
 	if err := o.s.mayAsk(in.ReturnTo); err != nil {
 		return nil, err

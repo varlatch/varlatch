@@ -2363,7 +2363,8 @@ paths:
         Let an app read every value of this environment (capability
         apps.connect): makes a service identity, one Grant of
         config.metadata.read, config.value.read and secret.reveal on the
-        environment, and one credential, together. Needs identity.manage and policy.manage, and
+        environment, with entry-link.create too when entryLinks is true, and
+        one credential, together. Needs identity.manage and policy.manage, and
         always a step-up approval by the person who asks (STEP_UP_REQUIRED,
         operation identity.create), whatever the Organization's Security
         Controls. Only the dashboard's session of a person may call it
@@ -2433,13 +2434,14 @@ paths:
         entry-link.create here (entry-link.create-open when restrictedTo is
         anyone), which no built-in role holds; a person needs
         config.value.write. Replacing a value needs config.value.write of
-        either. Whoever makes the link gets no value by it, and their right
+        either, or of whoever enters the new one, with asEnterer. Whoever
+        makes the link gets no value by it, and their right
         is decided again when the value is entered. The item must have no
         value here, inherited ones included (VERSION_CONFLICT otherwise),
         unless replace; it must be sensitive, and no OAuth connection
         (VALIDATION_FAILED, reason not-sensitive or oauth-connection), and one
         the active Contract names when the caller has no config.value.write
-        (not-in-contract). Under
+        (not-in-contract), unless asEnterer. Under
         passkey-verification's enforce a link open to anyone is refused
         (PERMISSION_DENIED, reason passkey-verification). RATE_LIMITED beyond
         100 pending links, or 300 an hour, of one identity. The link ends with
@@ -10526,6 +10528,11 @@ components:
           description: >
             The app's HPKE public key for MLKEM768-X25519, base64url without
             padding. Best made anew for each request.
+        entryLinks:
+          type: boolean
+          description: >
+            Also let the app make entry links for members there
+            (entry-link.create). Capability values.entry-links-for-apps.
     ConnectSignIn:
       type: object
       additionalProperties: false
@@ -10622,6 +10629,15 @@ components:
           description: >
             Replace the value there is now. Entering is refused when it is
             another one by then.
+        asEnterer:
+          type: boolean
+          description: >
+            Let the link do what whoever enters the value may do there
+            themselves: replace a value, or set an item that the active
+            Contract does not name. They then need config.value.write
+            (PERMISSION_DENIED, reason enterer-may-not-write), and the caller
+            does not. Not with restrictedTo anyone. Capability
+            values.entry-links-for-apps.
         restrictedTo: { type: string, enum: [anyone, member, identity], description: member when absent. }
         identityId:
           type: string
@@ -10674,6 +10690,12 @@ components:
           properties:
             name: { type: string }
             kind: { type: string, enum: [human, service, workload, ci, broker, agent] }
+            connectedApp:
+              type: string
+              description: >
+                The address in connect_apps of the app this identity was made
+                for on /connect, which the page may lead back to; absent for
+                any other identity
         expiresAt: { type: string, format: date-time }
         expiresInSeconds: { type: integer, minimum: 0 }
 

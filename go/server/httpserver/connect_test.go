@@ -214,6 +214,35 @@ func TestConnectApp(t *testing.T) {
 	}
 }
 
+// An app that asks for it may also make entry links there, and still write
+// nothing. The approval says so, and is for no app that asks for less or more.
+func TestConnectAppWithEntryLinks(t *testing.T) {
+	t.Parallel()
+	f := newConnectFixture(t)
+	body := strings.TrimSuffix(f.body(nil), "}") + `, "entryLinks": true}`
+	id, summary := f.approval(body)
+	if want := "It can't change anything, but it can send members to a page here where they enter or change a value"; !strings.Contains(summary, want) {
+		t.Errorf("the summary does not say %s:\n%s", want, summary)
+	}
+	if status, v, _ := f.send("admin", connectPath, f.body(nil), id); status != 409 {
+		t.Errorf("without entry links: %d %v", status, v)
+	}
+	plain, _ := f.approval(f.body(nil))
+	if status, v, _ := f.send("admin", connectPath, body, plain); status != 409 {
+		t.Errorf("an approval without entry links gives them: %d %v", status, v)
+	}
+	status, out, _ := f.send("admin", connectPath, body, id)
+	if status != 201 {
+		t.Fatalf("%d %v", status, out)
+	}
+	if got := f.text(`SELECT actions FROM grants WHERE subject_identity_id = ?`, out["identityId"]); got != `["config.metadata.read","config.value.read","secret.reveal","entry-link.create"]` {
+		t.Errorf("%s", got)
+	}
+	if got := f.text(`SELECT connected_app FROM identities WHERE id = ?`, out["identityId"]); !strings.HasPrefix(got, "https://") || !strings.Contains(body, got) {
+		t.Errorf("made for %q", got)
+	}
+}
+
 func TestWhoCannotConnectAnApp(t *testing.T) {
 	t.Parallel()
 	f := newConnectFixture(t)

@@ -7,7 +7,9 @@ import { BrandMark } from "../../shell/BrandMark";
 import { CenteredCard } from "../../shell/CenteredCard";
 import { showPreferredTheme } from "../../lib/theme";
 import { qrReader } from "../values/qr";
-import { EntryRefusal, lookup, signIn, signedIn, strayEnds, submit, takeTokens } from "./client";
+import { AppForm, AppTitle } from "./AppWindow";
+import { backTo, EntryRefusal, lookup, signIn, signedIn, strayEnds, submit, takeTokens, type OpenLink } from "./client";
+import { CORRECTABLE } from "./correctable";
 
 /**
  * The entry page (ADR-0063): a person enters one Secret's value for an
@@ -16,7 +18,8 @@ import { EntryRefusal, lookup, signIn, signedIn, strayEnds, submit, takeTokens }
  * says whose words are whose, shows no link but none of its own, and holds
  * the value in this one field until it is sent. An address can hold several
  * links of one application, such as a login's: each is still one value of one
- * item, entered in a field of its own and sent by itself.
+ * item, entered in a field of its own and sent by itself. For a connected app
+ * that wants the person back it is a small window: AppWindow.tsx.
  */
 
 type Step =
@@ -24,9 +27,8 @@ type Step =
   | { kind: "stopped"; title: string; text: string; tone: "danger" | "neutral" }
   | { kind: "sign-in"; wrong?: string }
   | { kind: "form"; links: OpenLink[]; ended: number }
+  | { kind: "saved"; links: OpenLink[] }
   | { kind: "done"; items: string[]; skipped: string[]; ended: number };
-
-type OpenLink = { token: string; view: EntryLinkView };
 
 /** Who asks, and where the values go: the page says it once for all links. */
 const place = (v: EntryLinkView) => JSON.stringify([v.requestedBy?.name, v.requestedBy?.kind, v.organization, v.project, v.environment, v.restrictedTo]);
@@ -58,12 +60,17 @@ export function EntryApp() {
   // Whether the link shown is open to anyone, and how to look it up again.
   const anyone = useRef(false);
   const again = useRef<() => void>(() => undefined);
+  // The app's mark on its request, and where it is, once the server said so.
+  const state = useRef<string | null>(null);
+  const app = useRef<string | null>(null);
+  // Whether the person used their passkey on this page, for these links.
+  const confirmed = useRef(false);
   const [step, setStep] = useState<Step>({ kind: "loading" });
 
   const refused = useCallback((err: unknown) => {
     const before =
       stored.current.length > 0 || tokens.current.length > 1
-        ? `${stored.current.length > 0 ? ` Stored before that: ${stored.current.join(", ")}.` : ""} Open the address again to see what is left to enter.`
+        ? `${stored.current.length > 0 ? ` Stored before that: ${stored.current.join(", ")}.` : ""}${state.current === null ? " Open the address again to see what is left to enter." : ""}`
         : "";
     if (err instanceof EntryRefusal) {
       if (err.reason === "not-for-you") return setStep({ kind: "sign-in", wrong: err.message });
@@ -137,6 +144,7 @@ export function EntryApp() {
         });
       }
       anyone.current = open[0]!.view.restrictedTo === "anyone";
+      app.current = state.current === null ? null : backTo(open);
       setStep({ kind: "form", links: open, ended });
     } catch (err) {
       if (turn.current === mine) refused(err);
@@ -150,15 +158,18 @@ export function EntryApp() {
     showPreferredTheme();
     const open = () => {
       const taken = takeTokens();
-      if (taken.length === 0 && tokens.current.length > 0) return;
-      tokens.current = taken;
+      if (taken.tokens.length === 0 && tokens.current.length > 0) return;
+      tokens.current = taken.tokens;
+      state.current = taken.state;
+      app.current = null;
+      confirmed.current = false;
       stored.current = [];
       turn.current++;
       anyone.current = false;
       if (!secureEnough(window.location)) {
         return setStep({ kind: "stopped", tone: "danger", title: "This page needs HTTPS", text: "A value entered here would be sent unencrypted. Open the link with https://." });
       }
-      if (taken.length === 0) {
+      if (taken.tokens.length === 0) {
         return setStep({
           kind: "stopped",
           tone: "neutral",
@@ -175,6 +186,17 @@ export function EntryApp() {
     return () => window.removeEventListener("hashchange", open);
   }, [look]);
 
+  const leave = (entry: "done" | "cancelled") => {
+    if (app.current) window.location.replace(`${app.current}#${new URLSearchParams({ state: state.current!, entry })}`);
+  };
+  const forApp = step.kind === "form" && app.current !== null;
+  useEffect(() => {
+    if (step.kind !== "saved") return;
+    // Long enough to be read.
+    const timer = setTimeout(() => leave("done"), 1200);
+    return () => clearTimeout(timer);
+  }, [step]);
+
   let body: React.ReactNode;
   if (step.kind === "loading")
     body = (
@@ -186,17 +208,36 @@ export function EntryApp() {
     body = (
       <Callout tone={step.tone} icon={<ShieldAlert size={16} />} title={step.title} data-testid="entry-stopped">
         {step.text}
+        {state.current !== null && (
+          <span className="mt-2 block">
+            {app.current ? (
+              <button type="button" className="link" data-testid="entry-back" onClick={() => leave("cancelled")}>
+                Back to {new URL(app.current).host}
+              </button>
+            ) : (
+              "You can close this window."
+            )}
+          </span>
+        )}
+      </Callout>
+    );
+  else if (step.kind === "saved")
+    body = (
+      <Callout tone="success" icon={<Check size={16} />} title="Saved" data-testid="app-saved">
+        This window closes by itself.
       </Callout>
     );
   else if (step.kind === "sign-in")
     body = (
       <SignIn
         wrong={step.wrong}
+        forApp={state.current !== null}
         onSignIn={async () => {
           const mine = turn.current;
           const somebody = await signIn(step.wrong !== undefined);
           if (turn.current !== mine) return;
           bearer.current = somebody;
+          confirmed.current = true;
           setStep({ kind: "loading" });
           await look();
         }}
@@ -214,6 +255,35 @@ export function EntryApp() {
         )}
         {step.ended > 0 && <span className="mt-2 block">{endedWords(step.ended)}</span>}
       </Callout>
+    );
+  else if (forApp)
+    body = (
+      <AppForm
+        key={step.links[0]!.token}
+        links={step.links}
+        asked={confirmed.current}
+        onSubmit={async (link, value) => {
+          const mine = turn.current;
+          if (!confirmed.current) {
+            // Somebody signed in long ago confirms that it is them.
+            const somebody = await signIn(false);
+            if (turn.current !== mine) return false;
+            bearer.current = somebody;
+            confirmed.current = true;
+          }
+          await submit(link.token, bearer.current, value);
+          if (turn.current !== mine) return false;
+          stored.current.push(link.view.item ?? "");
+          return true;
+        }}
+        onDone={() => {
+          tokens.current = [];
+          bearer.current = null;
+          setStep({ kind: "saved", links: step.links });
+        }}
+        onCancel={() => leave("cancelled")}
+        onRefused={refused}
+      />
     );
   else
     body = (
@@ -243,23 +313,27 @@ export function EntryApp() {
   return (
     <CenteredCard testId="entry-page">
       <div className="rounded-2xl border border-bd bg-raised px-7 pb-7 pt-7 shadow-pop">
-        <div className="mb-5 flex items-center gap-3">
-          <BrandMark size={34} />
-          <div className="min-w-0">
-            <h1 className="text-[17px] font-semibold leading-tight">{step.kind === "form" && step.links.length > 1 ? "Enter secrets" : "Enter a secret"}</h1>
-            <p className="mt-0.5 flex items-center gap-2 font-mono text-[12.5px] text-muted">
-              <StatusDot tone="ok" />
-              <span className="truncate">{window.location.host}</span>
-            </p>
+        {forApp || step.kind === "saved" ? (
+          <AppTitle links={step.links} />
+        ) : (
+          <div className="mb-5 flex items-center gap-3">
+            <BrandMark size={34} />
+            <div className="min-w-0">
+              <h1 className="text-[17px] font-semibold leading-tight">{step.kind === "sign-in" && state.current !== null ? "Sign in to Varlatch" : step.kind === "form" && step.links.length > 1 ? "Enter secrets" : "Enter a secret"}</h1>
+              <p className="mt-0.5 flex items-center gap-2 font-mono text-[12.5px] text-muted">
+                <StatusDot tone="ok" />
+                <span className="truncate">{window.location.host}</span>
+              </p>
+            </div>
           </div>
-        </div>
+        )}
         {body}
       </div>
     </CenteredCard>
   );
 }
 
-function SignIn({ wrong, onSignIn }: { wrong: string | undefined; onSignIn: () => Promise<void> }) {
+function SignIn({ wrong, forApp, onSignIn }: { wrong: string | undefined; /** Whether an app opened this page as its window. */ forApp: boolean; onSignIn: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   return (
@@ -269,7 +343,11 @@ function SignIn({ wrong, onSignIn }: { wrong: string | undefined; onSignIn: () =
           {wrong}
         </Callout>
       ) : (
-        <p className="text-[13px] text-muted">This link is for a person of the organization that asked. Sign in to see what it is for.</p>
+        <p className="text-[13px] leading-relaxed text-muted">
+          {forApp
+            ? "First show that it's you, with your passkey: your fingerprint, face or PIN. Then you can fill in the value."
+            : "This link is for a person of the organization that asked. Sign in to see what it is for."}
+        </p>
       )}
       <Button
         variant="primary"
@@ -302,9 +380,6 @@ const WHO: Record<EntryLinkView["restrictedTo"], string> = {
   member: "Any member of the organization who has this link can enter the value, once.",
   identity: "This link is for you alone, once.",
 };
-
-/** What a person can put right: the form stays, with what was typed. */
-const CORRECTABLE = ["VALIDATION_FAILED", "UNREACHABLE", "MAINTENANCE", "RATE_LIMITED"];
 
 function EntryForm({
   links,

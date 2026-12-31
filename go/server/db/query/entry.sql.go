@@ -82,7 +82,7 @@ const endEntryLinksOfMember = `-- name: EndEntryLinksOfMember :many
 UPDATE entry_links SET status = 'cancelled', reason = 'credential-ended', ended_at = CAST(?1 AS INTEGER)
 WHERE requested_by = ?2 AND organization_id = ?3
   AND status = 'pending' AND expires_at > CAST(?1 AS INTEGER)
-RETURNING id, token_hash, organization_id, project_id, environment_id, item_name, accepts, replaces, bound_version_id, restricted_to, identity_id, description, requested_by, credential_id, status, reason, refusals, created_at, expires_at, ended_at
+RETURNING id, token_hash, organization_id, project_id, environment_id, item_name, accepts, replaces, bound_version_id, restricted_to, identity_id, description, requested_by, credential_id, status, reason, refusals, created_at, expires_at, ended_at, as_enterer
 `
 
 type EndEntryLinksOfMemberParams struct {
@@ -122,6 +122,7 @@ func (q *Queries) EndEntryLinksOfMember(ctx context.Context, arg EndEntryLinksOf
 			&i.CreatedAt,
 			&i.ExpiresAt,
 			&i.EndedAt,
+			&i.AsEnterer,
 		); err != nil {
 			return nil, err
 		}
@@ -142,7 +143,7 @@ WHERE requested_by = ?2 AND status = 'pending' AND expires_at > CAST(?1 AS INTEG
   SELECT c.id FROM credentials c, credentials r
   WHERE r.id = ?3 AND c.identity_id = r.identity_id
     AND (c.id = r.id OR c.kind = 'browser' AND r.kind = 'browser' AND coalesce(c.auth_session_id = r.auth_session_id, 0)))
-RETURNING id, token_hash, organization_id, project_id, environment_id, item_name, accepts, replaces, bound_version_id, restricted_to, identity_id, description, requested_by, credential_id, status, reason, refusals, created_at, expires_at, ended_at
+RETURNING id, token_hash, organization_id, project_id, environment_id, item_name, accepts, replaces, bound_version_id, restricted_to, identity_id, description, requested_by, credential_id, status, reason, refusals, created_at, expires_at, ended_at, as_enterer
 `
 
 type EndEntryLinksOfPersonParams struct {
@@ -185,6 +186,7 @@ func (q *Queries) EndEntryLinksOfPerson(ctx context.Context, arg EndEntryLinksOf
 			&i.CreatedAt,
 			&i.ExpiresAt,
 			&i.EndedAt,
+			&i.AsEnterer,
 		); err != nil {
 			return nil, err
 		}
@@ -200,7 +202,7 @@ func (q *Queries) EndEntryLinksOfPerson(ctx context.Context, arg EndEntryLinksOf
 }
 
 const entryLinkByToken = `-- name: EntryLinkByToken :one
-SELECT id, token_hash, organization_id, project_id, environment_id, item_name, accepts, replaces, bound_version_id, restricted_to, identity_id, description, requested_by, credential_id, status, reason, refusals, created_at, expires_at, ended_at FROM entry_links WHERE token_hash = ?
+SELECT id, token_hash, organization_id, project_id, environment_id, item_name, accepts, replaces, bound_version_id, restricted_to, identity_id, description, requested_by, credential_id, status, reason, refusals, created_at, expires_at, ended_at, as_enterer FROM entry_links WHERE token_hash = ?
 `
 
 func (q *Queries) EntryLinkByToken(ctx context.Context, tokenHash string) (EntryLink, error) {
@@ -227,6 +229,7 @@ func (q *Queries) EntryLinkByToken(ctx context.Context, tokenHash string) (Entry
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.EndedAt,
+		&i.AsEnterer,
 	)
 	return i, err
 }
@@ -267,7 +270,7 @@ func (q *Queries) EntryLinkCredential(ctx context.Context, id string) (EntryLink
 }
 
 const entryLinkOf = `-- name: EntryLinkOf :one
-SELECT id, token_hash, organization_id, project_id, environment_id, item_name, accepts, replaces, bound_version_id, restricted_to, identity_id, description, requested_by, credential_id, status, reason, refusals, created_at, expires_at, ended_at FROM entry_links
+SELECT id, token_hash, organization_id, project_id, environment_id, item_name, accepts, replaces, bound_version_id, restricted_to, identity_id, description, requested_by, credential_id, status, reason, refusals, created_at, expires_at, ended_at, as_enterer FROM entry_links
 WHERE id = ?1 AND environment_id = ?2
   AND (CAST(?3 AS TEXT) IS NULL OR requested_by = ?3)
 `
@@ -303,6 +306,7 @@ func (q *Queries) EntryLinkOf(ctx context.Context, arg EntryLinkOfParams) (Entry
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.EndedAt,
+		&i.AsEnterer,
 	)
 	return i, err
 }
@@ -326,7 +330,7 @@ func (q *Queries) EntryLinkPerson(ctx context.Context, arg EntryLinkPersonParams
 }
 
 const entryLinkPlace = `-- name: EntryLinkPlace :one
-SELECT o.name AS organization, p.name AS project, e.name AS environment, i.name AS requester, i.kind AS requester_kind,
+SELECT o.name AS organization, p.name AS project, e.name AS environment, i.name AS requester, i.kind AS requester_kind, i.connected_app,
   i.disabled AS requester_disabled, i.organization_id AS requester_organization
 FROM organizations o JOIN projects p ON p.organization_id = o.id JOIN environments e ON e.project_id = p.id, identities i
 WHERE o.id = ?1 AND p.id = ?2 AND e.id = ?3 AND i.id = ?4
@@ -346,6 +350,7 @@ type EntryLinkPlaceRow struct {
 	Environment           string
 	Requester             string
 	RequesterKind         string
+	ConnectedApp          sql.NullString
 	RequesterDisabled     bool
 	RequesterOrganization sql.NullString
 }
@@ -365,6 +370,7 @@ func (q *Queries) EntryLinkPlace(ctx context.Context, arg EntryLinkPlaceParams) 
 		&i.Environment,
 		&i.Requester,
 		&i.RequesterKind,
+		&i.ConnectedApp,
 		&i.RequesterDisabled,
 		&i.RequesterOrganization,
 	)
@@ -384,8 +390,8 @@ const insertEntryLink = `-- name: InsertEntryLink :exec
 
 
 INSERT INTO entry_links (id, token_hash, organization_id, project_id, environment_id, item_name, accepts, replaces, bound_version_id,
-  restricted_to, identity_id, description, requested_by, credential_id, created_at, expires_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  restricted_to, identity_id, description, requested_by, credential_id, created_at, expires_at, as_enterer)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type InsertEntryLinkParams struct {
@@ -405,6 +411,7 @@ type InsertEntryLinkParams struct {
 	CredentialID   string
 	CreatedAt      int64
 	ExpiresAt      int64
+	AsEnterer      int64
 }
 
 // SPDX-License-Identifier: AGPL-3.0-or-later
@@ -427,12 +434,13 @@ func (q *Queries) InsertEntryLink(ctx context.Context, arg InsertEntryLinkParams
 		arg.CredentialID,
 		arg.CreatedAt,
 		arg.ExpiresAt,
+		arg.AsEnterer,
 	)
 	return err
 }
 
 const listEntryLinks = `-- name: ListEntryLinks :many
-SELECT id, token_hash, organization_id, project_id, environment_id, item_name, accepts, replaces, bound_version_id, restricted_to, identity_id, description, requested_by, credential_id, status, reason, refusals, created_at, expires_at, ended_at FROM entry_links
+SELECT id, token_hash, organization_id, project_id, environment_id, item_name, accepts, replaces, bound_version_id, restricted_to, identity_id, description, requested_by, credential_id, status, reason, refusals, created_at, expires_at, ended_at, as_enterer FROM entry_links
 WHERE environment_id = ?1
   AND (CAST(?2 AS TEXT) IS NULL OR requested_by = ?2)
 ORDER BY created_at DESC, id DESC LIMIT 200
@@ -473,6 +481,7 @@ func (q *Queries) ListEntryLinks(ctx context.Context, arg ListEntryLinksParams) 
 			&i.CreatedAt,
 			&i.ExpiresAt,
 			&i.EndedAt,
+			&i.AsEnterer,
 		); err != nil {
 			return nil, err
 		}

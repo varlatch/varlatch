@@ -109,13 +109,14 @@ function Choose({ request }: { request: ConnectRequest }) {
         setChosen({ organization: org, project, environment });
         await client.invalidateQueries({ queryKey: ["environments", org, project] });
       }
-      const answer = await api.connectApp(org, project, environment, { returnTo: request.returnTo, label: request.label, publicKey: request.publicKey });
+      const answer = await api.connectApp(org, project, environment, { returnTo: request.returnTo, label: request.label, publicKey: request.publicKey, ...(request.entryLinks ? { entryLinks: true } : {}) });
       const address = answerAddress(request, {
         organization: answer.organization,
         project: answer.project,
         environment: answer.environment,
         sealed: answer.sealed,
         expires: answer.credentialExpiresAt ?? "",
+        ...(request.entryLinks ? { entry_links: "1" } : {}),
       });
       const given = [environment];
       const lacking = await lackingNow(api, org, project, given);
@@ -137,7 +138,8 @@ function Choose({ request }: { request: ConnectRequest }) {
     <Frame>
       <h1 className="text-[20px] font-semibold">Connect {host}?</h1>
       <p className="mt-3 text-[14px] leading-relaxed">
-        <strong>{host}</strong> asks to read every secret and setting of one environment, and of any environment derived from it. It cannot change anything.
+        <strong>{host}</strong> asks to read every secret and setting of one environment, and of any environment derived from it. It cannot change anything
+        {request.entryLinks ? ", but it can send people of the organization to a page here where they fill in or change a value themselves." : "."}
       </p>
       <dl className="mt-4 rounded-lg border border-bd bg-inset px-4 py-3 text-[13px]">
         <div className="flex flex-col gap-x-3 gap-y-1 sm:flex-row">

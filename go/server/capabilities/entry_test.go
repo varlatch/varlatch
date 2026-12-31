@@ -410,6 +410,66 @@ func TestReplacing(t *testing.T) {
 	w.wantReason("no right to write", w.submit("bob", l, nil), 403, "PERMISSION_DENIED", "requester-not-allowed")
 }
 
+// A maker that may not write values can ask somebody who may: the link then
+// does what they could do in the dashboard, and nothing for anyone else.
+func TestWithTheRightOfWhoeverEnters(t *testing.T) {
+	w := newWorld(t)
+	g := w.allow("svc", "production", "entry-link.create")
+	w.want("set", w.call("PUT", strings.Replace(envPath, "development", "production", 1)+"/values/SECRET_A", "alice", map[string]any{"value": "made-up first"}), 200, "")
+	ask := func(what string, body with) link {
+		t.Helper()
+		a := w.want(what, w.call("POST", prodEntry, "svc", body), 201, "")
+		_, token, _ := strings.Cut(a.body["url"].(string), "#")
+		return link{a.body["link"].(map[string]any)["id"].(string), token}
+	}
+	version := func(item string) string {
+		return fmt.Sprint(paritytest.Rows(t, w.store, "SELECT v.current_version_id AS id FROM env_values v WHERE v.environment_id = ? AND v.item_name = ?", w.env("production"), item))
+	}
+	// It has to be asked for, and never of somebody unknown.
+	w.want("replace", w.call("POST", prodEntry, "svc", with{"item": "SECRET_A", "replace": true}), 403, "PERMISSION_DENIED")
+	w.wantReason("not in the Contract", w.call("POST", prodEntry, "svc", with{"item": "NODE_OPTIONS"}), 422, "VALIDATION_FAILED", "not-in-contract")
+	w.allow("svc", "production", "entry-link.create-open")
+	w.want("anyone", w.call("POST", prodEntry, "svc", with{"item": "SECRET_A", "replace": true, "asEnterer": true, "restrictedTo": "anyone"}), 422, "VALIDATION_FAILED")
+	// What is there must still be said to be replaced.
+	w.wantReason("not said", w.call("POST", prodEntry, "svc", with{"item": "SECRET_A", "asEnterer": true}), 409, "VERSION_CONFLICT", "value-exists")
+
+	connected := false
+	for _, c := range []with{{"item": "SECRET_A", "replace": true, "asEnterer": true}, {"item": "NOT_IN_CONTRACT", "asEnterer": true}} {
+		item := c["item"].(string)
+		l := ask(item, c)
+		w.wantEvent("capability.issued", "svc", map[string]any{"entryLinkId": l.id}, map[string]any{"asEnterer": true})
+		before := version(item)
+		// Bob is a member who may not write here: told before he types, and
+		// the link stays for who may.
+		w.wantReason("bob looks", w.lookup("bob", l), 403, "PERMISSION_DENIED", "enterer-may-not-write")
+		w.wantReason("bob", w.submit("bob", l, nil), 403, "PERMISSION_DENIED", "enterer-may-not-write")
+		w.wantReason("svc itself", w.submit("svc", l, nil), 403, "PERMISSION_DENIED", "not-for-you")
+		w.wantReason("carol", w.submit("carol", l, nil), 403, "PERMISSION_DENIED", "not-for-you")
+		if version(item) != before {
+			t.Fatalf("%s was written", item)
+		}
+		// Only what the server knows of the app goes to the page, never a name.
+		seen := w.want("alice looks", w.lookup("alice", l), 200, "").body["requestedBy"].(map[string]any)
+		if _, there := seen["connectedApp"]; there != connected {
+			t.Errorf("connected %t: %v", connected, seen)
+		}
+		w.exec("UPDATE identities SET connected_app = 'https://apps.example.com/connected' WHERE id = ?", w.idn("svc"))
+		connected = true
+		w.want("alice", w.submit("alice", l, nil), 200, "")
+		if version(item) == before {
+			t.Errorf("%s was not written", item)
+		}
+		w.want("again", w.submit("alice", l, nil), 410, "CONSUMED")
+	}
+	// The app's own right still counts, and what is replaced is what it saw.
+	l := ask("replace", with{"item": "SECRET_A", "replace": true, "asEnterer": true})
+	w.want("set", w.call("PUT", strings.Replace(envPath, "development", "production", 1)+"/values/SECRET_A", "alice", map[string]any{"value": "made-up other"}), 200, "")
+	w.wantReason("changed meanwhile", w.submit("alice", l, nil), 409, "STATE_CHANGED", "value-changed")
+	l = ask("replace", with{"item": "SECRET_A", "replace": true, "asEnterer": true})
+	w.want("revoked", w.call("DELETE", "/v1/organizations/cap/grants/"+g, "alice", nil), 204, "")
+	w.wantReason("its Grant removed", w.submit("alice", l, nil), 403, "PERMISSION_DENIED", "requester-not-allowed")
+}
+
 // An inherited value is a value: a link overrides none without saying so.
 func TestAnInheritedValueIsNotOverridden(t *testing.T) {
 	w := newWorld(t)

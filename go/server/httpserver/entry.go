@@ -62,6 +62,7 @@ var (
 		{name: "item", schema: zString{min: 1, max: 200}},
 		{name: "accepts", schema: zEnum{entry.Value, entry.OTPAuth}, optional: true},
 		{name: "replace", schema: zBool{}, optional: true},
+		{name: "asEnterer", schema: zBool{}, optional: true},
 		{name: "restrictedTo", schema: zEnum{entry.Anyone, entry.Member, entry.Identity}, optional: true},
 		{name: "identityId", schema: zString{min: 1, max: 200}, optional: true},
 		{name: "description", schema: zString{max: entry.MaxDescription}, optional: true},
@@ -148,7 +149,7 @@ func (o *operations) CreateEntryLink(ctx context.Context, _ api.CreateEntryLinkR
 			Message: "Entry links need this Installation's public URL (public_url) over HTTPS, or a loopback address in local development"}
 	}
 	out, reports, err := o.s.entry.Create(ctx, req, entry.Input{
-		Item: str(body, "item"), Accepts: str(body, "accepts"), Replace: boolean(body, "replace"), RestrictedTo: str(body, "restrictedTo"),
+		Item: str(body, "item"), Accepts: str(body, "accepts"), Replace: boolean(body, "replace"), AsEnterer: boolean(body, "asEnterer"), RestrictedTo: str(body, "restrictedTo"),
 		IdentityID: str(body, "identityId"), Description: str(body, "description"), TTLSeconds: number(body, "ttlSeconds"),
 	}, base)
 	if err != nil {

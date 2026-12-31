@@ -242,7 +242,7 @@ func (q *Queries) ExerciseCredential(ctx context.Context, credentialID string) (
 }
 
 const getIdentity = `-- name: GetIdentity :one
-SELECT id, kind, name, disabled, installation_admin, created_at, organization_id, last_seen_at, suspended_by_deletion FROM identities WHERE id = ?
+SELECT id, kind, name, disabled, installation_admin, created_at, organization_id, last_seen_at, suspended_by_deletion, connected_app FROM identities WHERE id = ?
 `
 
 func (q *Queries) GetIdentity(ctx context.Context, id string) (Identity, error) {
@@ -258,6 +258,7 @@ func (q *Queries) GetIdentity(ctx context.Context, id string) (Identity, error) 
 		&i.OrganizationID,
 		&i.LastSeenAt,
 		&i.SuspendedByDeletion,
+		&i.ConnectedApp,
 	)
 	return i, err
 }
