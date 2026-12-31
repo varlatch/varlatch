@@ -2206,6 +2206,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/renewal-approvals/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start approving several renewal requests with one trusted passkey
+         * @description As startRenewalApproval, for 1 to 20 of the caller's requests at once: the one-use challenge is bound to the exact set, each request with its candidate hash, the quote shown for it and its settings version. Requests that can no longer be approved as shown are left out; `renewals` names the ones the challenge is for, and approveSeveralRenewals takes exactly those. STATE_CHANGED with details.reason none-approvable when none is left. A request of another account refuses the whole call with RESOURCE_NOT_FOUND. Requires the dashboard's session bearer. Cache-Control no-store.
+         */
+        post: operations["startSeveralRenewalApprovals"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/renewal-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve several renewal requests with one passkey check
+         * @description In one write job. The assertion must answer the challenge startSeveralRenewalApprovals issued for exactly these requests and quotes, with a trusted passkey and user verification; otherwise PERMISSION_DENIED with details.reason, recorded as authentication.failed, and nothing changes. Then each request takes approveRenewal's checks by itself: approved, closed, or, when its quote went stale, left pending with quoteStale true and the new quote in its page. One never stops another. Each approval has its own audit events, which share metadata.approvalId. Requires the dashboard's session bearer. Cache-Control no-store.
+         */
+        post: operations["approveSeveralRenewals"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/renewals/{renewal}/deny": {
         parameters: {
             query?: never;
@@ -6113,8 +6153,23 @@ export interface components {
             chainEndsAt: string | null;
             /** @description Approving lowers the current session's expiry to the quote. */
             shortensSource: boolean;
+            /** @description A pending request came from another address than the machine's last approved one. A note only. */
+            addressChanged: boolean;
             /** @description The quote is under 10 minutes away because of the chain cap; approving closes it as capped. */
             capped: boolean;
+        };
+        /** @description A renewal request with the quote shown for it. */
+        ChosenRenewal: {
+            renewal: string;
+            /** Format: date-time */
+            quotedExpiresAt: string;
+            settingsVersion: number;
+        };
+        RenewalResult: {
+            renewal: string;
+            /** @description Not approved; still pending with a new quote. */
+            quoteStale: boolean;
+            page: components["schemas"]["RenewalPage"];
         };
         RemoteRenewalSettings: {
             /** @enum {string} */
@@ -11423,6 +11478,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RenewalPage"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    startSeveralRenewalApprovals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    requests: components["schemas"]["ChosenRenewal"][];
+                };
+            };
+        };
+        responses: {
+            /** @description The approval challenge and the requests it is for */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description As in ApprovalOptions. */
+                        publicKey: {
+                            [key: string]: unknown;
+                        };
+                        renewals: string[];
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    approveSeveralRenewals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    requests: components["schemas"]["ChosenRenewal"][];
+                    /** @description WebAuthn authentication response (AuthenticationResponseJSON). */
+                    assertion: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description What happened to each request */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        results: components["schemas"]["RenewalResult"][];
+                    };
                 };
             };
             429: components["responses"]["RequestWindow"];

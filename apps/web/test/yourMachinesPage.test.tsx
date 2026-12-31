@@ -100,6 +100,7 @@ const requestPage = (over: Partial<RenewalPage> = {}, request: object = {}): Ren
     settingsVersion: 3,
     chainEndsAt: at(72 * hour),
     shortensSource: false,
+    addressChanged: false,
     capped: false,
     ...over,
   }) as RenewalPage;
@@ -331,4 +332,81 @@ it("stops remembering after a question, without a passkey", async () => {
   await click("machine-forget-nas");
   expect(fake.api.forgetMyMachine).toHaveBeenCalledWith("nas");
   expect(fake.startAuthentication).not.toHaveBeenCalled();
+});
+
+/** Machines "one", "two", "three", each waiting with request rnw_<name>. */
+const waitingTogether = (names: string[], pages: Record<string, Partial<RenewalPage>> = {}) => {
+  const page = (id: string, request: object = {}) => requestPage({ machine: id.slice(4), ...pages[id] }, { id, ...request });
+  fake.api.listMyMachines = answer(names.map((n) => machine(n, { state: "waiting", request: { ...REQUEST, id: `rnw_${n}`, machine: n } })));
+  fake.api.getMyRenewal = vi.fn(async (id: string) => page(id));
+  return page;
+};
+const ask = (id: string) => ({ renewal: id, quotedExpiresAt: QUOTE, settingsVersion: 3 });
+const tick = async (id: string, on = true) => {
+  await act(async () => one(`waiting-tick-${id}`).props.onChange({ target: { checked: on } }));
+  await settle();
+};
+
+it("approves the ticked machines with one passkey check, and nothing is ticked for you", async () => {
+  const page = waitingTogether(["one", "two", "three"]);
+  fake.api.startSeveralRenewalApprovals = vi.fn(async () => ({ publicKey: { challenge: "s1" }, renewals: ["rnw_one", "rnw_three"] }));
+  fake.api.approveSeveralRenewals = vi.fn(async () => ({
+    results: ["rnw_one", "rnw_three"].map((id) => ({ renewal: id, quoteStale: false, page: page(id, { status: "approved" }) })),
+  }));
+  await mount();
+  for (const n of ["one", "two", "three"]) expect(one(`waiting-tick-rnw_${n}`).props.checked).toBe(false);
+  // One way to approve: no button on the cards, and the one below waits for a tick.
+  expect(byTestId("waiting-approve-rnw_one")).toHaveLength(0);
+  expect(one("several-approve").props.disabled).toBe(true);
+  await tick("rnw_one");
+  await tick("rnw_two");
+  await tick("rnw_three");
+  await tick("rnw_two", false);
+  expect(text(one("several-approve"))).toContain("Approve 2 computers with passkey");
+  await click("several-approve");
+  expect(fake.api.startSeveralRenewalApprovals).toHaveBeenCalledWith([ask("rnw_one"), ask("rnw_three")]);
+  expect(fake.startAuthentication).toHaveBeenCalledTimes(1);
+  expect(fake.api.approveSeveralRenewals).toHaveBeenCalledWith([ask("rnw_one"), ask("rnw_three")], { id: "cred" });
+  expect(text(one("several-outcome"))).toContain("Approved: one, three");
+});
+
+it("says which were not approved, and never sends one the server left out", async () => {
+  const page = waitingTogether(["one", "two", "three"]);
+  fake.api.startSeveralRenewalApprovals = vi.fn(async () => ({ publicKey: {}, renewals: ["rnw_one", "rnw_two"] }));
+  fake.api.approveSeveralRenewals = vi.fn(async () => ({
+    results: [
+      { renewal: "rnw_one", quoteStale: false, page: page("rnw_one", { status: "approved" }) },
+      { renewal: "rnw_two", quoteStale: false, page: page("rnw_two", { status: "denied" }) },
+    ],
+  }));
+  await mount();
+  for (const n of ["one", "two", "three"]) await tick(`rnw_${n}`);
+  await click("several-approve");
+  expect(fake.api.approveSeveralRenewals.mock.lastCall![0]).toEqual([ask("rnw_one"), ask("rnw_two")]);
+  const outcome = text(one("several-outcome"));
+  expect(outcome).toContain("Approved: one");
+  expect(outcome).toContain("Not approved: two: two is told the renewal was refused.");
+  expect(outcome).toContain("Not approved: three: its request changed.");
+});
+
+it("approves nothing when the passkey prompt is dismissed, and keeps the ticks", async () => {
+  waitingTogether(["one", "two"]);
+  fake.api.startSeveralRenewalApprovals = vi.fn(async () => ({ publicKey: {}, renewals: ["rnw_one"] }));
+  fake.api.approveSeveralRenewals = vi.fn();
+  fake.startAuthentication.mockRejectedValue(Object.assign(new Error("no"), { name: "NotAllowedError" }));
+  await mount();
+  await tick("rnw_one");
+  await click("several-approve");
+  expect(text(one("several-failed"))).toContain("Nothing was approved.");
+  expect(fake.api.approveSeveralRenewals).not.toHaveBeenCalled();
+  expect(one("waiting-tick-rnw_one").props.checked).toBe(true);
+});
+
+it("offers ticks only where at least two can be approved, and notes another address", async () => {
+  waitingTogether(["one", "two"], { rnw_two: { capped: true }, rnw_one: { addressChanged: true } });
+  await mount();
+  expect(byTestId("several-hint")).toHaveLength(0);
+  expect(byTestId("waiting-tick-rnw_one")).toHaveLength(0);
+  expect(byTestId("waiting-approve-rnw_one")).toHaveLength(1);
+  expect(text(one("waiting-address-changed"))).toContain("a different internet address");
 });

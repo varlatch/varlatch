@@ -42,6 +42,8 @@ const (
 	getMyRenewalPattern               = "GET /v1/me/renewals/{renewal}"
 	startRenewalApprovalPattern       = "POST /v1/me/renewals/{renewal}/options"
 	approveRenewalPattern             = "POST /v1/me/renewals/{renewal}/approve"
+	startSeveralApprovalPattern       = "POST /v1/me/renewal-approvals/options"
+	approveSeveralPattern             = "POST /v1/me/renewal-approvals"
 	denyRenewalPattern                = "POST /v1/me/renewals/{renewal}/deny"
 	getMyRenewalEnrollmentPattern     = "GET /v1/me/renewal-enrollments/{enrollment}"
 	startEnrollmentConfirmPattern     = "POST /v1/me/renewal-enrollments/{enrollment}/options"
@@ -57,6 +59,7 @@ var renewalOperations = []string{
 	createRenewalPattern, renewalStatusPattern, cancelRenewalPattern, endRenewalChainsPattern,
 	listMyMachinesPattern, renameMyMachinePattern, startRememberMachinePattern, rememberMachinePattern, forgetMachinePattern,
 	listMyRenewalsPattern, getMyRenewalPattern, startRenewalApprovalPattern, approveRenewalPattern, denyRenewalPattern,
+	startSeveralApprovalPattern, approveSeveralPattern,
 	getMyRenewalEnrollmentPattern, startEnrollmentConfirmPattern, confirmRenewalEnrollmentPattern,
 	disableRemoteRenewalPattern, getRemoteRenewalSettingsPattern, changeRemoteRenewalSettingPattern,
 }
@@ -112,8 +115,12 @@ func (r reply) VisitListMyRenewalsResponse(w http.ResponseWriter) error         
 func (r reply) VisitGetMyRenewalResponse(w http.ResponseWriter) error            { return r.visit(w) }
 func (r reply) VisitStartRenewalApprovalResponse(w http.ResponseWriter) error    { return r.visit(w) }
 func (r reply) VisitApproveRenewalResponse(w http.ResponseWriter) error          { return r.visit(w) }
-func (r reply) VisitDenyRenewalResponse(w http.ResponseWriter) error             { return r.visit(w) }
-func (r reply) VisitGetMyRenewalEnrollmentResponse(w http.ResponseWriter) error  { return r.visit(w) }
+func (r reply) VisitStartSeveralRenewalApprovalsResponse(w http.ResponseWriter) error {
+	return r.visit(w)
+}
+func (r reply) VisitApproveSeveralRenewalsResponse(w http.ResponseWriter) error { return r.visit(w) }
+func (r reply) VisitDenyRenewalResponse(w http.ResponseWriter) error            { return r.visit(w) }
+func (r reply) VisitGetMyRenewalEnrollmentResponse(w http.ResponseWriter) error { return r.visit(w) }
 func (r reply) VisitStartRenewalEnrollmentConfirmationResponse(w http.ResponseWriter) error {
 	return r.visit(w)
 }
@@ -289,7 +296,7 @@ func renewalPageJS(p auth.RenewalPage) jsvalue.Object {
 		{Key: "requesterIp", Value: orNull(p.RequesterIP, id[string])},
 		{Key: "requesterUserAgent", Value: orNull(p.RequesterUserAgent, id[string])},
 		{Key: "quotedExpiresAt", Value: iso(p.QuotedExpiresAt)}, {Key: "settingsVersion", Value: p.SettingsVersion},
-		{Key: "chainEndsAt", Value: chainEndsAt}, {Key: "shortensSource", Value: p.ShortensSource}, {Key: "capped", Value: p.Capped},
+		{Key: "chainEndsAt", Value: chainEndsAt}, {Key: "shortensSource", Value: p.ShortensSource}, {Key: "addressChanged", Value: p.AddressChanged}, {Key: "capped", Value: p.Capped},
 	}
 }
 
@@ -691,6 +698,76 @@ func (o *operations) ApproveRenewal(ctx context.Context, req api.ApproveRenewalR
 		return nil, err
 	}
 	return ok(renewalPageJS(page)), nil
+}
+
+// chosenRenewals are the requests a body names, each with its row's quote.
+func chosenRenewals(requests []api.ChosenRenewal) ([]auth.ChosenRenewal, error) {
+	out := make([]auth.ChosenRenewal, 0, len(requests))
+	for _, r := range requests {
+		if r.Renewal == "" || r.QuotedExpiresAt.IsZero() || r.SettingsVersion < 1 {
+			return nil, validation("requests: each needs renewal, and the quotedExpiresAt and settingsVersion its row showed")
+		}
+		out = append(out, auth.ChosenRenewal{ID: r.Renewal, QuotedExpiresAt: r.QuotedExpiresAt.UnixMicro(), SettingsVersion: int64(r.SettingsVersion)})
+	}
+	return out, nil
+}
+
+// StartSeveralRenewalApprovals is POST /v1/me/renewal-approvals/options.
+func (o *operations) StartSeveralRenewalApprovals(ctx context.Context, req api.StartSeveralRenewalApprovalsRequestObject) (api.StartSeveralRenewalApprovalsResponseObject, error) {
+	identityID, sessionID, err := dashboardSession(ctx, renewalApproverRefusal)
+	if err != nil {
+		return nil, err
+	}
+	if err := bodyError(ctx); err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, validation("requests: Invalid input: expected array, received undefined")
+	}
+	chosen, err := chosenRenewals(req.Body.Requests)
+	if err != nil {
+		return nil, err
+	}
+	options, bound, err := o.s.opts.Auth.SeveralRenewalsChallenge(ctx, chosen, identityID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	pk, err := optionsJS(options)
+	if err != nil {
+		return nil, err
+	}
+	renewals := make([]any, len(bound))
+	for i, id := range bound {
+		renewals[i] = id
+	}
+	return ok(jsvalue.Object{{Key: "publicKey", Value: pk}, {Key: "renewals", Value: renewals}}), nil
+}
+
+// ApproveSeveralRenewals is POST /v1/me/renewal-approvals.
+func (o *operations) ApproveSeveralRenewals(ctx context.Context, req api.ApproveSeveralRenewalsRequestObject) (api.ApproveSeveralRenewalsResponseObject, error) {
+	identityID, sessionID, err := dashboardSession(ctx, renewalApproverRefusal)
+	if err != nil {
+		return nil, err
+	}
+	if err := bodyError(ctx); err != nil {
+		return nil, err
+	}
+	if req.Body == nil || req.Body.Assertion == nil {
+		return nil, validation("assertion: Invalid input: expected record, received undefined")
+	}
+	chosen, err := chosenRenewals(req.Body.Requests)
+	if err != nil {
+		return nil, err
+	}
+	results, err := o.s.opts.Auth.ApproveSeveralRenewals(ctx, chosen, identityID, sessionID, rawAssertion(req.Body.Assertion), requestIDOf(httpRequestOf(ctx)))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]any, len(results))
+	for i, r := range results {
+		out[i] = jsvalue.Object{{Key: "renewal", Value: r.ID}, {Key: "quoteStale", Value: r.QuoteStale}, {Key: "page", Value: renewalPageJS(r.Page)}}
+	}
+	return ok(jsvalue.Object{{Key: "results", Value: out}}), nil
 }
 
 // DenyRenewal is POST /v1/me/renewals/{renewal}/deny.

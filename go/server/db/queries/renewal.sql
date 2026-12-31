@@ -197,6 +197,12 @@ LEFT JOIN renewal_enrollments e ON e.chain_id = r.chain_id
 WHERE r.identity_id = sqlc.arg(identity_id) AND r.status = 'pending' AND r.expires_at > sqlc.arg(now)
 ORDER BY r.created_at DESC, r.id DESC;
 
+-- name: LastApprovedRenewalAddress :one
+-- Where a machine's last approved request came from (ADR-0082 Decision 4).
+SELECT requester_ip FROM renewal_requests
+WHERE identity_id = ? AND chain_id = ? AND status = 'approved'
+ORDER BY decided_at DESC, id DESC LIMIT 1;
+
 -- name: InsertRenewalChallenge :exec
 INSERT INTO renewal_challenges (id, kind, target_id, identity_id, auth_session_id, challenge, candidate_hash,
                                 quoted_expires_at, settings_version, created_at, expires_at)

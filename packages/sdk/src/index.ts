@@ -80,6 +80,8 @@ import type {
   RenewalEnrollment,
   RenewalEnrollmentPage,
   RenewalPage,
+  RenewalResult,
+  ChosenRenewal,
   PasskeyConfirmationOptions,
   Requirement,
   IssuedAgentCredential,
@@ -392,7 +394,7 @@ export type { Approval, ApprovalChange, ApprovalOptions, CredentialLifetimeConfi
 export type { SecurityControlCounts, SecurityControlReport, SecurityReportEntry, SecurityReportReason } from "@varlatch/protocol";
 export type { AuditCredential, AuditEventFilters, DeviceSignInLookup, DeviceSignInStarted, ExposureConfirmation, ExposureReport, Invitation, InvitationGroup, MachineReach, OrgRole, ReachAction, MemberRemoval, MemberReview, OrganizationDeletion, IncidentFreeze, IncidentFreezeLift, IncidentFreezeState, ResumingTarget, OwnCredential, OwnPasskey, PasskeyConfirmationOptions, IssuedCliCredential, Profile, TailnetDevice, TailnetEndpoint, WhoAmI } from "@varlatch/protocol";
 /** Remote renewal (ADR-0074) and the notification URL its requests are announced at. */
-export type { MyMachine, MyMachineRemembering, MyMachineSession, NotificationUrlState, PendingRenewal, RemoteRenewalSettings, RenewalEnrollment, RenewalEnrollmentPage, RenewalPage, RenewalState } from "@varlatch/protocol";
+export type { ChosenRenewal, RenewalResult, MyMachine, MyMachineRemembering, MyMachineSession, NotificationUrlState, PendingRenewal, RemoteRenewalSettings, RenewalEnrollment, RenewalEnrollmentPage, RenewalPage, RenewalState } from "@varlatch/protocol";
 
 const AUDIT_FILTERS = [
   "decision",
@@ -2405,6 +2407,16 @@ export class VarlatchClient {
   /** Approve with an assertion over the started challenge; answers the request's page after the attempt. */
   approveRenewal(renewalId: string, assertion: unknown): Promise<RenewalPage> {
     return this.request("POST", `/v1/me/renewals/${encodeURIComponent(renewalId)}/approve`, { assertion });
+  }
+
+  /** One challenge for several requests (ADR-0082 Decision 4): `renewals` names those it is for, the ones still approvable as shown. */
+  startSeveralRenewalApprovals(requests: ChosenRenewal[]): Promise<ApprovalOptions & { renewals: string[] }> {
+    return this.request("POST", "/v1/me/renewal-approvals/options", { requests });
+  }
+
+  /** Approve exactly the requests startSeveralRenewalApprovals named; each is answered by itself. */
+  approveSeveralRenewals(requests: ChosenRenewal[], assertion: unknown): Promise<{ results: RenewalResult[] }> {
+    return this.request("POST", "/v1/me/renewal-approvals", { requests, assertion });
   }
 
   /** Deny a renewal request; no passkey. */

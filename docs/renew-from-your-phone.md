@@ -284,6 +284,19 @@ contacts the server, while `--wait` is still running, or during `varlatch run`
 (which checks every minute while its command runs). Once the machine uses the
 renewed session, the old session is replaced.
 
+### Approve several at once
+
+From **0.75.0**. When more than one computer waits for you, **Account → My
+computers** has a tick box on each. Tick the ones you expect, then approve them
+with one passkey check, at most 20 at a time. Nothing is ticked for you.
+
+Each computer gets exactly the time its card shows. If one changed in the
+meantime (its request expired, or the settings changed), only that one is not
+approved, and the page says why.
+
+If a request comes from another internet address than the last one you approved
+for that computer, its card says so. That is normal for a laptop that moved.
+
 ### Deny
 
 Tap **Deny** (no passkey needed). The machine is told the renewal was denied

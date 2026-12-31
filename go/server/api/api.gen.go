@@ -5542,6 +5542,13 @@ type CapabilityExercise struct {
 // CapabilityExerciseItemsKind Present for a one-time code (capability values.totp) and for an OAuth connection's access token (capability oauth.connections).
 type CapabilityExerciseItemsKind string
 
+// ChosenRenewal A renewal request with the quote shown for it.
+type ChosenRenewal struct {
+	QuotedExpiresAt time.Time `json:"quotedExpiresAt"`
+	Renewal         string    `json:"renewal"`
+	SettingsVersion int       `json:"settingsVersion"`
+}
+
 // ConfigItemSearchResult One (project, item name) search hit (ADR-0030). Metadata only — never Values, version history, or value-derived fields. The environments list contains only authorized, navigable Environments in which the name is effectively present; it is bounded and its truncation flag never reveals hidden-candidate counts.
 type ConfigItemSearchResult struct {
 	Environments []struct {
@@ -7987,6 +7994,9 @@ type RenewalOperationId = string
 
 // RenewalPage What a renewal request's page shows (ADR-0074 Decision 3).
 type RenewalPage struct {
+	// AddressChanged A pending request came from another address than the machine's last approved one. A note only.
+	AddressChanged bool `json:"addressChanged"`
+
 	// Capped The quote is under 10 minutes away because of the chain cap; approving closes it as capped.
 	Capped bool `json:"capped"`
 
@@ -8011,6 +8021,16 @@ type RenewalPage struct {
 	// ShortensSource Approving lowers the current session's expiry to the quote.
 	ShortensSource  bool      `json:"shortensSource"`
 	SourceExpiresAt time.Time `json:"sourceExpiresAt"`
+}
+
+// RenewalResult defines model for RenewalResult.
+type RenewalResult struct {
+	// Page What a renewal request's page shows (ADR-0074 Decision 3).
+	Page RenewalPage `json:"page"`
+
+	// QuoteStale Not approved; still pending with a new quote.
+	QuoteStale bool   `json:"quoteStale"`
+	Renewal    string `json:"renewal"`
 }
 
 // RenewalState A renewal request's state as the machine reads it (ADR-0074 Decision 2). Tokens, proofs and candidate hashes never appear.
@@ -9325,6 +9345,18 @@ type UpdateMyProfileJSONBody struct {
 	Name  *string                   `json:"name,omitempty"`
 }
 
+// ApproveSeveralRenewalsJSONBody defines parameters for ApproveSeveralRenewals.
+type ApproveSeveralRenewalsJSONBody struct {
+	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
+	Assertion map[string]interface{} `json:"assertion"`
+	Requests  []ChosenRenewal        `json:"requests"`
+}
+
+// StartSeveralRenewalApprovalsJSONBody defines parameters for StartSeveralRenewalApprovals.
+type StartSeveralRenewalApprovalsJSONBody struct {
+	Requests []ChosenRenewal `json:"requests"`
+}
+
 // ConfirmRenewalEnrollmentJSONBody defines parameters for ConfirmRenewalEnrollment.
 type ConfirmRenewalEnrollmentJSONBody struct {
 	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
@@ -10547,6 +10579,12 @@ type ConfirmMyPasskeyJSONRequestBody ConfirmMyPasskeyJSONBody
 
 // UpdateMyProfileJSONRequestBody defines body for UpdateMyProfile for application/json ContentType.
 type UpdateMyProfileJSONRequestBody UpdateMyProfileJSONBody
+
+// ApproveSeveralRenewalsJSONRequestBody defines body for ApproveSeveralRenewals for application/json ContentType.
+type ApproveSeveralRenewalsJSONRequestBody ApproveSeveralRenewalsJSONBody
+
+// StartSeveralRenewalApprovalsJSONRequestBody defines body for StartSeveralRenewalApprovals for application/json ContentType.
+type StartSeveralRenewalApprovalsJSONRequestBody StartSeveralRenewalApprovalsJSONBody
 
 // ConfirmRenewalEnrollmentJSONRequestBody defines body for ConfirmRenewalEnrollment for application/json ContentType.
 type ConfirmRenewalEnrollmentJSONRequestBody ConfirmRenewalEnrollmentJSONBody
@@ -11783,6 +11821,12 @@ type ServerInterface interface {
 	// UpdateMyProfile Update the caller's display name and/or avatar image. The name is written to both the linked Better Auth user and the Varlatch identity so org listings show the new name. The image must be a data:image/… URL or an https:// URL of at most 100KB; null clears it.
 	// (PATCH /me/profile)
 	UpdateMyProfile(w http.ResponseWriter, r *http.Request)
+	// ApproveSeveralRenewals Approve several renewal requests with one passkey check
+	// (POST /me/renewal-approvals)
+	ApproveSeveralRenewals(w http.ResponseWriter, r *http.Request)
+	// StartSeveralRenewalApprovals Start approving several renewal requests with one trusted passkey
+	// (POST /me/renewal-approvals/options)
+	StartSeveralRenewalApprovals(w http.ResponseWriter, r *http.Request)
 	// GetMyRenewalEnrollment One of the caller's machine enrollments, for its confirmation page
 	// (GET /me/renewal-enrollments/{enrollment})
 	GetMyRenewalEnrollment(w http.ResponseWriter, r *http.Request, enrollment string)
@@ -13857,6 +13901,34 @@ func (siw *ServerInterfaceWrapper) UpdateMyProfile(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateMyProfile(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApproveSeveralRenewals operation middleware
+func (siw *ServerInterfaceWrapper) ApproveSeveralRenewals(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveSeveralRenewals(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartSeveralRenewalApprovals operation middleware
+func (siw *ServerInterfaceWrapper) StartSeveralRenewalApprovals(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartSeveralRenewalApprovals(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -22133,6 +22205,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/renewals/{renewal}", wrapper.GetMyRenewal)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/renewals/{renewal}/options", wrapper.StartRenewalApproval)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/renewals/{renewal}/approve", wrapper.ApproveRenewal)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/renewal-approvals/options", wrapper.StartSeveralRenewalApprovals)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/renewal-approvals", wrapper.ApproveSeveralRenewals)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/renewals/{renewal}/deny", wrapper.DenyRenewal)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/renewal-enrollments/{enrollment}", wrapper.GetMyRenewalEnrollment)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/renewal-enrollments/{enrollment}/options", wrapper.StartRenewalEnrollmentConfirmation)
@@ -25696,6 +25770,124 @@ type UpdateMyProfiledefaultJSONResponse struct {
 }
 
 func (response UpdateMyProfiledefaultJSONResponse) VisitUpdateMyProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSeveralRenewalsRequestObject struct {
+	Body *ApproveSeveralRenewalsJSONRequestBody
+}
+
+type ApproveSeveralRenewalsResponseObject interface {
+	VisitApproveSeveralRenewalsResponse(w http.ResponseWriter) error
+}
+
+type ApproveSeveralRenewals200JSONResponse struct {
+	Results []RenewalResult `json:"results"`
+}
+
+func (response ApproveSeveralRenewals200JSONResponse) VisitApproveSeveralRenewalsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSeveralRenewals429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response ApproveSeveralRenewals429JSONResponse) VisitApproveSeveralRenewalsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveSeveralRenewalsdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response ApproveSeveralRenewalsdefaultJSONResponse) VisitApproveSeveralRenewalsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartSeveralRenewalApprovalsRequestObject struct {
+	Body *StartSeveralRenewalApprovalsJSONRequestBody
+}
+
+type StartSeveralRenewalApprovalsResponseObject interface {
+	VisitStartSeveralRenewalApprovalsResponse(w http.ResponseWriter) error
+}
+
+type StartSeveralRenewalApprovals200JSONResponse struct {
+	// PublicKey As in ApprovalOptions.
+	PublicKey map[string]interface{} `json:"publicKey"`
+	Renewals  []string               `json:"renewals"`
+}
+
+func (response StartSeveralRenewalApprovals200JSONResponse) VisitStartSeveralRenewalApprovalsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartSeveralRenewalApprovals429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response StartSeveralRenewalApprovals429JSONResponse) VisitStartSeveralRenewalApprovalsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartSeveralRenewalApprovalsdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response StartSeveralRenewalApprovalsdefaultJSONResponse) VisitStartSeveralRenewalApprovalsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -36818,6 +37010,12 @@ type StrictServerInterface interface {
 	// UpdateMyProfile Update the caller's display name and/or avatar image. The name is written to both the linked Better Auth user and the Varlatch identity so org listings show the new name. The image must be a data:image/… URL or an https:// URL of at most 100KB; null clears it.
 	// (PATCH /me/profile)
 	UpdateMyProfile(ctx context.Context, request UpdateMyProfileRequestObject) (UpdateMyProfileResponseObject, error)
+	// ApproveSeveralRenewals Approve several renewal requests with one passkey check
+	// (POST /me/renewal-approvals)
+	ApproveSeveralRenewals(ctx context.Context, request ApproveSeveralRenewalsRequestObject) (ApproveSeveralRenewalsResponseObject, error)
+	// StartSeveralRenewalApprovals Start approving several renewal requests with one trusted passkey
+	// (POST /me/renewal-approvals/options)
+	StartSeveralRenewalApprovals(ctx context.Context, request StartSeveralRenewalApprovalsRequestObject) (StartSeveralRenewalApprovalsResponseObject, error)
 	// GetMyRenewalEnrollment One of the caller's machine enrollments, for its confirmation page
 	// (GET /me/renewal-enrollments/{enrollment})
 	GetMyRenewalEnrollment(ctx context.Context, request GetMyRenewalEnrollmentRequestObject) (GetMyRenewalEnrollmentResponseObject, error)
@@ -38983,6 +39181,68 @@ func (sh *strictHandler) UpdateMyProfile(w http.ResponseWriter, r *http.Request)
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateMyProfileResponseObject); ok {
 		if err := validResponse.VisitUpdateMyProfileResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ApproveSeveralRenewals operation middleware
+func (sh *strictHandler) ApproveSeveralRenewals(w http.ResponseWriter, r *http.Request) {
+	var request ApproveSeveralRenewalsRequestObject
+
+	var body ApproveSeveralRenewalsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ApproveSeveralRenewals(ctx, request.(ApproveSeveralRenewalsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApproveSeveralRenewals")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ApproveSeveralRenewalsResponseObject); ok {
+		if err := validResponse.VisitApproveSeveralRenewalsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartSeveralRenewalApprovals operation middleware
+func (sh *strictHandler) StartSeveralRenewalApprovals(w http.ResponseWriter, r *http.Request) {
+	var request StartSeveralRenewalApprovalsRequestObject
+
+	var body StartSeveralRenewalApprovalsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StartSeveralRenewalApprovals(ctx, request.(StartSeveralRenewalApprovalsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartSeveralRenewalApprovals")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartSeveralRenewalApprovalsResponseObject); ok {
+		if err := validResponse.VisitStartSeveralRenewalApprovalsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

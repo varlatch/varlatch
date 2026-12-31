@@ -55,6 +55,7 @@ const page = (request: Partial<RenewalState> = {}, over: Partial<RenewalPage> = 
   settingsVersion: 3,
   chainEndsAt: CAP,
   shortensSource: false,
+  addressChanged: false,
   capped: false,
   ...over,
 });

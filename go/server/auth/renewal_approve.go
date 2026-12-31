@@ -41,6 +41,9 @@ type RenewalPage struct {
 	ChainEndsAt int64
 	// ShortensSource: approving lowers the source's expiry to the quote.
 	ShortensSource bool
+	// AddressChanged: a pending request came from another address than the
+	// machine's last approved one (ADR-0082 Decision 4). Only a note.
+	AddressChanged bool
 	// Capped: the quote is less than 10 minutes away because of the chain
 	// cap, so approving would close the request as capped.
 	Capped bool
@@ -107,6 +110,13 @@ func (s *Service) renewalPage(ctx context.Context, db query.DBTX, r query.Renewa
 		SourceExpiresAt: c.ExpiresAt.Int64, RequesterIP: optStr(r.RequesterIp), RequesterUserAgent: optStr(r.RequesterUserAgent),
 		QuotedExpiresAt: quote, SettingsVersion: settings.Version, ChainEndsAt: rules.cap,
 		ShortensSource: c.ExpiresAt.Int64 > quote, Capped: quote < now+micro(renewalMinQuote),
+	}
+	if state.Status == RenewalPending && r.RequesterIp.Valid {
+		last, err := q.LastApprovedRenewalAddress(ctx, query.LastApprovedRenewalAddressParams{IdentityID: r.IdentityID, ChainID: r.ChainID})
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return RenewalPage{}, err
+		}
+		out.AddressChanged = last.Valid && last.String != r.RequesterIp.String
 	}
 	if p, err := q.ProfileOfIdentity(ctx, r.IdentityID); err == nil {
 		out.Email = &p.Email
@@ -242,6 +252,82 @@ func approvalClose(c query.RenewalCredentialRow, settings RenewalSettings, now i
 	return "", "", ""
 }
 
+// closeUnapprovable closes a pending request that Decision 3 no longer lets
+// anyone approve, with its audit event; false when it may be approved.
+func closeUnapprovable(ctx context.Context, tx query.DBTX, r query.RenewalRequest, c query.RenewalCredentialRow, settings RenewalSettings, identityID, auditRequest string, now int64) (bool, error) {
+	status, rule, event := approvalClose(c, settings, now)
+	if status == "" {
+		return false, nil
+	}
+	md := jsvalue.Object{{Key: "reason", Value: rule}}
+	switch status {
+	case RenewalRefused:
+		md = jsvalue.Object{{Key: "rule", Value: rule}}
+	case RenewalCapped:
+		md = jsvalue.Object{{Key: "chainEndsAt", Value: ISO(chainRulesOf(c, settings).cap)}}
+	}
+	return true, closeRequest(ctx, tx, r, status, rule, event, identityID, &auditRequest, now, md)
+}
+
+// approveRequest is what a verified approval does to one pending request: the
+// new credential with token_hash = candidate_hash and the quote as its
+// expiry, the request approved and the source's expiry lowered to the new
+// one when later. A candidate a credential already holds closes the request
+// instead. approvalID is what requests approved with one passkey check
+// share, "" for one approved on its own.
+func approveRequest(ctx context.Context, tx query.DBTX, r query.RenewalRequest, c query.RenewalCredentialRow, expires int64, evidence *Evidence, identityID, approvalID, auditRequest string, now int64) error {
+	q := query.New(tx)
+	// The request's own candidate counts once (candidate_hash is
+	// unique among requests); any more is a credential holding it.
+	taken, err := q.TokenHashTaken(ctx, r.CandidateHash)
+	if err != nil {
+		return err
+	}
+	if taken > 1 {
+		return closeRequest(ctx, tx, r, RenewalRefused, "candidate-used", "authentication.renewal_refused", identityID, &auditRequest, now,
+			jsvalue.Object{{Key: "rule", Value: "candidate-used"}})
+	}
+	newID := ids.New(ids.Credential)
+	if err := q.InsertRenewedCredential(ctx, query.InsertRenewedCredentialParams{
+		ID: newID, IdentityID: c.IdentityID, Name: c.Name, TokenHash: r.CandidateHash, CreatedAt: now, ExpiresAt: nullTime(expires),
+		Client: c.Client, IssuedBy: sql.NullString{String: identityID, Valid: true},
+		EvidenceUserVerified: sql.NullBool{Bool: evidence.UserVerified, Valid: true}, EvidencePasskeyID: sql.NullString{String: evidence.PasskeyID, Valid: true},
+		RenewalKey: c.RenewalKey, ChainID: c.ChainID, ChainStartedAt: c.ChainStartedAt, RenewedFrom: sql.NullString{String: c.ID, Valid: true},
+	}); err != nil {
+		return err
+	}
+	if _, err := audit.Record(ctx, tx, audit.Event{
+		Type: "credential.issued", Decision: audit.Info, ActorIdentityID: &identityID, RequestID: &auditRequest, CredentialID: audit.Value(newID),
+		Resource: jsvalue.Object{{Key: "identityId", Value: c.IdentityID}},
+		Metadata: jsvalue.Object{{Key: "kind", Value: KindCLI}, {Key: "expiresAt", Value: ISO(expires)}, {Key: "renewedFrom", Value: c.ID},
+			{Key: "chainId", Value: c.ChainID.String}, {Key: "renewalRequestId", Value: r.ID}},
+	}); err != nil {
+		return err
+	}
+	n, err := q.ApproveRenewalRequest(ctx, query.ApproveRenewalRequestParams{
+		Now: nullTime(now), NewCredentialID: sql.NullString{String: newID, Valid: true},
+		PasskeyID: sql.NullString{String: evidence.PasskeyID, Valid: true}, UserVerified: sql.NullInt64{Int64: 1, Valid: true}, ID: r.ID,
+	})
+	if err != nil || n == 0 {
+		return errors.Join(err, ensure(n > 0, "renewal: request %s left pending", r.ID))
+	}
+	noteClosed(ctx, r.ID)
+	if _, err := q.LowerCredentialExpiry(ctx, query.LowerCredentialExpiryParams{ExpiresAt: nullTime(expires), ID: c.ID}); err == nil {
+		if err := renewalEvent(ctx, tx, "credential.expiry_capped", identityID, c.ID, c.ChainID.String, r.ID, &auditRequest,
+			jsvalue.Object{{Key: "previousExpiresAt", Value: ISO(c.ExpiresAt.Int64)}, {Key: "expiresAt", Value: ISO(expires)}}); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	md := jsvalue.Object{{Key: "newCredentialId", Value: newID}, {Key: "expiresAt", Value: ISO(expires)},
+		{Key: "passkeyId", Value: evidence.PasskeyID}, {Key: "userVerified", Value: evidence.UserVerified}}
+	if approvalID != "" {
+		md = append(md, jsvalue.Member{Key: "approvalId", Value: approvalID})
+	}
+	return renewalEvent(ctx, tx, "authentication.renewal_approved", identityID, c.ID, c.ChainID.String, r.ID, &auditRequest, md)
+}
+
 // ApproveRenewal is POST /v1/me/renewals/{renewal}/approve. In one write
 // job, in Decision 3's order: a request no longer pending is shown in its
 // state; a source revoked, a chain disabled, a source past its grace
@@ -290,17 +376,9 @@ func (s *Service) ApproveRenewal(ctx context.Context, requestID, identityID, ses
 		if err != nil {
 			return err
 		}
-		if status, rule, event := approvalClose(c, settings, now); status != "" {
-			md := jsvalue.Object{{Key: "reason", Value: rule}}
-			if status == RenewalRefused {
-				md = jsvalue.Object{{Key: "rule", Value: rule}}
-			}
-			if status == RenewalCapped {
-				md = jsvalue.Object{{Key: "chainEndsAt", Value: ISO(chainRulesOf(c, settings).cap)}}
-			}
-			if err := closeRequest(ctx, tx, r, status, rule, event, identityID, &auditRequest, now, md); err != nil {
-				return err
-			}
+		if closed, err := closeUnapprovable(ctx, tx, r, c, settings, identityID, auditRequest, now); err != nil {
+			return err
+		} else if closed {
 			return page()
 		}
 		bound, err := s.consumeRenewalChallenge(ctx, tx, "approval", r.ID, identityID, sessionID, response)
@@ -331,56 +409,7 @@ func (s *Service) ApproveRenewal(ctx context.Context, requestID, identityID, ses
 				Metadata: jsvalue.Object{{Key: "method", Value: "renewal-approval"}, {Key: "reason", Value: reason}},
 			})
 		}
-		// The request's own candidate counts once (candidate_hash is
-		// unique among requests); any more is a credential holding it.
-		taken, err := q.TokenHashTaken(ctx, r.CandidateHash)
-		if err != nil {
-			return err
-		}
-		if taken > 1 {
-			if err := closeRequest(ctx, tx, r, RenewalRefused, "candidate-used", "authentication.renewal_refused", identityID, &auditRequest, now,
-				jsvalue.Object{{Key: "rule", Value: "candidate-used"}}); err != nil {
-				return err
-			}
-			return page()
-		}
-		expires := bound.QuotedExpiresAt.Int64
-		newID := ids.New(ids.Credential)
-		if err := q.InsertRenewedCredential(ctx, query.InsertRenewedCredentialParams{
-			ID: newID, IdentityID: c.IdentityID, Name: c.Name, TokenHash: r.CandidateHash, CreatedAt: now, ExpiresAt: nullTime(expires),
-			Client: c.Client, IssuedBy: sql.NullString{String: identityID, Valid: true},
-			EvidenceUserVerified: sql.NullBool{Bool: evidence.UserVerified, Valid: true}, EvidencePasskeyID: sql.NullString{String: evidence.PasskeyID, Valid: true},
-			RenewalKey: c.RenewalKey, ChainID: c.ChainID, ChainStartedAt: c.ChainStartedAt, RenewedFrom: sql.NullString{String: c.ID, Valid: true},
-		}); err != nil {
-			return err
-		}
-		if _, err := audit.Record(ctx, tx, audit.Event{
-			Type: "credential.issued", Decision: audit.Info, ActorIdentityID: &identityID, RequestID: &auditRequest, CredentialID: audit.Value(newID),
-			Resource: jsvalue.Object{{Key: "identityId", Value: c.IdentityID}},
-			Metadata: jsvalue.Object{{Key: "kind", Value: KindCLI}, {Key: "expiresAt", Value: ISO(expires)}, {Key: "renewedFrom", Value: c.ID},
-				{Key: "chainId", Value: c.ChainID.String}, {Key: "renewalRequestId", Value: r.ID}},
-		}); err != nil {
-			return err
-		}
-		n, err := q.ApproveRenewalRequest(ctx, query.ApproveRenewalRequestParams{
-			Now: nullTime(now), NewCredentialID: sql.NullString{String: newID, Valid: true},
-			PasskeyID: sql.NullString{String: evidence.PasskeyID, Valid: true}, UserVerified: sql.NullInt64{Int64: 1, Valid: true}, ID: r.ID,
-		})
-		if err != nil || n == 0 {
-			return errors.Join(err, ensure(n > 0, "renewal: request %s left pending", r.ID))
-		}
-		noteClosed(ctx, r.ID)
-		if _, err := q.LowerCredentialExpiry(ctx, query.LowerCredentialExpiryParams{ExpiresAt: nullTime(expires), ID: c.ID}); err == nil {
-			if err := renewalEvent(ctx, tx, "credential.expiry_capped", identityID, c.ID, c.ChainID.String, r.ID, &auditRequest,
-				jsvalue.Object{{Key: "previousExpiresAt", Value: ISO(c.ExpiresAt.Int64)}, {Key: "expiresAt", Value: ISO(expires)}}); err != nil {
-				return err
-			}
-		} else if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if err := renewalEvent(ctx, tx, "authentication.renewal_approved", identityID, c.ID, c.ChainID.String, r.ID, &auditRequest,
-			jsvalue.Object{{Key: "newCredentialId", Value: newID}, {Key: "expiresAt", Value: ISO(expires)},
-				{Key: "passkeyId", Value: evidence.PasskeyID}, {Key: "userVerified", Value: evidence.UserVerified}}); err != nil {
+		if err := approveRequest(ctx, tx, r, c, bound.QuotedExpiresAt.Int64, evidence, identityID, "", auditRequest, now); err != nil {
 			return err
 		}
 		return page()

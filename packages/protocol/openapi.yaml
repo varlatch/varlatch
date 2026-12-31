@@ -5129,6 +5129,99 @@ paths:
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
+  /me/renewal-approvals/options:
+    post:
+      tags: [identities]
+      operationId: startSeveralRenewalApprovals
+      summary: Start approving several renewal requests with one trusted passkey
+      description: >
+        As startRenewalApproval, for 1 to 20 of the caller's requests at
+        once: the one-use challenge is bound to the exact set, each request
+        with its candidate hash, the quote shown for it and its settings
+        version. Requests that can no longer be approved as shown are left
+        out; `renewals` names the ones the challenge is for, and
+        approveSeveralRenewals takes exactly those. STATE_CHANGED with
+        details.reason none-approvable when none is left. A request of
+        another account refuses the whole call with RESOURCE_NOT_FOUND.
+        Requires the dashboard's session bearer. Cache-Control no-store.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requests]
+              properties:
+                requests:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items: { $ref: "#/components/schemas/ChosenRenewal" }
+      responses:
+        "200":
+          description: The approval challenge and the requests it is for
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [publicKey, renewals]
+                properties:
+                  publicKey:
+                    type: object
+                    additionalProperties: true
+                    description: As in ApprovalOptions.
+                  renewals: { type: array, items: { type: string } }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/renewal-approvals:
+    post:
+      tags: [identities]
+      operationId: approveSeveralRenewals
+      summary: Approve several renewal requests with one passkey check
+      description: >
+        In one write job. The assertion must answer the challenge
+        startSeveralRenewalApprovals issued for exactly these requests and
+        quotes, with a trusted passkey and user verification; otherwise
+        PERMISSION_DENIED with details.reason, recorded as
+        authentication.failed, and nothing changes. Then each request takes
+        approveRenewal's checks by itself: approved, closed, or, when its
+        quote went stale, left pending with quoteStale true and the new
+        quote in its page. One never stops another. Each approval has its
+        own audit events, which share metadata.approvalId. Requires the
+        dashboard's session bearer. Cache-Control no-store.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requests, assertion]
+              properties:
+                requests:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items: { $ref: "#/components/schemas/ChosenRenewal" }
+                assertion:
+                  type: object
+                  additionalProperties: true
+                  description: WebAuthn authentication response (AuthenticationResponseJSON).
+      responses:
+        "200":
+          description: What happened to each request
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: { $ref: "#/components/schemas/RenewalResult" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
   /me/renewals/{renewal}/deny:
     post:
       tags: [identities]
@@ -12084,7 +12177,7 @@ components:
 
     RenewalPage:
       type: object
-      required: [request, machine, client, email, dashboardUrl, sourceExpiresAt, requesterIp, requesterUserAgent, quotedExpiresAt, settingsVersion, chainEndsAt, shortensSource, capped]
+      required: [request, machine, client, email, dashboardUrl, sourceExpiresAt, requesterIp, requesterUserAgent, quotedExpiresAt, settingsVersion, chainEndsAt, shortensSource, addressChanged, capped]
       description: What a renewal request's page shows (ADR-0074 Decision 3).
       properties:
         request: { $ref: "#/components/schemas/RenewalState" }
@@ -12102,7 +12195,25 @@ components:
         settingsVersion: { type: integer }
         chainEndsAt: { type: [string, "null"], format: date-time, description: The chain's maximum age; null for a remembered machine. }
         shortensSource: { type: boolean, description: Approving lowers the current session's expiry to the quote. }
+        addressChanged: { type: boolean, description: A pending request came from another address than the machine's last approved one. A note only. }
         capped: { type: boolean, description: The quote is under 10 minutes away because of the chain cap; approving closes it as capped. }
+
+    ChosenRenewal:
+      type: object
+      required: [renewal, quotedExpiresAt, settingsVersion]
+      description: A renewal request with the quote shown for it.
+      properties:
+        renewal: { type: string }
+        quotedExpiresAt: { type: string, format: date-time }
+        settingsVersion: { type: integer, minimum: 1 }
+
+    RenewalResult:
+      type: object
+      required: [renewal, quoteStale, page]
+      properties:
+        renewal: { type: string }
+        quoteStale: { type: boolean, description: Not approved; still pending with a new quote. }
+        page: { $ref: "#/components/schemas/RenewalPage" }
 
     RemoteRenewalSettings:
       type: object
