@@ -2409,7 +2409,7 @@ export class VarlatchClient {
     return this.request("POST", `/v1/me/renewals/${encodeURIComponent(renewalId)}/approve`, { assertion });
   }
 
-  /** One challenge for several requests (ADR-0082 Decision 4): `renewals` names those it is for, the ones still approvable as shown. */
+  /** One challenge for several requests (ADR-0082 Decision 4): `renewals` names those it is for; the others are no longer pending or show an outdated time. */
   startSeveralRenewalApprovals(requests: ChosenRenewal[]): Promise<ApprovalOptions & { renewals: string[] }> {
     return this.request("POST", "/v1/me/renewal-approvals/options", { requests });
   }

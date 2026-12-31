@@ -2217,7 +2217,7 @@ export interface paths {
         put?: never;
         /**
          * Start approving several renewal requests with one trusted passkey
-         * @description As startRenewalApproval, for 1 to 20 of the caller's requests at once: the one-use challenge is bound to the exact set, each request with its candidate hash, the quote shown for it and its settings version. Requests that can no longer be approved as shown are left out; `renewals` names the ones the challenge is for, and approveSeveralRenewals takes exactly those. STATE_CHANGED with details.reason none-approvable when none is left. A request of another account refuses the whole call with RESOURCE_NOT_FOUND. Requires the dashboard's session bearer. Cache-Control no-store.
+         * @description As startRenewalApproval, for 1 to 20 of the caller's requests at once: the one-use challenge is bound to the exact set, each request with its candidate hash, the quote shown for it and its settings version. Requests no longer pending, or whose quote went stale, are left out; one that the rules now refuse stays in, and approveSeveralRenewals closes it with the reason. `renewals` names the ones the challenge is for, and approveSeveralRenewals takes exactly those. STATE_CHANGED with details.reason none-approvable when none is left. A request of another account refuses the whole call with RESOURCE_NOT_FOUND. Requires the dashboard's session bearer. Cache-Control no-store.
          */
         post: operations["startSeveralRenewalApprovals"];
         delete?: never;

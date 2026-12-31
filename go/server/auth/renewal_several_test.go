@@ -219,6 +219,29 @@ func TestApproveSeveralOneByOne(t *testing.T) {
 	}
 }
 
+// Requests the person can no longer approve still look approvable on their
+// cards, so the check closes them and says why instead of leaving them out.
+func TestApproveSeveralClosesWhatWasBlockedBefore(t *testing.T) {
+	e, me, k := severalEnv(t)
+	chosen := e.choose(t, me, e.askingMachines(t, me, k, 2)...)
+	if _, err := e.svc.ChangeRemoteRenewalSettings(e.ctx, me.principal, auth.RemoteRenewalBlocked, 7200, 7*86400, auth.RememberedChange{}, nil, "req_set"); err != nil {
+		t.Fatal(err)
+	}
+	o, bound, err := e.svc.SeveralRenewalsChallenge(e.ctx, chosen, me.identityID, me.session.ID)
+	if err != nil || len(bound) != 2 {
+		t.Fatalf("bound %v, %v", bound, err)
+	}
+	results, err := e.svc.ApproveSeveralRenewals(e.ctx, chosen, me.identityID, me.session.ID, k.Assert(t, o, origin), "req")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range results {
+		if r.QuoteStale || r.Page.State.Status != auth.RenewalRefused || r.Page.State.Rule != auth.RuleBlocked {
+			t.Errorf("%+v, want refused as blocked", r)
+		}
+	}
+}
+
 func TestApproveSeveralExpiredAndStale(t *testing.T) {
 	t.Run("expired between", func(t *testing.T) {
 		e, me, k := severalEnv(t)

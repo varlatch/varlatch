@@ -389,6 +389,17 @@ it("says which were not approved, and never sends one the server left out", asyn
   expect(outcome).toContain("Not approved: three: its request changed.");
 });
 
+it("does not claim that nothing was approved when the answer is lost", async () => {
+  waitingTogether(["one", "two"]);
+  fake.api.startSeveralRenewalApprovals = vi.fn(async () => ({ publicKey: {}, renewals: ["rnw_one"] }));
+  fake.api.approveSeveralRenewals = vi.fn(async () => Promise.reject(new TypeError("fetch failed")));
+  await mount();
+  await tick("rnw_one");
+  await click("several-approve");
+  expect(text(one("several-failed"))).toContain("may have been approved");
+  expect(text(one("several-failed"))).not.toContain("Nothing was approved");
+});
+
 it("approves nothing when the passkey prompt is dismissed, and keeps the ticks", async () => {
   waitingTogether(["one", "two"]);
   fake.api.startSeveralRenewalApprovals = vi.fn(async () => ({ publicKey: {}, renewals: ["rnw_one"] }));

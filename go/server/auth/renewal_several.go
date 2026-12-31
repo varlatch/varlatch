@@ -86,9 +86,10 @@ func setHash(set []chosenRequest) string {
 
 // SeveralRenewalsChallenge is POST /v1/me/renewal-approvals/options: a
 // challenge over the person's trusted passkeys, user verification required,
-// bound to those of the chosen requests that can be approved as shown. It
-// answers which those are; the rest are left out before the prompt.
-// STATE_CHANGED when none is left.
+// bound to the chosen requests and answering which those are. One no longer
+// pending, or whose time is out of date, is left out before the prompt;
+// STATE_CHANGED when none is left. One that Decision 3 now refuses stays
+// in: its card doesn't show that, and the approval closes it and says why.
 func (s *Service) SeveralRenewalsChallenge(ctx context.Context, chosen []ChosenRenewal, identityID, sessionID string) (RequestOptions, []string, error) {
 	if s.rp == nil {
 		return RequestOptions{}, nil, errNoPublicURL
@@ -119,7 +120,7 @@ func (s *Service) SeveralRenewalsChallenge(ctx context.Context, chosen []ChosenR
 			if err != nil {
 				return err
 			}
-			if status, _, _ := approvalClose(source, settings, now); status != "" ||
+			if status, _, _ := approvalClose(source, settings, now); status == "" &&
 				!approvableQuote(c.QuotedExpiresAt, c.SettingsVersion, settings, chainRulesOf(source, settings), now) {
 				continue
 			}
