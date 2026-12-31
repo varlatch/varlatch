@@ -7,6 +7,15 @@ fixes.
 
 ## Unreleased
 
+### Fixed
+
+- **Search (Ctrl K) finds every page.** It knew only the pages in the menu. Typing
+  now also finds what is inside them: My computers, Sessions and the rest of your
+  account, the tabs of Access, the Server pages for whoever administers the server,
+  and the Contract, Integrations and Activity of the project or environment that is
+  open. From your account and the Server pages it finds the organization's pages and
+  projects too.
+
 ## 0.74.0 (2026-12-31)
 
 People can change a value from the app that uses it, in a small window of
