@@ -108,8 +108,8 @@ func TestAConnectedAppUsesASecret(t *testing.T) {
 }
 
 // An app that was connected with one approval reads what isn't secret too: a
-// secret that refers to such a value arrives filled in, and nothing in the audit
-// log says that the app was denied anything.
+// secret that refers to such a value arrives filled in, and neither read leaves a
+// denial in the audit log.
 func TestAConnectedAppReadsWhatIsNotSecret(t *testing.T) {
 	w := newWorld(t)
 	item := func(name string, sensitive bool) any {

@@ -172,9 +172,10 @@ token, err := hpke.Open(key, hpke.HKDFSHA256(), hpke.AES256GCM(), []byte(info), 
 
 With the token, `POST …/environments/{environment}/disclosures` gives the secrets
 you name, and `GET …/environments/{environment}/effective-configuration?include=values`
-what isn't secret. `callerView.unexpanded` in the answer names each value that
-still has a reference in it, for example to another secret that you didn't ask
-for. Don't start anything with such a value.
+what isn't secret. `callerView.unexpanded` in the answer names each item whose
+`value` still has a reference in it, for example to another secret that you
+didn't ask for. Don't start anything with such a value. During a rotation,
+`retiring.value` is the old value as it was stored, with its references.
 
 What's on your side:
 
