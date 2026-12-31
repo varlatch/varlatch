@@ -7,6 +7,15 @@ fixes.
 
 ## Unreleased
 
+### Changed
+
+- **An app you connect also reads values that aren't secret**, as the page where
+  you approve it already said. Until now it got only names and secrets, so a
+  secret with a reference to such a value, like `${DB_HOST}`, reached the app
+  with the reference still in it, and the audit log said "wasn't allowed to read
+  values" at each read. Apps you connected before keep the access they have:
+  connect them again to change that.
+
 ## 0.73.0 (2026-12-31)
 
 Every page of the dashboard is easier to read: each says in plain words what it

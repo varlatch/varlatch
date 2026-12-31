@@ -38,8 +38,10 @@ import (
 //   - The credential is answered only sealed to that key, so neither the
 //     person's browser nor a log on the way sees it.
 
-// connectActions are all a connected app may do.
-var connectActions = []string{"config.metadata.read", "secret.reveal"}
+// connectActions are all a connected app may do: read everything there. What
+// isn't secret too, or a Secret that refers to it arrives with the reference
+// still in it.
+var connectActions = []string{"config.metadata.read", "config.value.read", "secret.reveal"}
 
 // ConnectInfo is what a sealed credential is bound to (HPKE's info): the
 // app opens it with the names it was told, so an answer meant for another

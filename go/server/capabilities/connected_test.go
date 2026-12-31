@@ -3,6 +3,8 @@
 package capabilities_test
 
 import (
+	"crypto/hpke"
+	"encoding/base64"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -10,32 +12,27 @@ import (
 	"time"
 
 	"github.com/varlatch/varlatch/go/lib/storage"
+	"github.com/varlatch/varlatch/go/server/access"
 	"github.com/varlatch/varlatch/go/server/auth"
 )
 
-// An app that was connected with one approval issues a Capability with its
-// own token, and its machine exercises it with one of its own: nobody made
-// or carried a credential. Without the value answered to the app no token
-// signs in, so whoever sent somebody else the link has nothing.
-func TestAConnectedAppUsesASecret(t *testing.T) {
-	w := newWorld(t)
+// connectApp has Alice connect an app in the dashboard and approve it with her
+// passkey.
+func (w *world) connectApp(path string, body any) *httptest.ResponseRecorder {
+	w.t.Helper()
 	alice := w.idn("Alice")
 	w.exec(`INSERT INTO auth_users (id, name, email) VALUES ('usr_x', 'alice', 'alice@connect.example')`)
 	w.exec(`DELETE FROM auth_user_links WHERE identity_id = ?`, alice)
 	w.exec(`INSERT INTO auth_user_links (better_auth_user_id, identity_id) VALUES ('usr_x', ?)`, alice)
 	w.exec(`INSERT INTO auth_sessions (id, expires_at, token_hash, user_id) VALUES ('ses_x', ?, 'h_x', 'usr_x')`, w.now().Add(time.Hour).UnixMicro())
 	session, browser := "ses_x", ""
-	if err := w.store.Write(t.Context(), func(tx *storage.Tx) error {
-		issued, err := auth.IssueCredential(t.Context(), tx, w.now().UnixMicro(), auth.Issue{IdentityID: alice, Kind: auth.KindBrowser, AuthSessionID: &session})
+	if err := w.store.Write(w.t.Context(), func(tx *storage.Tx) error {
+		issued, err := auth.IssueCredential(w.t.Context(), tx, w.now().UnixMicro(), auth.Issue{IdentityID: alice, Kind: auth.KindBrowser, AuthSessionID: &session})
 		browser = issued.Token
 		return err
 	}); err != nil {
-		t.Fatal(err)
+		w.t.Fatal(err)
 	}
-	body := with{"returnTo": testIssuer + "/connected", "label": "workspace one",
-		"app":  with{"issuer": testIssuer, "subject": "workspace:w1"},
-		"uses": []any{with{"environment": "development", "runIdClaim": "job", "machines": with{"issuer": testIssuer, "subject": "machine:*", "claims": with{"workspace": "w1"}}}}}
-	const path = "/v1/organizations/cap/projects/api/connected-apps"
 	refused := w.want("unapproved", w.call("POST", path, browser, body), 403, "STEP_UP_REQUIRED")
 	approval := refused.body["error"].(map[string]any)["details"].(map[string]any)["approval"].(map[string]any)["id"].(string)
 	w.exec(`UPDATE approval_intents SET approved_at = ?, approved_with_passkey_id = 'pk_1', approval_user_verified = 1 WHERE id = ?`, w.now().UnixMicro(), approval)
@@ -46,6 +43,20 @@ func TestAConnectedAppUsesASecret(t *testing.T) {
 	req.Header.Set("Varlatch-Approval", approval)
 	rec := httptest.NewRecorder()
 	w.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+// An app that was connected with one approval issues a Capability with its
+// own token, and its machine exercises it with one of its own: nobody made
+// or carried a credential. Without the value answered to the app no token
+// signs in, so whoever sent somebody else the link has nothing.
+func TestAConnectedAppUsesASecret(t *testing.T) {
+	w := newWorld(t)
+	body := with{"returnTo": testIssuer + "/connected", "label": "workspace one",
+		"app":  with{"issuer": testIssuer, "subject": "workspace:w1"},
+		"uses": []any{with{"environment": "development", "runIdClaim": "job", "machines": with{"issuer": testIssuer, "subject": "machine:*", "claims": with{"workspace": "w1"}}}}}
+	const path = "/v1/organizations/cap/projects/api/connected-apps"
+	rec := w.connectApp(path, body)
 	var made struct {
 		Audience, Connection, IdentityID string
 		Uses                             []struct{ BrokerIdentityID, AgentIdentityID string }
@@ -94,4 +105,52 @@ func TestAConnectedAppUsesASecret(t *testing.T) {
 	if a := w.exercise(broker, c, nil); a.status < 400 {
 		t.Errorf("still used after the app was retired: %s", a.raw)
 	}
+}
+
+// An app that was connected with one approval reads what isn't secret too: a
+// secret that refers to such a value arrives filled in, and nothing in the audit
+// log says that the app was denied anything.
+func TestAConnectedAppReadsWhatIsNotSecret(t *testing.T) {
+	w := newWorld(t)
+	item := func(name string, sensitive bool) any {
+		return with{"name": name, "type": "string", "required": with{"kind": "never"}, "sensitive": sensitive}
+	}
+	pushed := w.want("push", w.call("POST", "/v1/organizations/cap/projects/api/contract/revisions", "alice", with{"provenance": with{"source": "api"},
+		"contract": with{"schemaVersion": 1, "semanticsVersion": 3, "items": []any{item("DB_HOST", false), item("DB_LINK", true)}}}), 201, "")
+	w.want("activate", w.call("POST", "/v1/organizations/cap/projects/api/contract/revisions/"+pushed.body["id"].(string)+"/activate", "alice", with{}), 200, "")
+	for name, value := range map[string]string{"DB_HOST": "db.internal", "DB_LINK": "postgres://app:pw@${DB_HOST}/shop"} {
+		w.want("set "+name, w.call("PUT", envPath+"/values/"+name, "alice", with{"value": value}), 200, "")
+	}
+
+	key, err := hpke.MLKEM768X25519().GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	returnTo := testIssuer + "/connected"
+	rec := w.connectApp(envPath+"/connected-apps", with{"returnTo": returnTo, "label": "shop", "publicKey": b64(key.PublicKey().Bytes())})
+	var made struct{ Sealed, IdentityID string }
+	if err := json.Unmarshal(rec.Body.Bytes(), &made); err != nil || rec.Code != 201 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	sealed, err := base64.RawURLEncoding.DecodeString(made.Sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := hpke.Open(key, hpke.HKDFSHA256(), hpke.AES256GCM(), access.ConnectInfo(returnTo, "cap", "api", "development"), sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	app := string(token)
+	if a := w.want("the secret", w.call("POST", envPath+"/disclosures", app, with{"items": []string{"DB_LINK"}}), 200, ""); !strings.Contains(a.raw, `"value":"postgres://app:pw@db.internal/shop"`) {
+		t.Errorf("not filled in: %s", a.raw)
+	}
+	if a := w.want("the rest", w.call("GET", envPath+"/effective-configuration?include=values", app, nil), 200, ""); !strings.Contains(a.raw, `"value":"db.internal"`) || strings.Contains(a.raw, "app:pw") {
+		t.Errorf("what isn't secret, and only that: %s", a.raw)
+	}
+	if n := w.text(`SELECT count(*) FROM audit_events WHERE event_type = 'authorization.denied' AND actor_identity_id = ?`, made.IdentityID); n != "0" {
+		t.Errorf("%s denials in the audit log", n)
+	}
+	w.want("a change", w.call("PUT", envPath+"/values/DB_HOST", app, with{"value": "elsewhere"}), 403, "PERMISSION_DENIED")
+	w.want("another environment", w.call("GET", strings.Replace(envPath, "development", "production", 1)+"/effective-configuration?include=values", app, nil), 403, "PERMISSION_DENIED")
 }
