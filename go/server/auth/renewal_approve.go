@@ -33,11 +33,12 @@ type RenewalPage struct {
 	SourceExpiresAt    int64
 	RequesterIP        *string
 	RequesterUserAgent *string
-	// QuotedExpiresAt is min(now + renewal length, chain cap), rounded down
-	// to the minute, from settings version SettingsVersion.
+	// QuotedExpiresAt is now plus the session length, at most the chain cap,
+	// rounded down to the minute, from settings version SettingsVersion.
 	QuotedExpiresAt int64
 	SettingsVersion int64
-	ChainEndsAt     int64
+	// ChainEndsAt is the chain's maximum age, 0 for a remembered machine.
+	ChainEndsAt int64
 	// ShortensSource: approving lowers the source's expiry to the quote.
 	ShortensSource bool
 	// Capped: the quote is less than 10 minutes away because of the chain
@@ -99,11 +100,12 @@ func (s *Service) renewalPage(ctx context.Context, db query.DBTX, r query.Renewa
 	if err != nil {
 		return RenewalPage{}, err
 	}
-	quote := quoteAt(now, settings, c.ChainStartedAt.Int64)
+	rules := chainRulesOf(c, settings)
+	quote := rules.quote(now)
 	out := RenewalPage{
 		State: state, Machine: machineName(c.MachineName, c.Name, c.Client), Client: optStr(c.Client), DashboardURL: s.dashboardURL(),
 		SourceExpiresAt: c.ExpiresAt.Int64, RequesterIP: optStr(r.RequesterIp), RequesterUserAgent: optStr(r.RequesterUserAgent),
-		QuotedExpiresAt: quote, SettingsVersion: settings.Version, ChainEndsAt: settings.chainCap(c.ChainStartedAt.Int64),
+		QuotedExpiresAt: quote, SettingsVersion: settings.Version, ChainEndsAt: rules.cap,
 		ShortensSource: c.ExpiresAt.Int64 > quote, Capped: quote < now+micro(renewalMinQuote),
 	}
 	if p, err := q.ProfileOfIdentity(ctx, r.IdentityID); err == nil {
@@ -158,9 +160,9 @@ func quoteStale(quote, version int64) error {
 // approvableQuote is Decision 3's check of a quoted expiry: on a minute, at
 // least 10 minutes away, not after the chain cap, not later than now + the
 // current length + 5 minutes, from the current settings version.
-func approvableQuote(quote, version int64, settings RenewalSettings, startedAt, now int64) bool {
+func approvableQuote(quote, version int64, settings RenewalSettings, rules chainRules, now int64) bool {
 	return version == settings.Version && quote == roundDownToMinute(quote) && quote >= now+micro(renewalMinQuote) &&
-		quote <= settings.chainCap(startedAt) && quote <= now+settings.length()+micro(renewalQuoteSlack)
+		(rules.cap == 0 || quote <= rules.cap) && quote <= now+rules.length+micro(renewalQuoteSlack)
 }
 
 // RenewalChallenge is POST /v1/me/renewals/{renewal}/options: a challenge
@@ -193,8 +195,8 @@ func (s *Service) RenewalChallenge(ctx context.Context, requestID, identityID, s
 		if err != nil {
 			return err
 		}
-		if !approvableQuote(quotedExpiresAt, settingsVersion, settings, c.ChainStartedAt.Int64, now) {
-			return quoteStale(quoteAt(now, settings, c.ChainStartedAt.Int64), settings.Version)
+		if !approvableQuote(quotedExpiresAt, settingsVersion, settings, chainRulesOf(c, settings), now) {
+			return quoteStale(chainRulesOf(c, settings).quote(now), settings.Version)
 		}
 		out, err = s.renewalChallenge(ctx, tx, "approval", r.ID, identityID, sessionID, &query.InsertRenewalChallengeParams{
 			CandidateHash: sql.NullString{String: r.CandidateHash, Valid: true}, QuotedExpiresAt: nullTime(quotedExpiresAt),
@@ -220,6 +222,7 @@ func closeRequest(ctx context.Context, tx query.DBTX, r query.RenewalRequest, st
 // approvalClose is Decision 3's step 2 and 3: the close a request takes
 // on an approval attempt, or "" when none applies.
 func approvalClose(c query.RenewalCredentialRow, settings RenewalSettings, now int64) (status, rule, event string) {
+	rules := chainRulesOf(c, settings)
 	switch {
 	case c.RevokedAt.Valid:
 		return RenewalChainEnded, RenewalChainEnded, "authentication.renewal_cancelled"
@@ -227,13 +230,13 @@ func approvalClose(c query.RenewalCredentialRow, settings RenewalSettings, now i
 		return RenewalCancelled, RuleDisabled, "authentication.renewal_cancelled"
 	case c.SupersededAt.Valid:
 		return RenewalRefused, RuleSuperseded, "authentication.renewal_refused"
-	case !c.ExpiresAt.Valid || c.ExpiresAt.Int64+micro(RenewalGrace) <= now:
+	case !c.ExpiresAt.Valid || c.ExpiresAt.Int64+rules.window <= now:
 		return RenewalRefused, RuleSignInAgain, "authentication.renewal_refused"
 	case settings.blocked():
 		return RenewalRefused, RuleBlocked, "authentication.renewal_refused"
 	case c.Disabled:
 		return RenewalRefused, RuleIdentityDisabled, "authentication.renewal_refused"
-	case quoteAt(now, settings, c.ChainStartedAt.Int64) < now+micro(renewalMinQuote):
+	case rules.quote(now) < now+micro(renewalMinQuote):
 		return RenewalCapped, RuleChainCap, "authentication.renewal_capped"
 	}
 	return "", "", ""
@@ -293,7 +296,7 @@ func (s *Service) ApproveRenewal(ctx context.Context, requestID, identityID, ses
 				md = jsvalue.Object{{Key: "rule", Value: rule}}
 			}
 			if status == RenewalCapped {
-				md = jsvalue.Object{{Key: "chainEndsAt", Value: ISO(settings.chainCap(c.ChainStartedAt.Int64))}}
+				md = jsvalue.Object{{Key: "chainEndsAt", Value: ISO(chainRulesOf(c, settings).cap)}}
 			}
 			if err := closeRequest(ctx, tx, r, status, rule, event, identityID, &auditRequest, now, md); err != nil {
 				return err
@@ -307,8 +310,8 @@ func (s *Service) ApproveRenewal(ctx context.Context, requestID, identityID, ses
 		var evidence *Evidence
 		reason := refusalChallenge
 		if bound != nil && bound.CandidateHash.Valid && bound.CandidateHash.String == r.CandidateHash {
-			if !approvableQuote(bound.QuotedExpiresAt.Int64, bound.SettingsVersion.Int64, settings, c.ChainStartedAt.Int64, now) {
-				answer = quoteStale(quoteAt(now, settings, c.ChainStartedAt.Int64), settings.Version)
+			if !approvableQuote(bound.QuotedExpiresAt.Int64, bound.SettingsVersion.Int64, settings, chainRulesOf(c, settings), now) {
+				answer = quoteStale(chainRulesOf(c, settings).quote(now), settings.Version)
 				return nil
 			}
 			trusted, err := trustedPasskeyIDs(ctx, tx, identityID)

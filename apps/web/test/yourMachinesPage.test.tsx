@@ -79,6 +79,8 @@ const machine = (id: string, over: Partial<MyMachine> = {}): MyMachine => ({
   pickedUp: true,
   rule: null,
   askUntil: at(25 * hour),
+  remembered: false,
+  rememberRule: "remember-blocked",
   request: null,
   ...over,
 });
@@ -102,7 +104,7 @@ const requestPage = (over: Partial<RenewalPage> = {}, request: object = {}): Ren
     ...over,
   }) as RenewalPage;
 const WAITING = machine("thinkpad", { state: "waiting", sessionExpiresAt: at(-hour), request: REQUEST });
-const answer = (machines: MyMachine[], sessions: object[] = []) => vi.fn(async () => ({ machines, sessions }));
+const answer = (machines: MyMachine[], sessions: object[] = []) => vi.fn(async () => ({ machines, sessions, remembering: { allowed: true, periodSeconds: 90 * 86_400, sessionSeconds: 12 * 3600 } }));
 
 let root: ReactTestRenderer;
 let client: QueryClient;
@@ -118,6 +120,9 @@ beforeEach(() => {
     denyRenewal: vi.fn(async () => requestPage({}, { status: "denied" })),
     renameMyMachine: vi.fn(async () => undefined),
     revokeMyCredential: vi.fn(async () => undefined),
+    startRememberMyMachine: vi.fn(async () => ({ publicKey: { challenge: "r1" } })),
+    rememberMyMachine: vi.fn(async () => undefined),
+    forgetMyMachine: vi.fn(async () => undefined),
     disableMyCredentialRemoteRenewal: vi.fn(async () => undefined),
   };
 });
@@ -287,4 +292,43 @@ it("shows no list, and closes its questions, once a read fails", async () => {
   expect(fake.api.revokeMyCredential).not.toHaveBeenCalled();
   expect(text(one("machines-error"))).toContain("not allowed");
   for (const id of ["machines-list", "machines-waiting", "machines-empty"]) expect(byTestId(id)).toHaveLength(0);
+});
+
+it("remembers a machine with a passkey, and says what that means", async () => {
+  fake.api.listMyMachines = answer([machine("attic", { rememberRule: null }), machine("nas", { remembered: true }), machine("kiosk")]);
+  await mount();
+  expect(byTestId("machine-remembered-nas")).toHaveLength(1);
+  expect(byTestId("machine-remembered-attic")).toHaveLength(0);
+  // Where an admin has not allowed it, nothing is offered.
+  for (const id of ["machine-remember-it-kiosk", "machine-remember-kiosk", "machine-forget-kiosk"]) expect(byTestId(id)).toHaveLength(0);
+  await click("machine-remember-it-attic");
+  expect(text(one("remember-text"))).toBe("Even if it was off for a while, it can ask you for up to 90 days after it was last signed in. You still say yes every time.");
+  fake.startAuthentication.mockRejectedValueOnce(Object.assign(new Error("no"), { name: "NotAllowedError" }));
+  await click("remember-confirm");
+  expect(text(one("remember-error"))).toContain("Nothing changed.");
+  expect(fake.api.rememberMyMachine).not.toHaveBeenCalled();
+  await click("remember-confirm");
+  expect(fake.startAuthentication).toHaveBeenLastCalledWith({ optionsJSON: { challenge: "r1" } });
+  expect(fake.api.rememberMyMachine).toHaveBeenCalledWith("attic", { id: "cred" });
+  expect(byTestId("remember-machine")).toHaveLength(0);
+});
+
+it("says what an older machine needs before it can be remembered", async () => {
+  fake.api.listMyMachines = answer([machine("attic", { rememberRule: "one-key" })]);
+  await mount();
+  expect(byTestId("machine-remember-it-attic")).toHaveLength(0);
+  await click("machine-remember-attic");
+  expect(text(one("remember-older"))).toContain("varlatch session remote-renewal enable --server https://varlatch.test");
+  expect(byTestId("remember-confirm")).toHaveLength(0);
+});
+
+it("stops remembering after a question, without a passkey", async () => {
+  fake.api.listMyMachines = answer([machine("nas", { remembered: true })]);
+  await mount();
+  fake.confirm.mockResolvedValueOnce(false);
+  await click("machine-forget-nas");
+  expect(fake.api.forgetMyMachine).not.toHaveBeenCalled();
+  await click("machine-forget-nas");
+  expect(fake.api.forgetMyMachine).toHaveBeenCalledWith("nas");
+  expect(fake.startAuthentication).not.toHaveBeenCalled();
 });

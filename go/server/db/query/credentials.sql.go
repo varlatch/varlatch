@@ -320,10 +320,11 @@ func (q *Queries) InsertExerciseCredential(ctx context.Context, arg InsertExerci
 }
 
 const listCredentialsOfIdentity = `-- name: ListCredentialsOfIdentity :many
-SELECT id, kind, name, created_at, expires_at, revoked_at, max_uses, use_count, client,
-       chain_id, chain_started_at, renewed_from, activated_at, superseded_at, renewal_disabled_at
-FROM credentials WHERE identity_id = ?
-ORDER BY created_at DESC, id DESC
+SELECT c.id, c.kind, c.name, c.created_at, c.expires_at, c.revoked_at, c.max_uses, c.use_count, c.client,
+       c.chain_id, c.chain_started_at, c.renewed_from, c.activated_at, c.superseded_at, c.renewal_disabled_at, e.remembered_at
+FROM credentials c LEFT JOIN renewal_enrollments e ON e.chain_id = c.chain_id
+WHERE c.identity_id = ?
+ORDER BY c.created_at DESC, c.id DESC
 `
 
 type ListCredentialsOfIdentityRow struct {
@@ -342,6 +343,7 @@ type ListCredentialsOfIdentityRow struct {
 	ActivatedAt       sql.NullInt64
 	SupersededAt      sql.NullInt64
 	RenewalDisabledAt sql.NullInt64
+	RememberedAt      sql.NullInt64
 }
 
 func (q *Queries) ListCredentialsOfIdentity(ctx context.Context, identityID string) ([]ListCredentialsOfIdentityRow, error) {
@@ -369,6 +371,7 @@ func (q *Queries) ListCredentialsOfIdentity(ctx context.Context, identityID stri
 			&i.ActivatedAt,
 			&i.SupersededAt,
 			&i.RenewalDisabledAt,
+			&i.RememberedAt,
 		); err != nil {
 			return nil, err
 		}

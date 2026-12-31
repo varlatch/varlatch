@@ -139,6 +139,7 @@ func (r *RenewalRefusal) Unwrap() error { return r.Domain() }
 // the installation (Decision 2's rules up to the chain cap); nil when it
 // passes.
 func renewable(c query.RenewalCredentialRow, settings RenewalSettings, now int64) *RenewalRefusal {
+	rules := chainRulesOf(c, settings)
 	switch {
 	case c.Kind != KindCLI || !c.ExpiresAt.Valid || c.MaxUses.Valid || c.IdentityKind != "human":
 		return &RenewalRefusal{Rule: RuleNotRenewable}
@@ -152,15 +153,15 @@ func renewable(c query.RenewalCredentialRow, settings RenewalSettings, now int64
 		return &RenewalRefusal{Rule: RuleSignInAgain}
 	case c.SupersededAt.Valid:
 		return &RenewalRefusal{Rule: RuleSuperseded}
-	case c.ExpiresAt.Int64+micro(RenewalGrace) <= now:
+	case c.ExpiresAt.Int64+rules.window <= now:
 		return &RenewalRefusal{Rule: RuleSignInAgain}
 	case c.Disabled:
 		return &RenewalRefusal{Rule: RuleIdentityDisabled}
 	case settings.blocked():
 		return &RenewalRefusal{Rule: RuleBlocked}
 	}
-	if cap := settings.chainCap(c.ChainStartedAt.Int64); cap-now < micro(renewalChainMinLeft) {
-		return &RenewalRefusal{Rule: RuleChainCap, ChainEndsAt: cap}
+	if rules.cap != 0 && rules.cap-now < micro(renewalChainMinLeft) {
+		return &RenewalRefusal{Rule: RuleChainCap, ChainEndsAt: rules.cap}
 	}
 	return nil
 }
@@ -359,7 +360,7 @@ func (s *Service) CreateRenewal(ctx context.Context, call MachineCall, candidate
 				Details: jsvalue.Object{{Key: "reason", Value: "candidate-used"}}}
 		}
 		id := ids.New(ids.RenewalRequest)
-		estimate := quoteAt(now, settings, c.ChainStartedAt.Int64)
+		estimate := chainRulesOf(c, settings).quote(now)
 		var ua sql.NullString
 		if call.UserAgent != nil {
 			ua = sql.NullString{String: truncateUTF16(*call.UserAgent, 512), Valid: true}

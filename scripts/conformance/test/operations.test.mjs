@@ -255,7 +255,7 @@ test("expect/go-binary.json lacks every operation but the ones the Go server has
     "createRenewalEnrollment", "getRenewalEnrollmentStatus", "cancelRenewalEnrollment",
     "createRenewal", "getRenewalStatus", "cancelRenewal", "endRenewalChains",
     // ADR-0082: a person's machines, which only the Go server has.
-    "listMyMachines", "renameMyMachine",
+    "listMyMachines", "renameMyMachine", "startRememberMyMachine", "rememberMyMachine", "forgetMyMachine",
     "listMyRenewals", "getMyRenewal", "startRenewalApproval", "approveRenewal", "denyRenewal",
     "getMyRenewalEnrollment", "startRenewalEnrollmentConfirmation", "confirmRenewalEnrollment",
     "disableMyCredentialRemoteRenewal", "getRemoteRenewalSettings", "changeRemoteRenewalSettings",

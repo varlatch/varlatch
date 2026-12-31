@@ -284,7 +284,7 @@ describe("every close reason", () => {
     ["cancelled by the off switch", { status: "cancelled", rule: "disabled" }, {}, "Remote renewal was turned off for build-box."],
     ["capped, session live", { status: "capped", rule: "chain-cap" }, {}, `This machine's renewals end at ${formatDateTime(CAP)}. Its current session stays live until ${formatDateTime(SOURCE)}.`],
     ["capped, session expired", { status: "capped", rule: "chain-cap" }, { sourceExpiresAt: at(-minute) }, "Its session has expired. Sign in at the machine to continue."],
-    ["refused past the grace window", { status: "refused", rule: "sign-in-again" }, {}, "expired more than 24 hours ago"],
+    ["refused past the grace window", { status: "refused", rule: "sign-in-again" }, {}, "ended too long ago to be renewed"],
     ["refused, blocked", { status: "refused", rule: "blocked" }, {}, "blocked remote renewal on this installation"],
     ["refused, identity disabled", { status: "refused", rule: "identity-disabled" }, {}, "Your account is disabled."],
     ["chain ended", { status: "chain-ended" }, {}, "session was revoked, which ends its remote renewals"],

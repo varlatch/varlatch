@@ -14,21 +14,14 @@ import { machinesKey, remoteRenewalAvailable, renewalsKey } from "../renewal/ren
 import { NotificationUrlCard } from "../renewal/NotificationUrlCard";
 
 /**
- * How long after its expiry a chain member may still ask for renewal
- * (ADR-0074 Decision 2, the server's RenewalGrace); past it the server
- * refuses with sign-in-again.
- */
-const RENEWAL_GRACE_MS = 24 * 60 * 60_000;
-
-/**
  * Whether a CLI login's chain can still renew: a chain member neither
- * revoked nor replaced by its renewal, not expired longer than the grace
- * window. Turning remote renewal off is a separate check.
+ * revoked nor replaced by its renewal, not expired longer than the server
+ * says it may still ask. Turning remote renewal off is a separate check.
  */
 function chainCanRenew(c: OwnCredential, now: number): boolean {
   const rr = c.remoteRenewal;
   if (!rr || c.revokedAt || rr.supersededAt) return false;
-  return !c.expiresAt || new Date(c.expiresAt).getTime() + RENEWAL_GRACE_MS > now;
+  return !rr.openUntil || new Date(rr.openUntil).getTime() > now;
 }
 
 /**

@@ -7,6 +7,32 @@ fixes.
 
 ## Unreleased
 
+A computer you remember can ask your phone for a new session after a weekend or a
+holiday, so you no longer have to sign in there again. Going back to 0.74.0 stays
+possible.
+
+### Upgrading
+
+- **Database schema version 25, rollback-safe** (compatible from 18). It adds a
+  column to remote renewal's enrollments and three to its settings. After going
+  back, remembered computers have the ordinary limits.
+- **For API clients:** `chainEndsAt` in `GET /v1/me/credentials` and in a renewal
+  request is `null` for a remembered machine, which has no maximum age. Read the new
+  `openUntil` to know until when a machine can ask.
+
+### Added
+
+- **Remember a computer.** It can ask for more time for up to 90 days after it was
+  last signed in, instead of 24 hours, and one approval gives it 12 hours. You still
+  approve every time with your passkey. Tick **Remember this computer** when you turn
+  remote renewal on, or choose **Remember it** under **Account → My computers**.
+  **Blocked until an Installation Admin allows it** under **Server → Phone
+  approvals**. See
+  [Remember a computer](docs/renew-from-your-phone.md#remember-a-computer).
+- **The CLI says what to do when your session has ended.** On a machine with remote
+  renewal, the error is followed by the one command that helps: ask your phone, or
+  sign in again. `varlatch status --json` has the answer as `canAsk`.
+
 ## 0.74.0 (2026-12-31)
 
 People can change a value from the app that uses it, in a small window of

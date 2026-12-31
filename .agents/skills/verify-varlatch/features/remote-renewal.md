@@ -90,7 +90,7 @@ Preconditions:
   `rr-person-only`). `HTTP 403`, message names the person signed in to the
   dashboard.
 - **Settings.** `$V api rr-settings-get GET /installation/remote-renewal`:
-  `{"mode":"allowed","lengthSeconds":7200,"chainMaxAgeSeconds":604800,"version":1}`.
+  `{"mode":"allowed","lengthSeconds":7200,"chainMaxAgeSeconds":604800,"remembered":"blocked","rememberedPeriodSeconds":7776000,"rememberedSessionSeconds":43200,"version":1}`.
   `$V api rr-settings-put PUT /installation/remote-renewal '{"mode":"blocked","lengthSeconds":3600,"chainMaxAgeSeconds":604800,"expectedVersion":1}'`:
   200, `version` 2. The same body again (label `rr-settings-stale`): 409
   `VERSION_CONFLICT`, `details.currentVersion` 2. `lengthSeconds` 1799

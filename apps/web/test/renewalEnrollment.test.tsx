@@ -51,6 +51,9 @@ const enrollmentPage = (status: RenewalEnrollmentPage["enrollment"]["status"] = 
   email: "ada@example.test",
   chainMaxAgeSeconds: 7 * 86_400,
   blocked: false,
+  canRemember: false,
+  remembered: false,
+  rememberedPeriodSeconds: 90 * 86_400,
   ...over,
 });
 
@@ -106,9 +109,9 @@ it("confirms with a trusted passkey", async () => {
   await mount();
   fake.api.getMyRenewalEnrollment = vi.fn(async () => enrollmentPage("confirmed"));
   await click("enrollment-confirm");
-  expect(fake.api.startRenewalEnrollmentConfirmation).toHaveBeenCalledWith("ren_1");
+  expect(fake.api.startRenewalEnrollmentConfirmation).toHaveBeenCalledWith("ren_1", false);
   expect(fake.startAuthentication).toHaveBeenCalledWith({ optionsJSON: { challenge: "e1", userVerification: "required" } });
-  expect(fake.api.confirmRenewalEnrollment).toHaveBeenCalledWith("ren_1", { id: "cred", response: {} }, "build-box");
+  expect(fake.api.confirmRenewalEnrollment).toHaveBeenCalledWith("ren_1", { id: "cred", response: {} }, "build-box", false);
   expect(one("enrollment-page").props["data-status"]).toBe("confirmed");
   expect(text(one("enrollment-done"))).toContain("build-box can ask you for more time from your phone, for up to 7 days");
 });
@@ -168,7 +171,23 @@ it("suggests a free name, takes the person's, and keeps the page when it is take
     throw new VarlatchApiError(422, { code: "VALIDATION_FAILED", message: "name: taken", requestId: "r", details: { reason: "name-taken" } });
   });
   await click("enrollment-confirm");
-  expect(fake.api.confirmRenewalEnrollment).toHaveBeenCalledWith("ren_1", expect.anything(), "attic");
+  expect(fake.api.confirmRenewalEnrollment).toHaveBeenCalledWith("ren_1", expect.anything(), "attic", false);
   expect(text(root.root)).toContain("Another machine of yours has this name. Choose a different one. Nothing was confirmed.");
   expect(one("enrollment-name").props.value).toBe("attic");
+});
+
+it("offers to remember the computer only where allowed, never ticked", async () => {
+  await mount();
+  expect(byTestId("enrollment-remember")).toHaveLength(0);
+  await act(async () => root.unmount());
+  fake.api.getMyRenewalEnrollment = vi.fn(async () => enrollmentPage("pending", { canRemember: true }));
+  await mount();
+  expect(one("enrollment-remember").props.checked).toBe(false);
+  await act(async () => one("enrollment-remember").props.onChange({ target: { checked: true } }));
+  expect(text(one("enrollment-sentence"))).toContain("for up to 90 days.");
+  fake.api.getMyRenewalEnrollment = vi.fn(async () => enrollmentPage("confirmed", { canRemember: true, remembered: true }));
+  await click("enrollment-confirm");
+  expect(fake.api.startRenewalEnrollmentConfirmation).toHaveBeenCalledWith("ren_1", true);
+  expect(fake.api.confirmRenewalEnrollment).toHaveBeenCalledWith("ren_1", { id: "cred", response: {} }, "build-box", true);
+  expect(text(one("enrollment-done"))).toContain("It is remembered: it can ask for up to 90 days");
 });

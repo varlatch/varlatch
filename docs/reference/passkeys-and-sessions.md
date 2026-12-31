@@ -143,6 +143,12 @@ otherwise), a waiting request and its page, the last outcome and whether an
 earlier chain is still being ended. Without it, nothing is enrolled or pending.
 It never contacts a server.
 
+From **0.75.0**, when the server refuses an enrolled machine's stored session,
+the command asks the server whether the machine can still ask for a new one, and
+says after the error which command helps: `varlatch session renew --remote
+--wait`, or `varlatch login`. `status --json` keeps that answer as `canAsk`, with
+`canAskCheckedAt`.
+
 `varlatch session remote-renewal disable` stops new requests for this
 machine's session (while the stored session is still valid; for an expired
 session still in its 24-hour grace window, use **Stop it asking** in
@@ -178,6 +184,14 @@ dashboard's Sessions list shows, for each CLI login, whether remote
 renewal is on and (from **0.59.0**), while its chain can still be renewed,
 when the chain ends (`GET /v1/me/credentials` gives it as
 `remoteRenewal.chainEndsAt`).
+
+From **0.75.0**, a person can have a machine
+[remembered](../renew-from-your-phone.md#remember-a-computer), if an
+Installation Admin allows it (blocked by default). Its chain has no maximum age
+(`chainEndsAt` is `null`), it can ask for up to 90 days after its session ended
+instead of 24 hours, and each approved session lasts 12 hours. `openUntil` says
+until when a machine can ask. Remembering takes a trusted passkey, and so does
+every approval.
 
 ## Protecting the stored sign-in on a Mac
 

@@ -15,6 +15,10 @@ const MIN_LENGTH_MINUTES = 30;
 const MAX_LENGTH_MINUTES = 24 * 60;
 const MIN_AGE_DAYS = 1;
 const MAX_AGE_DAYS = 30;
+const MIN_PERIOD_DAYS = 7;
+const MAX_PERIOD_DAYS = 365;
+const MIN_SESSION_HOURS = 0.5;
+const MAX_SESSION_HOURS = 24;
 
 /** Whole numbers stay whole; anything else keeps two decimals. */
 const show = (n: number) => String(Number.isInteger(n) ? n : Math.round(n * 100) / 100);
@@ -30,6 +34,19 @@ export function parseRemoteRenewalForm(lengthMinutes: string, maxAgeDays: string
     return "The chain's maximum age is 1 to 30 days.";
   }
   return { lengthSeconds: Math.round(minutes * 60), chainMaxAgeSeconds: Math.round(days * 86_400) };
+}
+
+/** The remembered computers' fields (ADR-0082 Decision 3), checked the same way. */
+export function parseRememberedForm(periodDays: string, sessionHours: string): { rememberedPeriodSeconds: number; rememberedSessionSeconds: number } | string {
+  const days = Number(periodDays);
+  const hours = Number(sessionHours);
+  if (!periodDays.trim() || !Number.isFinite(days) || days < MIN_PERIOD_DAYS || days > MAX_PERIOD_DAYS) {
+    return "A remembered computer can ask for 7 to 365 days.";
+  }
+  if (!sessionHours.trim() || !Number.isFinite(hours) || hours < MIN_SESSION_HOURS || hours > MAX_SESSION_HOURS) {
+    return "One approval gives a remembered computer 0.5 to 24 hours.";
+  }
+  return { rememberedPeriodSeconds: Math.round(days * 86_400), rememberedSessionSeconds: Math.round(hours * 3600) };
 }
 
 /**
@@ -48,6 +65,9 @@ export function RemoteRenewalTab({ admin, checking }: { admin: boolean; checking
   const [mode, setMode] = useState<RemoteRenewalSettings["mode"]>("allowed");
   const [length, setLength] = useState("");
   const [maxAge, setMaxAge] = useState("");
+  const [remembered, setRemembered] = useState<RemoteRenewalSettings["remembered"]>("blocked");
+  const [period, setPeriod] = useState("");
+  const [session, setSession] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const data = settings.data;
@@ -56,6 +76,9 @@ export function RemoteRenewalTab({ admin, checking }: { admin: boolean; checking
     setMode(data.mode);
     setLength(show(data.lengthSeconds / 60));
     setMaxAge(show(data.chainMaxAgeSeconds / 86_400));
+    setRemembered(data.remembered);
+    setPeriod(show(data.rememberedPeriodSeconds / 86_400));
+    setSession(show(data.rememberedSessionSeconds / 3600));
   }, [data]);
 
   if (checking || settings.isLoading) return <Skeleton className="h-48" />;
@@ -68,8 +91,14 @@ export function RemoteRenewalTab({ admin, checking }: { admin: boolean; checking
   }
 
   const parsed = parseRemoteRenewalForm(length, maxAge);
+  // Off hides the two numbers, so they stay as they are.
+  const longer: string | Partial<RemoteRenewalSettings> = remembered === "allowed" ? parseRememberedForm(period, session) : {};
   const dirty =
-    typeof parsed === "string" || mode !== data.mode || parsed.lengthSeconds !== data.lengthSeconds || parsed.chainMaxAgeSeconds !== data.chainMaxAgeSeconds;
+    typeof parsed === "string" ||
+    typeof longer === "string" ||
+    remembered !== data.remembered ||
+    (longer.rememberedPeriodSeconds ?? data.rememberedPeriodSeconds) !== data.rememberedPeriodSeconds ||
+    (longer.rememberedSessionSeconds ?? data.rememberedSessionSeconds) !== data.rememberedSessionSeconds || mode !== data.mode || parsed.lengthSeconds !== data.lengthSeconds || parsed.chainMaxAgeSeconds !== data.chainMaxAgeSeconds;
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,10 +106,14 @@ export function RemoteRenewalTab({ admin, checking }: { admin: boolean; checking
       setError(parsed);
       return;
     }
+    if (typeof longer === "string") {
+      setError(longer);
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      const after = await api.changeRemoteRenewalSettings({ mode, ...parsed, expectedVersion: data.version });
+      const after = await api.changeRemoteRenewalSettings({ mode, ...parsed, remembered, ...longer, expectedVersion: data.version });
       qc.setQueryData(remoteRenewalSettingsKey, after);
       toast.success("Saved", { description: "It counts for approvals from now on." });
     } catch (err) {
@@ -143,6 +176,57 @@ export function RemoteRenewalTab({ admin, checking }: { admin: boolean; checking
             data-testid="remote-renewal-max-age"
           />
         </Field>
+        {mode === "allowed" && (
+          <Field
+            label="May people remember their computers?"
+            hint={
+              remembered === "allowed"
+                ? "Someone can choose this for a computer of theirs. After a weekend or a holiday it can still ask, and they still approve every time."
+                : "After a day signed out, or when the days above are over, someone signs in at the computer again."
+            }
+          >
+            <Segmented
+              aria-label="May people remember their computers?"
+              value={remembered}
+              onChange={setRemembered}
+              options={[
+                { value: "allowed", label: "Allowed", "data-testid": "remembered-allowed" },
+                { value: "blocked", label: "Blocked", "data-testid": "remembered-blocked" },
+              ]}
+            />
+          </Field>
+        )}
+        {mode === "allowed" && remembered === "allowed" && (
+          <div className="space-y-5 border-l-2 border-bd pl-4">
+            <Field label="A remembered computer can ask for (days)" htmlFor="remembered-period" hint="7 to 365, counted from when it was last signed in.">
+              <Input
+                id="remembered-period"
+                type="number"
+                inputMode="numeric"
+                min={MIN_PERIOD_DAYS}
+                max={MAX_PERIOD_DAYS}
+                value={period}
+                onChange={(e) => setPeriod(e.target.value)}
+                className="w-32"
+                data-testid="remembered-period"
+              />
+            </Field>
+            <Field label="One approval gives it (hours)" htmlFor="remembered-session" hint="0.5 to 24.">
+              <Input
+                id="remembered-session"
+                type="number"
+                inputMode="decimal"
+                step="any"
+                min={MIN_SESSION_HOURS}
+                max={MAX_SESSION_HOURS}
+                value={session}
+                onChange={(e) => setSession(e.target.value)}
+                className="w-32"
+                data-testid="remembered-session"
+              />
+            </Field>
+          </div>
+        )}
         {error && (
           <p className="text-[13px] text-deny" role="alert" data-testid="remote-renewal-save-error">
             {error}

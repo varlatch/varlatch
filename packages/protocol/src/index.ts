@@ -105,6 +105,7 @@ export type OwnPasskey = components["schemas"]["OwnPasskey"];
 export type PasskeyConfirmationOptions = components["schemas"]["PasskeyConfirmationOptions"];
 /** Remote renewal (ADR-0074): what the dashboard reads and shows. */
 export type MyMachine = components["schemas"]["MyMachine"];
+export type MyMachineRemembering = components["schemas"]["MyMachineRemembering"];
 export type MyMachineSession = components["schemas"]["MyMachineSession"];
 export type PendingRenewal = components["schemas"]["PendingRenewal"];
 export type RenewalState = components["schemas"]["RenewalState"];

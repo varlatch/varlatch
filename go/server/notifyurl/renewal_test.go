@@ -67,11 +67,11 @@ func (k *kit) enrollMachine() *renewingMachine {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o, err := k.auth.EnrollmentChallenge(k.ctx, en.ID, k.identity, k.session)
+	o, err := k.auth.EnrollmentChallenge(k.ctx, en.ID, k.identity, k.session, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := k.auth.ConfirmEnrollment(k.ctx, en.ID, k.identity, k.session, k.passkey.Assert(t, o, origin), nil, "req_confirm"); err != nil {
+	if _, err := k.auth.ConfirmEnrollment(k.ctx, en.ID, k.identity, k.session, k.passkey.Assert(t, o, origin), nil, false, "req_confirm"); err != nil {
 		t.Fatal(err)
 	}
 	return m

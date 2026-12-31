@@ -3173,6 +3173,24 @@ func (e RemoteRenewalSettingsMode) Valid() bool {
 	}
 }
 
+// Defines values for RemoteRenewalSettingsRemembered.
+const (
+	RemoteRenewalSettingsRememberedAllowed RemoteRenewalSettingsRemembered = "allowed"
+	RemoteRenewalSettingsRememberedBlocked RemoteRenewalSettingsRemembered = "blocked"
+)
+
+// Valid indicates whether the value is a known member of the RemoteRenewalSettingsRemembered enum.
+func (e RemoteRenewalSettingsRemembered) Valid() bool {
+	switch e {
+	case RemoteRenewalSettingsRememberedAllowed:
+		return true
+	case RemoteRenewalSettingsRememberedBlocked:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RenewalEnrollmentStatus.
 const (
 	RenewalEnrollmentStatusCancelled RenewalEnrollmentStatus = "cancelled"
@@ -4457,6 +4475,24 @@ func (e ChangeRemoteRenewalSettingsJSONBodyMode) Valid() bool {
 	case ChangeRemoteRenewalSettingsJSONBodyModeAllowed:
 		return true
 	case ChangeRemoteRenewalSettingsJSONBodyModeBlocked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ChangeRemoteRenewalSettingsJSONBodyRemembered.
+const (
+	ChangeRemoteRenewalSettingsJSONBodyRememberedAllowed ChangeRemoteRenewalSettingsJSONBodyRemembered = "allowed"
+	ChangeRemoteRenewalSettingsJSONBodyRememberedBlocked ChangeRemoteRenewalSettingsJSONBodyRemembered = "blocked"
+)
+
+// Valid indicates whether the value is a known member of the ChangeRemoteRenewalSettingsJSONBodyRemembered enum.
+func (e ChangeRemoteRenewalSettingsJSONBodyRemembered) Valid() bool {
+	switch e {
+	case ChangeRemoteRenewalSettingsJSONBodyRememberedAllowed:
+		return true
+	case ChangeRemoteRenewalSettingsJSONBodyRememberedBlocked:
 		return true
 	default:
 		return false
@@ -7110,8 +7146,14 @@ type MyMachine struct {
 	Named bool `json:"named"`
 
 	// PickedUp False for an approved session the machine has not used yet.
-	PickedUp bool                              `json:"pickedUp"`
-	Request  nullable.Nullable[PendingRenewal] `json:"request"`
+	PickedUp bool `json:"pickedUp"`
+
+	// RememberRule Why it cannot be remembered now: remember-blocked, one-key (its older enrollment has one machine key; sign in there and enroll again) or one of createRenewal's rules; null when it can.
+	RememberRule nullable.Nullable[string] `json:"rememberRule"`
+
+	// Remembered Its person remembered it (ADR-0082 Decision 2); it counts while the installation allows it.
+	Remembered bool                              `json:"remembered"`
+	Request    nullable.Nullable[PendingRenewal] `json:"request"`
 
 	// Rule Why it cannot ask, one of createRenewal's rules; null when it can.
 	Rule nullable.Nullable[string] `json:"rule"`
@@ -7128,6 +7170,17 @@ type MyMachine struct {
 
 // MyMachineState waiting: a request waits for the caller. signed-in: its session is valid. can-ask: its session ended and it may ask for a new one. sign-in: only a sign-in at the machine helps.
 type MyMachineState string
+
+// MyMachineRemembering What remembering a machine gives on this installation (ADR-0082 Decision 3).
+type MyMachineRemembering struct {
+	Allowed bool `json:"allowed"`
+
+	// PeriodSeconds How long after its session ended a remembered machine can ask.
+	PeriodSeconds int `json:"periodSeconds"`
+
+	// SessionSeconds How long a remembered machine's renewed session lasts.
+	SessionSeconds int `json:"sessionSeconds"`
+}
 
 // MyMachineSession A valid CLI session of the caller without remote renewal.
 type MyMachineSession struct {
@@ -7570,10 +7623,13 @@ type OwnCredential struct {
 	RemoteRenewal *struct {
 		ActivatedAt nullable.Nullable[time.Time] `json:"activatedAt"`
 
-		// ChainEndsAt The chain's start plus the installation's current chain maximum age: no renewal of this chain lasts past it. It moves when an Installation Admin changes the maximum age. Null only for a chain without a recorded start.
-		ChainEndsAt  nullable.Nullable[time.Time] `json:"chainEndsAt"`
-		ChainId      string                       `json:"chainId"`
-		DisabledAt   nullable.Nullable[time.Time] `json:"disabledAt"`
+		// ChainEndsAt The chain's start plus the installation's current chain maximum age: no renewal of this chain lasts past it. It moves when an Installation Admin changes the maximum age. Null for a chain without a recorded start and for a remembered machine (ADR-0082), which has none.
+		ChainEndsAt nullable.Nullable[time.Time] `json:"chainEndsAt"`
+		ChainId     string                       `json:"chainId"`
+		DisabledAt  nullable.Nullable[time.Time] `json:"disabledAt"`
+
+		// OpenUntil Until when this credential can ask for its renewal, unless revoked, renewed or turned off.
+		OpenUntil    nullable.Nullable[time.Time] `json:"openUntil"`
 		RenewedFrom  nullable.Nullable[string]    `json:"renewedFrom"`
 		SupersededAt nullable.Nullable[time.Time] `json:"supersededAt"`
 	} `json:"remoteRenewal,omitempty"`
@@ -7860,11 +7916,19 @@ type RemoteRenewalSettings struct {
 	ChainMaxAgeSeconds int                       `json:"chainMaxAgeSeconds"`
 	LengthSeconds      int                       `json:"lengthSeconds"`
 	Mode               RemoteRenewalSettingsMode `json:"mode"`
-	Version            int                       `json:"version"`
+
+	// Remembered Whether people may remember their machines (ADR-0082 Decision 3).
+	Remembered               RemoteRenewalSettingsRemembered `json:"remembered"`
+	RememberedPeriodSeconds  int                             `json:"rememberedPeriodSeconds"`
+	RememberedSessionSeconds int                             `json:"rememberedSessionSeconds"`
+	Version                  int                             `json:"version"`
 }
 
 // RemoteRenewalSettingsMode defines model for RemoteRenewalSettings.Mode.
 type RemoteRenewalSettingsMode string
+
+// RemoteRenewalSettingsRemembered Whether people may remember their machines (ADR-0082 Decision 3).
+type RemoteRenewalSettingsRemembered string
 
 // RenewalEnrollment A machine's enrollment for remote renewal (ADR-0074 Decision 1). status unknown (only from getRenewalEnrollmentStatus) has no other member but status.
 type RenewalEnrollment struct {
@@ -7891,7 +7955,10 @@ type RenewalEnrollmentStatus string
 // RenewalEnrollmentPage defines model for RenewalEnrollmentPage.
 type RenewalEnrollmentPage struct {
 	// Blocked The installation blocks remote renewal.
-	Blocked            bool                      `json:"blocked"`
+	Blocked bool `json:"blocked"`
+
+	// CanRemember Confirming can also remember the machine (ADR-0082 Decision 2).
+	CanRemember        bool                      `json:"canRemember"`
 	ChainMaxAgeSeconds int                       `json:"chainMaxAgeSeconds"`
 	Client             nullable.Nullable[string] `json:"client"`
 	Email              nullable.Nullable[string] `json:"email"`
@@ -7905,6 +7972,12 @@ type RenewalEnrollmentPage struct {
 	// NameTaken Another machine of the caller holds that name.
 	NameTaken bool `json:"nameTaken"`
 
+	// Remembered The machine is remembered.
+	Remembered bool `json:"remembered"`
+
+	// RememberedPeriodSeconds How long after its session ended a remembered machine can ask.
+	RememberedPeriodSeconds int `json:"rememberedPeriodSeconds"`
+
 	// SuggestedName machine, with a number when another machine holds it.
 	SuggestedName string `json:"suggestedName"`
 }
@@ -7915,14 +7988,16 @@ type RenewalOperationId = string
 // RenewalPage What a renewal request's page shows (ADR-0074 Decision 3).
 type RenewalPage struct {
 	// Capped The quote is under 10 minutes away because of the chain cap; approving closes it as capped.
-	Capped       bool                      `json:"capped"`
-	ChainEndsAt  time.Time                 `json:"chainEndsAt"`
-	Client       nullable.Nullable[string] `json:"client"`
-	DashboardUrl nullable.Nullable[string] `json:"dashboardUrl"`
-	Email        nullable.Nullable[string] `json:"email"`
-	Machine      string                    `json:"machine"`
+	Capped bool `json:"capped"`
 
-	// QuotedExpiresAt min(now + renewal length, chain cap), rounded down to the minute; what approving gives.
+	// ChainEndsAt The chain's maximum age; null for a remembered machine.
+	ChainEndsAt  nullable.Nullable[time.Time] `json:"chainEndsAt"`
+	Client       nullable.Nullable[string]    `json:"client"`
+	DashboardUrl nullable.Nullable[string]    `json:"dashboardUrl"`
+	Email        nullable.Nullable[string]    `json:"email"`
+	Machine      string                       `json:"machine"`
+
+	// QuotedExpiresAt now + the session length, at most the chain cap, rounded down to the minute; what approving gives.
 	QuotedExpiresAt time.Time `json:"quotedExpiresAt"`
 
 	// Request A renewal request's state as the machine reads it (ADR-0074 Decision 2). Tokens, proofs and candidate hashes never appear.
@@ -9112,10 +9187,18 @@ type ChangeRemoteRenewalSettingsJSONBody struct {
 	ExpectedVersion    *int                                    `json:"expectedVersion,omitempty"`
 	LengthSeconds      int                                     `json:"lengthSeconds"`
 	Mode               ChangeRemoteRenewalSettingsJSONBodyMode `json:"mode"`
+
+	// Remembered Whether people may remember their machines. Left as it is when absent, like the next two.
+	Remembered               *ChangeRemoteRenewalSettingsJSONBodyRemembered `json:"remembered,omitempty"`
+	RememberedPeriodSeconds  *int                                           `json:"rememberedPeriodSeconds,omitempty"`
+	RememberedSessionSeconds *int                                           `json:"rememberedSessionSeconds,omitempty"`
 }
 
 // ChangeRemoteRenewalSettingsJSONBodyMode defines parameters for ChangeRemoteRenewalSettings.
 type ChangeRemoteRenewalSettingsJSONBodyMode string
+
+// ChangeRemoteRenewalSettingsJSONBodyRemembered defines parameters for ChangeRemoteRenewalSettings.
+type ChangeRemoteRenewalSettingsJSONBodyRemembered string
 
 // RequestInstallationUpgradePlanJSONBody defines parameters for RequestInstallationUpgradePlan.
 type RequestInstallationUpgradePlanJSONBody struct {
@@ -9203,6 +9286,12 @@ type RenameMyMachineJSONBody struct {
 	Name string `json:"name"`
 }
 
+// RememberMyMachineJSONBody defines parameters for RememberMyMachine.
+type RememberMyMachineJSONBody struct {
+	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
+	Assertion map[string]interface{} `json:"assertion"`
+}
+
 // SetMyNotificationUrlJSONBody defines parameters for SetMyNotificationUrl.
 type SetMyNotificationUrlJSONBody struct {
 	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
@@ -9243,6 +9332,15 @@ type ConfirmRenewalEnrollmentJSONBody struct {
 
 	// Name What to call the machine; without it, the page's suggestedName. One another machine of the caller holds is VALIDATION_FAILED with details.reason name-taken, and nothing is confirmed.
 	Name *string `json:"name,omitempty"`
+
+	// Remember Also remember the machine; the challenge must have been issued with the same choice.
+	Remember *bool `json:"remember,omitempty"`
+}
+
+// StartRenewalEnrollmentConfirmationParams defines parameters for StartRenewalEnrollmentConfirmation.
+type StartRenewalEnrollmentConfirmationParams struct {
+	// Remember Whether confirming also remembers the machine (ADR-0082 Decision 2); refused as startRememberMyMachine is.
+	Remember *bool `form:"remember,omitempty" json:"remember,omitempty"`
 }
 
 // ApproveRenewalJSONBody defines parameters for ApproveRenewal.
@@ -10434,6 +10532,9 @@ type ExchangeCliCredentialJSONRequestBody ExchangeCliCredentialJSONBody
 
 // RenameMyMachineJSONRequestBody defines body for RenameMyMachine for application/json ContentType.
 type RenameMyMachineJSONRequestBody RenameMyMachineJSONBody
+
+// RememberMyMachineJSONRequestBody defines body for RememberMyMachine for application/json ContentType.
+type RememberMyMachineJSONRequestBody RememberMyMachineJSONBody
 
 // SetMyNotificationUrlJSONRequestBody defines body for SetMyNotificationUrl for application/json ContentType.
 type SetMyNotificationUrlJSONRequestBody SetMyNotificationUrlJSONBody
@@ -11643,6 +11744,15 @@ type ServerInterface interface {
 	// RenameMyMachine Rename one of the caller's machines
 	// (PATCH /me/machines/{machine})
 	RenameMyMachine(w http.ResponseWriter, r *http.Request, machine string)
+	// ForgetMyMachine Stop remembering one of the caller's machines
+	// (DELETE /me/machines/{machine}/remember)
+	ForgetMyMachine(w http.ResponseWriter, r *http.Request, machine string)
+	// RememberMyMachine Remember one of the caller's machines
+	// (POST /me/machines/{machine}/remember)
+	RememberMyMachine(w http.ResponseWriter, r *http.Request, machine string)
+	// StartRememberMyMachine Start remembering one of the caller's machines with a trusted passkey
+	// (POST /me/machines/{machine}/remember/options)
+	StartRememberMyMachine(w http.ResponseWriter, r *http.Request, machine string)
 	// ClearMyNotificationUrl Clear the caller's notification URL (capability account.notification-url); no passkey is needed. Alerts queued for it are dropped. identity.notification_url_cleared is recorded with the previous host when there was a URL; clearing none is not an error. Requires a human's dashboard session bearer.
 	// (DELETE /me/notification-url)
 	ClearMyNotificationUrl(w http.ResponseWriter, r *http.Request)
@@ -11681,7 +11791,7 @@ type ServerInterface interface {
 	ConfirmRenewalEnrollment(w http.ResponseWriter, r *http.Request, enrollment string)
 	// StartRenewalEnrollmentConfirmation Start confirming a machine enrollment with a trusted passkey
 	// (POST /me/renewal-enrollments/{enrollment}/options)
-	StartRenewalEnrollmentConfirmation(w http.ResponseWriter, r *http.Request, enrollment string)
+	StartRenewalEnrollmentConfirmation(w http.ResponseWriter, r *http.Request, enrollment string, params StartRenewalEnrollmentConfirmationParams)
 	// ListMyRenewals The caller's pending remote renewal requests
 	// (GET /me/renewals)
 	ListMyRenewals(w http.ResponseWriter, r *http.Request)
@@ -13478,6 +13588,84 @@ func (siw *ServerInterfaceWrapper) RenameMyMachine(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// ForgetMyMachine operation middleware
+func (siw *ServerInterfaceWrapper) ForgetMyMachine(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ForgetMyMachine(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RememberMyMachine operation middleware
+func (siw *ServerInterfaceWrapper) RememberMyMachine(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RememberMyMachine(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartRememberMyMachine operation middleware
+func (siw *ServerInterfaceWrapper) StartRememberMyMachine(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "machine" -------------
+	var machine string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "machine", r.PathValue("machine"), &machine, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "machine", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartRememberMyMachine(w, r, machine)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ClearMyNotificationUrl operation middleware
 func (siw *ServerInterfaceWrapper) ClearMyNotificationUrl(w http.ResponseWriter, r *http.Request) {
 
@@ -13745,8 +13933,24 @@ func (siw *ServerInterfaceWrapper) StartRenewalEnrollmentConfirmation(w http.Res
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StartRenewalEnrollmentConfirmationParams
+
+	// ------------- Optional query parameter "remember" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "remember", r.URL.Query(), &params.Remember, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "remember"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "remember", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.StartRenewalEnrollmentConfirmation(w, r, enrollment)
+		siw.Handler.StartRenewalEnrollmentConfirmation(w, r, enrollment, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -21922,6 +22126,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/approvals/{approval}/cancel", wrapper.CancelApproval)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/machines", wrapper.ListMyMachines)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/me/machines/{machine}", wrapper.RenameMyMachine)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/machines/{machine}/remember/options", wrapper.StartRememberMyMachine)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/me/machines/{machine}/remember", wrapper.ForgetMyMachine)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/machines/{machine}/remember", wrapper.RememberMyMachine)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/renewals", wrapper.ListMyRenewals)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/renewals/{renewal}", wrapper.GetMyRenewal)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/renewals/{renewal}/options", wrapper.StartRenewalApproval)
@@ -24674,8 +24881,11 @@ type ListMyMachinesResponseObject interface {
 }
 
 type ListMyMachines200JSONResponse struct {
-	Machines []MyMachine        `json:"machines"`
-	Sessions []MyMachineSession `json:"sessions"`
+	Machines []MyMachine `json:"machines"`
+
+	// Remembering What remembering a machine gives on this installation (ADR-0082 Decision 3).
+	Remembering MyMachineRemembering `json:"remembering"`
+	Sessions    []MyMachineSession   `json:"sessions"`
 }
 
 func (response ListMyMachines200JSONResponse) VisitListMyMachinesResponse(w http.ResponseWriter) error {
@@ -24764,6 +24974,163 @@ type RenameMyMachinedefaultJSONResponse struct {
 }
 
 func (response RenameMyMachinedefaultJSONResponse) VisitRenameMyMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ForgetMyMachineRequestObject struct {
+	Machine string `json:"machine"`
+}
+
+type ForgetMyMachineResponseObject interface {
+	VisitForgetMyMachineResponse(w http.ResponseWriter) error
+}
+
+type ForgetMyMachine204Response struct {
+}
+
+func (response ForgetMyMachine204Response) VisitForgetMyMachineResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ForgetMyMachine429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response ForgetMyMachine429JSONResponse) VisitForgetMyMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ForgetMyMachinedefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response ForgetMyMachinedefaultJSONResponse) VisitForgetMyMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RememberMyMachineRequestObject struct {
+	Machine string `json:"machine"`
+	Body    *RememberMyMachineJSONRequestBody
+}
+
+type RememberMyMachineResponseObject interface {
+	VisitRememberMyMachineResponse(w http.ResponseWriter) error
+}
+
+type RememberMyMachine204Response struct {
+}
+
+func (response RememberMyMachine204Response) VisitRememberMyMachineResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RememberMyMachine429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response RememberMyMachine429JSONResponse) VisitRememberMyMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RememberMyMachinedefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response RememberMyMachinedefaultJSONResponse) VisitRememberMyMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartRememberMyMachineRequestObject struct {
+	Machine string `json:"machine"`
+}
+
+type StartRememberMyMachineResponseObject interface {
+	VisitStartRememberMyMachineResponse(w http.ResponseWriter) error
+}
+
+type StartRememberMyMachine200JSONResponse ApprovalOptions
+
+func (response StartRememberMyMachine200JSONResponse) VisitStartRememberMyMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartRememberMyMachine429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response StartRememberMyMachine429JSONResponse) VisitStartRememberMyMachineResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartRememberMyMachinedefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response StartRememberMyMachinedefaultJSONResponse) VisitStartRememberMyMachineResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -25455,6 +25822,7 @@ func (response ConfirmRenewalEnrollmentdefaultJSONResponse) VisitConfirmRenewalE
 
 type StartRenewalEnrollmentConfirmationRequestObject struct {
 	Enrollment string `json:"enrollment"`
+	Params     StartRenewalEnrollmentConfirmationParams
 }
 
 type StartRenewalEnrollmentConfirmationResponseObject interface {
@@ -36411,6 +36779,15 @@ type StrictServerInterface interface {
 	// RenameMyMachine Rename one of the caller's machines
 	// (PATCH /me/machines/{machine})
 	RenameMyMachine(ctx context.Context, request RenameMyMachineRequestObject) (RenameMyMachineResponseObject, error)
+	// ForgetMyMachine Stop remembering one of the caller's machines
+	// (DELETE /me/machines/{machine}/remember)
+	ForgetMyMachine(ctx context.Context, request ForgetMyMachineRequestObject) (ForgetMyMachineResponseObject, error)
+	// RememberMyMachine Remember one of the caller's machines
+	// (POST /me/machines/{machine}/remember)
+	RememberMyMachine(ctx context.Context, request RememberMyMachineRequestObject) (RememberMyMachineResponseObject, error)
+	// StartRememberMyMachine Start remembering one of the caller's machines with a trusted passkey
+	// (POST /me/machines/{machine}/remember/options)
+	StartRememberMyMachine(ctx context.Context, request StartRememberMyMachineRequestObject) (StartRememberMyMachineResponseObject, error)
 	// ClearMyNotificationUrl Clear the caller's notification URL (capability account.notification-url); no passkey is needed. Alerts queued for it are dropped. identity.notification_url_cleared is recorded with the previous host when there was a URL; clearing none is not an error. Requires a human's dashboard session bearer.
 	// (DELETE /me/notification-url)
 	ClearMyNotificationUrl(ctx context.Context, request ClearMyNotificationUrlRequestObject) (ClearMyNotificationUrlResponseObject, error)
@@ -38253,6 +38630,91 @@ func (sh *strictHandler) RenameMyMachine(w http.ResponseWriter, r *http.Request,
 	}
 }
 
+// ForgetMyMachine operation middleware
+func (sh *strictHandler) ForgetMyMachine(w http.ResponseWriter, r *http.Request, machine string) {
+	var request ForgetMyMachineRequestObject
+
+	request.Machine = machine
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ForgetMyMachine(ctx, request.(ForgetMyMachineRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ForgetMyMachine")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ForgetMyMachineResponseObject); ok {
+		if err := validResponse.VisitForgetMyMachineResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RememberMyMachine operation middleware
+func (sh *strictHandler) RememberMyMachine(w http.ResponseWriter, r *http.Request, machine string) {
+	var request RememberMyMachineRequestObject
+
+	request.Machine = machine
+
+	var body RememberMyMachineJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RememberMyMachine(ctx, request.(RememberMyMachineRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RememberMyMachine")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RememberMyMachineResponseObject); ok {
+		if err := validResponse.VisitRememberMyMachineResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartRememberMyMachine operation middleware
+func (sh *strictHandler) StartRememberMyMachine(w http.ResponseWriter, r *http.Request, machine string) {
+	var request StartRememberMyMachineRequestObject
+
+	request.Machine = machine
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StartRememberMyMachine(ctx, request.(StartRememberMyMachineRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartRememberMyMachine")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartRememberMyMachineResponseObject); ok {
+		if err := validResponse.VisitStartRememberMyMachineResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ClearMyNotificationUrl operation middleware
 func (sh *strictHandler) ClearMyNotificationUrl(w http.ResponseWriter, r *http.Request) {
 	var request ClearMyNotificationUrlRequestObject
@@ -38588,10 +39050,11 @@ func (sh *strictHandler) ConfirmRenewalEnrollment(w http.ResponseWriter, r *http
 }
 
 // StartRenewalEnrollmentConfirmation operation middleware
-func (sh *strictHandler) StartRenewalEnrollmentConfirmation(w http.ResponseWriter, r *http.Request, enrollment string) {
+func (sh *strictHandler) StartRenewalEnrollmentConfirmation(w http.ResponseWriter, r *http.Request, enrollment string, params StartRenewalEnrollmentConfirmationParams) {
 	var request StartRenewalEnrollmentConfirmationRequestObject
 
 	request.Enrollment = enrollment
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.StartRenewalEnrollmentConfirmation(ctx, request.(StartRenewalEnrollmentConfirmationRequestObject))

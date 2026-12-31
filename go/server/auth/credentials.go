@@ -405,8 +405,12 @@ type OwnRemoteRenewal struct {
 	DisabledAt   *int64
 	// ChainEndsAt is when the chain reaches its maximum age under the
 	// installation's current settings (its start plus the chain max
-	// age): no renewal goes past it. Nil without a chain start.
+	// age): no renewal goes past it. Nil without a chain start, and for a
+	// remembered machine (ADR-0082), which has none.
 	ChainEndsAt *int64
+	// OpenUntil is until when the chain counts as open after this
+	// credential's expiry: how long it may still ask. Nil without either.
+	OpenUntil *int64
 }
 
 // ListOwnCredentials lists an identity's credentials, newest first.
@@ -436,8 +440,14 @@ func (s *Service) ListOwnCredentials(ctx context.Context, identityID string) ([]
 					}
 					settings = &st
 				}
-				end := settings.chainCap(r.ChainStartedAt.Int64)
-				c.RemoteRenewal.ChainEndsAt = &end
+				rules := settings.rules(r.ChainStartedAt.Int64, r.RememberedAt)
+				if rules.cap != 0 {
+					c.RemoteRenewal.ChainEndsAt = &rules.cap
+				}
+				if r.ExpiresAt.Valid {
+					until := r.ExpiresAt.Int64 + rules.window
+					c.RemoteRenewal.OpenUntil = &until
+				}
 			}
 		}
 		out = append(out, c)

@@ -29,6 +29,9 @@ const settings = (over: Partial<RemoteRenewalSettings> = {}): RemoteRenewalSetti
   mode: "allowed",
   lengthSeconds: 7200,
   chainMaxAgeSeconds: 7 * 86_400,
+  remembered: "blocked",
+  rememberedPeriodSeconds: 90 * 86_400,
+  rememberedSessionSeconds: 12 * 3600,
   version: 4,
   ...over,
 });
@@ -92,6 +95,7 @@ describe("the form", () => {
       mode: "blocked",
       lengthSeconds: 2700,
       chainMaxAgeSeconds: 3 * 86_400,
+      remembered: "blocked",
       expectedVersion: 4,
     });
     expect(fake.toast.success).toHaveBeenCalledTimes(1);
@@ -135,5 +139,25 @@ describe("parseRemoteRenewalForm", () => {
     expect(parseRemoteRenewalForm("120", "0.5")).toMatch(/days/);
     expect(parseRemoteRenewalForm("120", "31")).toMatch(/days/);
     expect(parseRemoteRenewalForm("", "7")).toMatch(/minutes/);
+  });
+});
+
+describe("remembered computers", () => {
+  it("shows its numbers only when allowed, and sends them", async () => {
+    await mount();
+    expect(byTestId("remembered-period")).toHaveLength(0);
+    await act(async () => one("remembered-allowed").props.onClick());
+    expect(one("remembered-period").props.value).toBe("90");
+    expect(one("remembered-session").props.value).toBe("12");
+    await change("remembered-period", "3");
+    await save();
+    expect(text(one("remote-renewal-save-error"))).toBe("A remembered computer can ask for 7 to 365 days.");
+    expect(fake.api.changeRemoteRenewalSettings).not.toHaveBeenCalled();
+    await change("remembered-period", "30");
+    await save();
+    expect(fake.api.changeRemoteRenewalSettings).toHaveBeenCalledWith({
+      mode: "allowed", lengthSeconds: 7200, chainMaxAgeSeconds: 7 * 86_400,
+      remembered: "allowed", rememberedPeriodSeconds: 30 * 86_400, rememberedSessionSeconds: 12 * 3600, expectedVersion: 4,
+    });
   });
 });

@@ -53,10 +53,11 @@ WHERE id = sqlc.arg(id) AND kind = 'browser' AND revoked_at IS NULL
 SELECT id, kind, auth_session_id, chain_id FROM credentials WHERE id = ? AND identity_id = ?;
 
 -- name: ListCredentialsOfIdentity :many
-SELECT id, kind, name, created_at, expires_at, revoked_at, max_uses, use_count, client,
-       chain_id, chain_started_at, renewed_from, activated_at, superseded_at, renewal_disabled_at
-FROM credentials WHERE identity_id = ?
-ORDER BY created_at DESC, id DESC;
+SELECT c.id, c.kind, c.name, c.created_at, c.expires_at, c.revoked_at, c.max_uses, c.use_count, c.client,
+       c.chain_id, c.chain_started_at, c.renewed_from, c.activated_at, c.superseded_at, c.renewal_disabled_at, e.remembered_at
+FROM credentials c LEFT JOIN renewal_enrollments e ON e.chain_id = c.chain_id
+WHERE c.identity_id = ?
+ORDER BY c.created_at DESC, c.id DESC;
 
 -- name: GetIdentity :one
 SELECT * FROM identities WHERE id = ?;

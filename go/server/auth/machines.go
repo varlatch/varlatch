@@ -71,7 +71,11 @@ type Machine struct {
 	// when it can. AskUntil is until when it can, 0 when it cannot.
 	Rule     string
 	AskUntil int64
-	Request  *PendingRenewal
+	// Remembered is whether its person remembered it (ADR-0082 Decision 2);
+	// RememberRule why it cannot be remembered now, "" when it can.
+	Remembered   bool
+	RememberRule string
+	Request      *PendingRenewal
 }
 
 // MachineSession is a CLI session without remote renewal.
@@ -187,16 +191,18 @@ type chain struct {
 func (c chain) name() string { return machineName(c.tip.MachineName, c.tip.Name, c.tip.Client) }
 
 // holdsName is whether no other machine of the person may take this one's
-// name: it is signed in, or may ask within the grace window. An
+// name: it is signed in, or may ask within its window. An
 // installation setting that keeps it from asking now does not free the
 // name, since the setting can change back.
-func (c chain) holdsName(now int64) bool {
+func (c chain) holdsName(settings RenewalSettings, now int64) bool {
 	live := c.tip.ExpiresAt.Int64 > now
 	if live {
 		return true
 	}
+	settings.Remembered = RemoteRenewalAllowed
+	window := settings.rules(c.tip.ChainStartedAt.Int64, c.tip.RememberedAt).window
 	lapsed := c.tip.RenewedFrom.Valid && !c.tip.ActivatedAt.Valid
-	return !lapsed && !c.tip.RenewalDisabledAt.Valid && c.tip.ExpiresAt.Int64+micro(RenewalGrace) > now
+	return !lapsed && !c.tip.RenewalDisabledAt.Valid && c.tip.ExpiresAt.Int64+window > now
 }
 
 // chainsOf groups a person's unrevoked CLI credentials: their chains, and
@@ -243,9 +249,13 @@ func takenNames(ctx context.Context, db query.DBTX, identityID, exceptChain stri
 	if err != nil {
 		return nil, err
 	}
+	settings, err := renewalSettings(ctx, db)
+	if err != nil {
+		return nil, err
+	}
 	taken := map[string]bool{}
 	for _, c := range chains {
-		if c.tip.ChainID.String != exceptChain && c.holdsName(now) {
+		if c.tip.ChainID.String != exceptChain && c.holdsName(settings, now) {
 			taken[nameKey(c.name())] = true
 		}
 	}
@@ -257,22 +267,29 @@ func machineNameTaken(name string) error {
 		Details: jsvalue.Object{{Key: "reason", Value: "name-taken"}}}
 }
 
+// credential is the chain's newest credential as renewable reads it.
+func (c chain) credential() query.RenewalCredentialRow {
+	t := c.tip
+	return query.RenewalCredentialRow{
+		ID: t.ID, Kind: t.Kind, ExpiresAt: t.ExpiresAt, MaxUses: t.MaxUses, RenewalKey: t.RenewalKey, ChainID: t.ChainID,
+		ChainStartedAt: t.ChainStartedAt, RenewedFrom: t.RenewedFrom, ActivatedAt: t.ActivatedAt, SupersededAt: t.SupersededAt,
+		RenewalDisabledAt: t.RenewalDisabledAt, IdentityKind: t.IdentityKind, Disabled: t.Disabled, RememberedAt: t.RememberedAt,
+	}
+}
+
 // machineOf is a chain as its person sees it at now.
 func machineOf(c chain, settings RenewalSettings, request *PendingRenewal, now int64) Machine {
 	t := c.tip
 	m := Machine{
 		ChainID: t.ChainID.String, CredentialID: t.ID, Name: c.name(), Named: t.MachineName.Valid, System: systemOf(t.Client),
 		EnrolledAt: c.enrolledAt, LastUsedAt: ptrInt(c.lastUsedAt), SessionExpiresAt: t.ExpiresAt.Int64,
+		Remembered: t.RememberedAt.Valid, RememberRule: rememberRule(c, settings, now),
 		PickedUp: !t.RenewedFrom.Valid || t.ActivatedAt.Valid, Request: request,
 	}
-	if r := renewable(query.RenewalCredentialRow{
-		ID: t.ID, Kind: t.Kind, ExpiresAt: t.ExpiresAt, MaxUses: t.MaxUses, RenewalKey: t.RenewalKey, ChainID: t.ChainID,
-		ChainStartedAt: t.ChainStartedAt, RenewedFrom: t.RenewedFrom, ActivatedAt: t.ActivatedAt, SupersededAt: t.SupersededAt,
-		RenewalDisabledAt: t.RenewalDisabledAt, IdentityKind: t.IdentityKind, Disabled: t.Disabled,
-	}, settings, now); r != nil {
+	if r := renewable(c.credential(), settings, now); r != nil {
 		m.Rule = r.Rule
 	} else {
-		m.AskUntil = min(t.ExpiresAt.Int64+micro(RenewalGrace), settings.chainCap(t.ChainStartedAt.Int64)-micro(renewalChainMinLeft))
+		m.AskUntil = chainRulesOf(c.credential(), settings).askUntil(t.ExpiresAt.Int64)
 	}
 	switch {
 	case request != nil:

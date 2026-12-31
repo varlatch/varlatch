@@ -5,12 +5,14 @@
 -- are kept (the retention invariant of ADR-0074 Decision 2).
 
 -- name: RemoteRenewalSettings :one
-SELECT id, remote_renewal, remote_renewal_length, remote_renewal_chain_max_age, remote_renewal_settings_version
+SELECT id, remote_renewal, remote_renewal_length, remote_renewal_chain_max_age, remote_renewal_settings_version,
+       remembered_machines, remembered_period, remembered_session_length
 FROM installation LIMIT 1;
 
 -- name: SetRemoteRenewalSettings :execrows
 UPDATE installation
 SET remote_renewal = @mode, remote_renewal_length = @length, remote_renewal_chain_max_age = @chain_max_age,
+    remembered_machines = @remembered_machines, remembered_period = @remembered_period, remembered_session_length = @remembered_session_length,
     remote_renewal_settings_version = remote_renewal_settings_version + 1
 WHERE remote_renewal_settings_version = @expected_version;
 
@@ -18,7 +20,7 @@ WHERE remote_renewal_settings_version = @expected_version;
 -- A credential and its identity, as a write job re-reads them.
 SELECT c.id, c.identity_id, c.kind, c.name, c.client, c.created_at, c.expires_at, c.revoked_at, c.max_uses,
        c.renewal_key, c.chain_id, c.chain_started_at, c.renewed_from, c.activated_at, c.superseded_at,
-       c.renewal_disabled_at, i.kind AS identity_kind, i.disabled, e.machine_name
+       c.renewal_disabled_at, i.kind AS identity_kind, i.disabled, e.machine_name, e.remembered_at
 FROM credentials c JOIN identities i ON i.id = c.identity_id
 LEFT JOIN renewal_enrollments e ON e.chain_id = c.chain_id
 WHERE c.id = ?;
@@ -28,7 +30,7 @@ WHERE c.id = ?;
 -- their chain's machine name (ADR-0082 Decision 1).
 SELECT c.id, c.kind, c.name, c.client, c.created_at, c.expires_at, c.max_uses, c.last_used_at, c.renewal_key, c.chain_id,
        c.chain_started_at, c.renewed_from, c.activated_at, c.superseded_at, c.renewal_disabled_at,
-       i.kind AS identity_kind, i.disabled, e.machine_name
+       i.kind AS identity_kind, i.disabled, e.machine_name, e.remembered_at, e.public_key_mldsa65
 FROM credentials c JOIN identities i ON i.id = c.identity_id
 LEFT JOIN renewal_enrollments e ON e.chain_id = c.chain_id
 WHERE c.identity_id = ? AND c.kind = 'cli' AND c.revoked_at IS NULL
@@ -42,6 +44,14 @@ WHERE e.chain_id = ? AND e.identity_id = ?
 
 -- name: SetMachineName :exec
 UPDATE renewal_enrollments SET machine_name = ? WHERE id = ?;
+
+-- name: RememberChain :execrows
+UPDATE renewal_enrollments SET remembered_at = @now
+WHERE chain_id = @chain_id AND identity_id = @identity_id AND remembered_at IS NULL;
+
+-- name: ForgetChain :execrows
+UPDATE renewal_enrollments SET remembered_at = NULL
+WHERE chain_id = @chain_id AND identity_id = @identity_id AND remembered_at IS NOT NULL;
 
 -- name: ActivateCredential :execrows
 -- A renewed credential's first use: only once, only while it is

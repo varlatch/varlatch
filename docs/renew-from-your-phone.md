@@ -56,6 +56,12 @@ service credentials, CI/OIDC logins, or tokens imported with
   - **Chain's maximum age:** how long a machine can keep renewing from a single
     enrollment before you must sign in at the machine again, configurable from
     1 to 30 days (**7 days** by default).
+  - **May people remember their computers?** (from **0.75.0**): **Blocked**
+    (default) or **Allowed**. See [Remember a computer](#remember-a-computer).
+    When allowed, you also choose how long a remembered computer can ask
+    (**90 days** by default, 7 to 365) and what one approval gives it
+    (**12 hours** by default, 30 minutes to 24 hours). Blocking it again puts
+    every remembered computer back under the limits above at its next request.
 
   Changing these settings applies to new enrollments, new request admission,
   and future approvals; sessions already issued keep their expiry.
@@ -319,6 +325,40 @@ renewal are listed below, with the command that turns it on.
 Machines that work unattended, such as CI jobs and servers, are under **Access →
 Machines** instead.
 
+### Remember a computer
+
+From **0.75.0**. A machine can normally ask for 24 hours after its session ends,
+and for 7 days in all. After a weekend off, you have to sign in there again.
+**Remember** a computer of yours and it can still ask, for up to **90 days**
+after it was last signed in. One approval then gives it **12 hours**. You still
+approve every time, with your passkey.
+
+An Installation Admin has to allow it first, under **Server → Phone approvals**.
+Then either:
+
+- tick **Remember this computer** when you turn remote renewal on, or
+- choose **Remember it** under **Account → My computers**, while the machine is
+  signed in or can still ask.
+
+When you are back at a remembered computer whose session has ended, run this
+there and approve on your phone:
+
+```sh
+varlatch session renew --remote --wait
+```
+
+To undo it, choose **Stop remembering** in the machine's menu. Signing it out, or
+signing in there again, also ends it.
+
+- **Only for a computer that is yours.** Someone with a copy of its files could
+  ask in its name for as long as it is remembered, though you would still have
+  to approve. Approve only when you just asked. If you lose the computer, or
+  approved something you did not ask for, use **Sign out** in its menu.
+- **An older enrollment** may need a fresh start first. The page then gives you
+  the two commands to run at the machine.
+- **An approved session that is never used still ends it**, as below. Then sign
+  in at the machine again.
+
 ### Chain end and when you must sign in again
 
 Every renewal from one enrollment belongs to a **chain**. From **0.59.0**, you
@@ -328,7 +368,8 @@ the session while it can still renew, with the exact time on hover).
 You must sign in at the machine again (`varlatch login`), and re-enroll if you
 want remote renewal on the new session, when:
 
-- **The chain reaches its maximum age** (7 days from enrollment by default). No
+- **The chain reaches its maximum age** (7 days from enrollment by default; a
+  [remembered](#remember-a-computer) computer has none). No
   renewal can last past the chain's end. Requests are refused once fewer than
   30 minutes remain before the end, and a waiting request is closed as capped
   (via **Close the request**) if fewer than 10 minutes remain when you open or
@@ -336,7 +377,8 @@ want remote renewal on the new session, when:
 - **An approved renewal expires unused (lapsed).** If you approve a request and
   the new session expires before the machine ever contacts the server to use
   it, the chain ends. Neither the old nor the new session can renew again.
-- **More than 24 hours have passed since the session expired.**
+- **More than 24 hours have passed since the session expired** (90 days by
+  default for a remembered computer).
 - **The session was revoked** in the dashboard or signed out on the machine.
 - **Remote renewal was turned off** for the session and the current session has
   expired.

@@ -377,7 +377,7 @@ var BuiltOperations = []string{
 	// ADR-0074 slice 1a: remote renewal (renewal.go).
 	createRenewalEnrollmentPattern, renewalEnrollmentStatusPattern, cancelRenewalEnrollmentPattern,
 	createRenewalPattern, renewalStatusPattern, cancelRenewalPattern, endRenewalChainsPattern,
-	listMyMachinesPattern, renameMyMachinePattern,
+	listMyMachinesPattern, renameMyMachinePattern, startRememberMachinePattern, rememberMachinePattern, forgetMachinePattern,
 	listMyRenewalsPattern, getMyRenewalPattern, startRenewalApprovalPattern, approveRenewalPattern, denyRenewalPattern,
 	getMyRenewalEnrollmentPattern, startEnrollmentConfirmPattern, confirmRenewalEnrollmentPattern,
 	disableRemoteRenewalPattern, getRemoteRenewalSettingsPattern, changeRemoteRenewalSettingPattern,

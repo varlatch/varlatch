@@ -1916,3 +1916,18 @@ CREATE TABLE sync_destination_names (
 ALTER TABLE entry_links ADD COLUMN as_enterer INTEGER NOT NULL DEFAULT 0
   CHECK (as_enterer = 0 OR as_enterer = 1 AND restricted_to <> 'anyone');
 ALTER TABLE identities ADD COLUMN connected_app TEXT CHECK (connected_app <> '');
+
+-- Remembered machines: Go only, schema version 25 (ADR-0082 Decision 2).
+-- remembered_at is when the person let a chain ask long after its session
+-- ended (NULL: ADR-0074's window and maximum age), only for a chain with
+-- both machine keys. The installation's settings (Decision 3) say whether
+-- that counts, for how long and how long a session then lasts, in seconds;
+-- they share remote_renewal_settings_version.
+ALTER TABLE renewal_enrollments ADD COLUMN remembered_at INTEGER
+  CHECK (remembered_at IS NULL OR chain_id IS NOT NULL AND public_key_mldsa65 IS NOT NULL);
+ALTER TABLE installation ADD COLUMN remembered_machines TEXT NOT NULL DEFAULT 'blocked'
+  CHECK (remembered_machines IN ('allowed', 'blocked'));
+ALTER TABLE installation ADD COLUMN remembered_period INTEGER NOT NULL DEFAULT 7776000
+  CHECK (remembered_period BETWEEN 604800 AND 31536000);
+ALTER TABLE installation ADD COLUMN remembered_session_length INTEGER NOT NULL DEFAULT 43200
+  CHECK (remembered_session_length BETWEEN 1800 AND 86400);

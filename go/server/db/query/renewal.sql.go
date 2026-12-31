@@ -104,7 +104,7 @@ func (q *Queries) BoundRenewalChallenge(ctx context.Context, arg BoundRenewalCha
 const cLICredentialsOfIdentity = `-- name: CLICredentialsOfIdentity :many
 SELECT c.id, c.kind, c.name, c.client, c.created_at, c.expires_at, c.max_uses, c.last_used_at, c.renewal_key, c.chain_id,
        c.chain_started_at, c.renewed_from, c.activated_at, c.superseded_at, c.renewal_disabled_at,
-       i.kind AS identity_kind, i.disabled, e.machine_name
+       i.kind AS identity_kind, i.disabled, e.machine_name, e.remembered_at, e.public_key_mldsa65
 FROM credentials c JOIN identities i ON i.id = c.identity_id
 LEFT JOIN renewal_enrollments e ON e.chain_id = c.chain_id
 WHERE c.identity_id = ? AND c.kind = 'cli' AND c.revoked_at IS NULL
@@ -130,6 +130,8 @@ type CLICredentialsOfIdentityRow struct {
 	IdentityKind      string
 	Disabled          bool
 	MachineName       sql.NullString
+	RememberedAt      sql.NullInt64
+	PublicKeyMldsa65  sql.NullString
 }
 
 // A person's CLI credentials that are not revoked, oldest first, with
@@ -162,6 +164,8 @@ func (q *Queries) CLICredentialsOfIdentity(ctx context.Context, identityID strin
 			&i.IdentityKind,
 			&i.Disabled,
 			&i.MachineName,
+			&i.RememberedAt,
+			&i.PublicKeyMldsa65,
 		); err != nil {
 			return nil, err
 		}
@@ -478,6 +482,24 @@ func (q *Queries) ExpireRenewalRequests(ctx context.Context, now int64) ([]Expir
 	return items, nil
 }
 
+const forgetChain = `-- name: ForgetChain :execrows
+UPDATE renewal_enrollments SET remembered_at = NULL
+WHERE chain_id = ?1 AND identity_id = ?2 AND remembered_at IS NOT NULL
+`
+
+type ForgetChainParams struct {
+	ChainID    sql.NullString
+	IdentityID string
+}
+
+func (q *Queries) ForgetChain(ctx context.Context, arg ForgetChainParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, forgetChain, arg.ChainID, arg.IdentityID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const insertRenewalChallenge = `-- name: InsertRenewalChallenge :exec
 INSERT INTO renewal_challenges (id, kind, target_id, identity_id, auth_session_id, challenge, candidate_hash,
                                 quoted_expires_at, settings_version, created_at, expires_at)
@@ -784,9 +806,29 @@ func (q *Queries) RecordRenewalLapse(ctx context.Context, arg RecordRenewalLapse
 	return result.RowsAffected()
 }
 
+const rememberChain = `-- name: RememberChain :execrows
+UPDATE renewal_enrollments SET remembered_at = ?1
+WHERE chain_id = ?2 AND identity_id = ?3 AND remembered_at IS NULL
+`
+
+type RememberChainParams struct {
+	Now        sql.NullInt64
+	ChainID    sql.NullString
+	IdentityID string
+}
+
+func (q *Queries) RememberChain(ctx context.Context, arg RememberChainParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, rememberChain, arg.Now, arg.ChainID, arg.IdentityID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const remoteRenewalSettings = `-- name: RemoteRenewalSettings :one
 
-SELECT id, remote_renewal, remote_renewal_length, remote_renewal_chain_max_age, remote_renewal_settings_version
+SELECT id, remote_renewal, remote_renewal_length, remote_renewal_chain_max_age, remote_renewal_settings_version,
+       remembered_machines, remembered_period, remembered_session_length
 FROM installation LIMIT 1
 `
 
@@ -796,6 +838,9 @@ type RemoteRenewalSettingsRow struct {
 	RemoteRenewalLength          int64
 	RemoteRenewalChainMaxAge     int64
 	RemoteRenewalSettingsVersion int64
+	RememberedMachines           string
+	RememberedPeriod             int64
+	RememberedSessionLength      int64
 }
 
 // Remote renewal (ADR-0074): enrollments, requests, their passkey
@@ -812,6 +857,9 @@ func (q *Queries) RemoteRenewalSettings(ctx context.Context) (RemoteRenewalSetti
 		&i.RemoteRenewalLength,
 		&i.RemoteRenewalChainMaxAge,
 		&i.RemoteRenewalSettingsVersion,
+		&i.RememberedMachines,
+		&i.RememberedPeriod,
+		&i.RememberedSessionLength,
 	)
 	return i, err
 }
@@ -889,7 +937,7 @@ func (q *Queries) RenewalChainMLDSA65Key(ctx context.Context, chainID sql.NullSt
 const renewalCredential = `-- name: RenewalCredential :one
 SELECT c.id, c.identity_id, c.kind, c.name, c.client, c.created_at, c.expires_at, c.revoked_at, c.max_uses,
        c.renewal_key, c.chain_id, c.chain_started_at, c.renewed_from, c.activated_at, c.superseded_at,
-       c.renewal_disabled_at, i.kind AS identity_kind, i.disabled, e.machine_name
+       c.renewal_disabled_at, i.kind AS identity_kind, i.disabled, e.machine_name, e.remembered_at
 FROM credentials c JOIN identities i ON i.id = c.identity_id
 LEFT JOIN renewal_enrollments e ON e.chain_id = c.chain_id
 WHERE c.id = ?
@@ -915,6 +963,7 @@ type RenewalCredentialRow struct {
 	IdentityKind      string
 	Disabled          bool
 	MachineName       sql.NullString
+	RememberedAt      sql.NullInt64
 }
 
 // A credential and its identity, as a write job re-reads them.
@@ -941,12 +990,13 @@ func (q *Queries) RenewalCredential(ctx context.Context, id string) (RenewalCred
 		&i.IdentityKind,
 		&i.Disabled,
 		&i.MachineName,
+		&i.RememberedAt,
 	)
 	return i, err
 }
 
 const renewalEnrollment = `-- name: RenewalEnrollment :one
-SELECT id, credential_id, identity_id, operation_id, body_hash, public_key, status, created_at, expires_at, decided_at, chain_id, passkey_id, user_verified, public_key_mldsa65, machine_name FROM renewal_enrollments WHERE id = ?
+SELECT id, credential_id, identity_id, operation_id, body_hash, public_key, status, created_at, expires_at, decided_at, chain_id, passkey_id, user_verified, public_key_mldsa65, machine_name, remembered_at FROM renewal_enrollments WHERE id = ?
 `
 
 func (q *Queries) RenewalEnrollment(ctx context.Context, id string) (RenewalEnrollment, error) {
@@ -968,12 +1018,13 @@ func (q *Queries) RenewalEnrollment(ctx context.Context, id string) (RenewalEnro
 		&i.UserVerified,
 		&i.PublicKeyMldsa65,
 		&i.MachineName,
+		&i.RememberedAt,
 	)
 	return i, err
 }
 
 const renewalEnrollmentByOperation = `-- name: RenewalEnrollmentByOperation :one
-SELECT id, credential_id, identity_id, operation_id, body_hash, public_key, status, created_at, expires_at, decided_at, chain_id, passkey_id, user_verified, public_key_mldsa65, machine_name FROM renewal_enrollments WHERE credential_id = ? AND operation_id = ?
+SELECT id, credential_id, identity_id, operation_id, body_hash, public_key, status, created_at, expires_at, decided_at, chain_id, passkey_id, user_verified, public_key_mldsa65, machine_name, remembered_at FROM renewal_enrollments WHERE credential_id = ? AND operation_id = ?
 `
 
 type RenewalEnrollmentByOperationParams struct {
@@ -1000,6 +1051,7 @@ func (q *Queries) RenewalEnrollmentByOperation(ctx context.Context, arg RenewalE
 		&i.UserVerified,
 		&i.PublicKeyMldsa65,
 		&i.MachineName,
+		&i.RememberedAt,
 	)
 	return i, err
 }
@@ -1124,15 +1176,19 @@ func (q *Queries) SetMachineName(ctx context.Context, arg SetMachineNameParams) 
 const setRemoteRenewalSettings = `-- name: SetRemoteRenewalSettings :execrows
 UPDATE installation
 SET remote_renewal = ?1, remote_renewal_length = ?2, remote_renewal_chain_max_age = ?3,
+    remembered_machines = ?4, remembered_period = ?5, remembered_session_length = ?6,
     remote_renewal_settings_version = remote_renewal_settings_version + 1
-WHERE remote_renewal_settings_version = ?4
+WHERE remote_renewal_settings_version = ?7
 `
 
 type SetRemoteRenewalSettingsParams struct {
-	Mode            string
-	Length          int64
-	ChainMaxAge     int64
-	ExpectedVersion int64
+	Mode                    string
+	Length                  int64
+	ChainMaxAge             int64
+	RememberedMachines      string
+	RememberedPeriod        int64
+	RememberedSessionLength int64
+	ExpectedVersion         int64
 }
 
 func (q *Queries) SetRemoteRenewalSettings(ctx context.Context, arg SetRemoteRenewalSettingsParams) (int64, error) {
@@ -1140,6 +1196,9 @@ func (q *Queries) SetRemoteRenewalSettings(ctx context.Context, arg SetRemoteRen
 		arg.Mode,
 		arg.Length,
 		arg.ChainMaxAge,
+		arg.RememberedMachines,
+		arg.RememberedPeriod,
+		arg.RememberedSessionLength,
 		arg.ExpectedVersion,
 	)
 	if err != nil {

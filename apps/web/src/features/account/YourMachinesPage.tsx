@@ -2,18 +2,19 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, CircleSlash, Fingerprint, Laptop, MoreVertical, Pencil, PowerOff, ShieldAlert, Terminal, TimerOff } from "lucide-react";
-import { VarlatchApiError, type MyMachine, type MyMachineSession, type PendingRenewal } from "@varlatch/sdk";
+import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
+import { BookmarkCheck, BookmarkX, ChevronDown, CircleSlash, Fingerprint, Laptop, MoreVertical, Pencil, PowerOff, ShieldAlert, Terminal, TimerOff } from "lucide-react";
+import { VarlatchApiError, type MyMachine, type MyMachineRemembering, type MyMachineSession, type PendingRenewal } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { displayEmail } from "../../lib/identity";
 import { useMeRealtime } from "../../lib/realtime";
 import { countdown, formatDateTime, formatMoment, timeAgo, useNow } from "../../lib/time";
-import { Button, Callout, EmptyState, Field, Input, Menu, SectionCard, Skeleton, StatusDot, cn } from "../../components/ui";
+import { Badge, Button, Callout, EmptyState, Field, Input, Menu, SectionCard, Skeleton, StatusDot, cn } from "../../components/ui";
 import { CopyButton } from "../../components/CodeBlock";
 import { Dialog, useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { errorMessage, useCurrentOrg } from "../../shell/Shell";
-import { cappedText, closedText, duration, enableCommand, machinesKey, nameRefusal, renewalsKey, secureOrigin } from "../renewal/renewal";
+import { cappedText, closedText, duration, enableCommand, machinesKey, nameRefusal, passkeyRefusal, promptFailed, rememberText, renewalsKey, secureOrigin } from "../renewal/renewal";
 import { useRenewalDecision } from "../renewal/useRenewalDecision";
 
 /**
@@ -42,6 +43,7 @@ export function YourMachinesPage() {
     refetchOnWindowFocus: true,
   });
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [remembering, setRemembering] = useState<string | null>(null);
 
   const changed = () => {
     for (const queryKey of [machinesKey, renewalsKey, ["me-credentials"]]) void qc.invalidateQueries({ queryKey });
@@ -50,6 +52,12 @@ export function YourMachinesPage() {
     mutationFn: (m: MyMachine) => api.disableMyCredentialRemoteRenewal(m.credentialId),
     onSuccess: (_, m) => toast.success(`${m.name} can no longer ask`),
     onError: (err, m) => toast.error(`${m.name} can still ask`, { description: errorMessage(err) }),
+    onSettled: changed,
+  });
+  const forget = useMutation({
+    mutationFn: (m: MyMachine) => api.forgetMyMachine(m.id),
+    onSuccess: (_, m) => toast.success(`${m.name} is no longer remembered`),
+    onError: (err, m) => toast.error(`${m.name} is still remembered`, { description: errorMessage(err) }),
     onSettled: changed,
   });
   const revoke = useMutation({
@@ -62,6 +70,7 @@ export function YourMachinesPage() {
   // A failed read shows no list: what it would show may no longer hold.
   const machines = list.isError ? undefined : list.data?.machines;
   const sessions = list.isError ? undefined : list.data?.sessions;
+  const allowance = list.isError ? undefined : list.data?.remembering;
 
   // A question about a machine closes when the machine is no longer the one asked about.
   const asked = useRef<{ id: string; credentialId: string; abort: AbortController } | null>(null);
@@ -97,11 +106,21 @@ export function YourMachinesPage() {
     if (ok) revoke.mutate(m);
   };
 
+  const askForget = async (m: MyMachine) => {
+    const ok = await ask(m, {
+      title: `Stop remembering ${m.name}?`,
+      description: "It stays signed in for now. After that, you may have to go there and sign in again.",
+      confirmLabel: "Stop remembering",
+    });
+    if (ok) forget.mutate(m);
+  };
+
   const waiting = machines?.filter((m) => m.request) ?? [];
   const rest = machines?.filter((m) => !m.request) ?? [];
   const renamed = machines?.find((m) => m.id === renaming);
+  const toRemember = machines?.find((m) => m.id === remembering);
   const actions = (m: MyMachine) => (
-    <MachineMenu machine={m} onRename={() => setRenaming(m.id)} onTurnOff={() => void askTurnOff(m)} onRevoke={() => void askRevoke(m)} />
+    <MachineMenu machine={m} onRemember={() => setRemembering(m.id)} onForget={() => void askForget(m)} onRename={() => setRenaming(m.id)} onTurnOff={() => void askTurnOff(m)} onRevoke={() => void askRevoke(m)} />
   );
 
   const intro = (
@@ -163,7 +182,7 @@ export function YourMachinesPage() {
             <SectionCard title={waiting.length > 0 ? "Your other computers" : "My computers"} data-testid="machines-list">
               <ul>
                 {rest.map((m) => (
-                  <MachineRow key={m.id} machine={m} now={now} actions={actions(m)} onRename={() => setRenaming(m.id)} />
+                  <MachineRow key={m.id} machine={m} now={now} actions={actions(m)} onRename={() => setRenaming(m.id)} onRemember={() => setRemembering(m.id)} remembering={allowance} />
                 ))}
               </ul>
             </SectionCard>
@@ -188,11 +207,19 @@ export function YourMachinesPage() {
       )}
 
       {renamed && <RenameDialog key={renamed.id} machine={renamed} onClose={() => setRenaming(null)} onRenamed={changed} />}
+      {toRemember && allowance && <RememberDialog key={toRemember.id} machine={toRemember} allowance={allowance} onClose={() => setRemembering(null)} onRemembered={changed} />}
     </div>
   );
 }
 
-function MachineMenu({ machine: m, onRename, onTurnOff, onRevoke }: { machine: MyMachine; onRename: () => void; onTurnOff: () => void; onRevoke: () => void }) {
+function MachineMenu({
+  machine: m,
+  onRemember,
+  onForget,
+  onRename,
+  onTurnOff,
+  onRevoke,
+}: { machine: MyMachine; onRemember: () => void; onForget: () => void; onRename: () => void; onTurnOff: () => void; onRevoke: () => void }) {
   return (
     <Menu
       label={`Actions for ${m.name}`}
@@ -201,6 +228,11 @@ function MachineMenu({ machine: m, onRename, onTurnOff, onRevoke }: { machine: M
       width="w-56 max-sm:[&_[role=menuitem]]:min-h-11"
       items={[
         { label: "Rename…", icon: <Pencil size={15} />, onSelect: onRename, "data-testid": `machine-rename-${m.id}` },
+        ...(m.remembered
+          ? [{ label: "Stop remembering…", icon: <BookmarkX size={15} />, onSelect: onForget, "data-testid": `machine-forget-${m.id}` }]
+          : canRemember(m)
+            ? [{ label: "Remember…", icon: <BookmarkCheck size={15} />, onSelect: onRemember, "data-testid": `machine-remember-${m.id}` }]
+            : []),
         ...(m.rule === "disabled"
           ? []
           : [{ label: "Stop it asking…", icon: <PowerOff size={15} />, onSelect: onTurnOff, "data-testid": `machine-off-${m.id}` }]),
@@ -211,6 +243,9 @@ function MachineMenu({ machine: m, onRename, onTurnOff, onRevoke }: { machine: M
     </Menu>
   );
 }
+
+/** Remembering is offered when it works now, or after one more sign-in there, which the dialog then says. */
+const canRemember = (m: MyMachine) => !m.remembered && (m.rememberRule === null || m.rememberRule === "one-key");
 
 const STATES = {
   waiting: { label: "Waiting for you", dot: "warn", tile: "border-warn/40 bg-warn/10 text-warn" },
@@ -256,7 +291,21 @@ function nextLine(m: MyMachine, now: number): string {
   }
 }
 
-function MachineRow({ machine: m, now, actions, onRename }: { machine: MyMachine; now: number; actions: React.ReactNode; onRename: () => void }) {
+function MachineRow({
+  machine: m,
+  now,
+  actions,
+  onRename,
+  onRemember,
+  remembering,
+}: {
+  machine: MyMachine;
+  now: number;
+  actions: React.ReactNode;
+  onRename: () => void;
+  onRemember: () => void;
+  remembering: MyMachineRemembering | undefined;
+}) {
   const state = STATES[m.state];
   return (
     <li
@@ -276,6 +325,11 @@ function MachineRow({ machine: m, now, actions, onRename }: { machine: MyMachine
             <StatusDot tone={state.dot} className="size-1.5" />
             {state.label}
           </span>
+          {m.remembered && remembering?.allowed && (
+            <Badge tone="accent" data-testid={`machine-remembered-${m.id}`}>
+              Remembered
+            </Badge>
+          )}
         </div>
         <p className="mt-0.5 text-[13px] leading-snug text-muted" title={formatDateTime(m.sessionExpiresAt)} data-testid="machine-next">
           {nextLine(m, now)}.
@@ -288,6 +342,14 @@ function MachineRow({ machine: m, now, actions, onRename }: { machine: MyMachine
               {" · "}
               <button type="button" className="link cursor-pointer font-medium max-sm:-my-3 max-sm:py-3" onClick={onRename} data-testid={`machine-name-it-${m.id}`}>
                 Give it a name
+              </button>
+            </>
+          )}
+          {!m.remembered && m.rememberRule === null && (
+            <>
+              {" · "}
+              <button type="button" className="link cursor-pointer font-medium max-sm:-my-3 max-sm:py-3" onClick={onRemember} data-testid={`machine-remember-it-${m.id}`}>
+                Remember it
               </button>
             </>
           )}
@@ -477,6 +539,84 @@ function OtherSessions({ sessions, now }: { sessions: MyMachineSession[]; now: n
         ))}
       </ul>
     </SectionCard>
+  );
+}
+
+/** Remembering a machine (ADR-0082 Decision 2): what it means, and one passkey. */
+function RememberDialog({ machine: m, allowance, onClose, onRemembered }: { machine: MyMachine; allowance: MyMachineRemembering; onClose: () => void; onRemembered: () => void }) {
+  const { api } = useSession();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const remember = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const { publicKey } = await api.startRememberMyMachine(m.id);
+      let assertion: unknown;
+      try {
+        assertion = await startAuthentication({ optionsJSON: publicKey as unknown as PublicKeyCredentialRequestOptionsJSON });
+      } catch (err) {
+        setError(`${promptFailed(err)} Nothing changed.`);
+        return;
+      }
+      await api.rememberMyMachine(m.id, assertion);
+      toast.success(`${m.name} is remembered`);
+      onRemembered();
+      onClose();
+    } catch (err) {
+      setError(`${passkeyRefusal(err) ?? `${errorMessage(err)}.`} Nothing changed.`);
+      onRemembered();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const older = m.rememberRule === "one-key";
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      size="sm"
+      title={`Remember ${m.name}?`}
+      data-testid="remember-machine"
+      footer={
+        <>
+          <Button variant="secondary" className="max-sm:h-12" onClick={onClose}>
+            {older ? "Close" : "Not now"}
+          </Button>
+          {!older && (
+            <Button variant="primary" className="max-sm:h-12" icon={<Fingerprint size={16} />} loading={busy} disabled={busy || !secureOrigin()} onClick={() => void remember()} data-testid="remember-confirm">
+              Remember with passkey
+            </Button>
+          )}
+        </>
+      }
+    >
+      {older ? (
+        <div className="space-y-3 text-sm" data-testid="remember-older">
+          <p>This computer needs a fresh start first. Do this there, once:</p>
+          <ol className="list-decimal space-y-2 pl-5">
+            <li>
+              Sign in: <code className="[overflow-wrap:anywhere] font-mono text-[12.5px]">varlatch login --server {location.origin}</code>
+            </li>
+            <li>
+              Turn asking on again: <code className="[overflow-wrap:anywhere] font-mono text-[12.5px]">{enableCommand()}</code>
+            </li>
+          </ol>
+          <p>Then tick “Remember this computer” on the page that opens.</p>
+        </div>
+      ) : (
+        <div className="space-y-3 text-sm">
+          <p data-testid="remember-text">{rememberText(allowance.periodSeconds)}</p>
+          <p className="text-muted">Only for a computer that is yours. If you lose it, sign it out here.</p>
+          {error && (
+            <p className="text-[13px] text-deny" role="alert" data-testid="remember-error">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
+    </Dialog>
   );
 }
 

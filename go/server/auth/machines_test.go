@@ -26,11 +26,11 @@ func (e *env) enrollNamed(t *testing.T, me signedIn, k *softKey, proposed string
 	if err != nil {
 		t.Fatal(err)
 	}
-	o, err := e.svc.EnrollmentChallenge(e.ctx, en.ID, me.identityID, me.session.ID)
+	o, err := e.svc.EnrollmentChallenge(e.ctx, en.ID, me.identityID, me.session.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.svc.ConfirmEnrollment(e.ctx, en.ID, me.identityID, me.session.ID, k.Assert(t, o, origin), chosen, "req_confirm")
+	_, err = e.svc.ConfirmEnrollment(e.ctx, en.ID, me.identityID, me.session.ID, k.Assert(t, o, origin), chosen, false, "req_confirm")
 	return m, page, err
 }
 
