@@ -13,7 +13,8 @@ var GoOnlyEventTypes = []string{
 	// cancelled (by the machine, a chain end or turning it off), refused by
 	// admission or at approval (with the rule), capped by the chain's
 	// maximum age, or lapsed (approved, never used, expired);
-	// and a machine its person renamed (ADR-0082 Decision 1).
+	// and a machine its person renamed, remembered (with the passkey
+	// evidence) or stopped remembering (ADR-0082 Decisions 1 and 2).
 	"authentication.renewal_approved",
 	"authentication.renewal_cancelled",
 	"authentication.renewal_capped",
@@ -22,6 +23,8 @@ var GoOnlyEventTypes = []string{
 	"authentication.renewal_enrollment_requested",
 	"authentication.renewal_expired",
 	"authentication.renewal_lapsed",
+	"authentication.renewal_machine_forgotten",
+	"authentication.renewal_machine_remembered",
 	"authentication.renewal_machine_renamed",
 	"authentication.renewal_refused",
 	"authentication.renewal_requested",

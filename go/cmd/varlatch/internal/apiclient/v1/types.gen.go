@@ -3164,6 +3164,24 @@ func (e RemoteRenewalSettingsMode) Valid() bool {
 	}
 }
 
+// Defines values for RemoteRenewalSettingsRemembered.
+const (
+	RemoteRenewalSettingsRememberedAllowed RemoteRenewalSettingsRemembered = "allowed"
+	RemoteRenewalSettingsRememberedBlocked RemoteRenewalSettingsRemembered = "blocked"
+)
+
+// Valid indicates whether the value is a known member of the RemoteRenewalSettingsRemembered enum.
+func (e RemoteRenewalSettingsRemembered) Valid() bool {
+	switch e {
+	case RemoteRenewalSettingsRememberedAllowed:
+		return true
+	case RemoteRenewalSettingsRememberedBlocked:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RenewalEnrollmentStatus.
 const (
 	RenewalEnrollmentStatusCancelled RenewalEnrollmentStatus = "cancelled"
@@ -4448,6 +4466,24 @@ func (e ChangeRemoteRenewalSettingsJSONBodyMode) Valid() bool {
 	case ChangeRemoteRenewalSettingsJSONBodyModeAllowed:
 		return true
 	case ChangeRemoteRenewalSettingsJSONBodyModeBlocked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ChangeRemoteRenewalSettingsJSONBodyRemembered.
+const (
+	ChangeRemoteRenewalSettingsJSONBodyRememberedAllowed ChangeRemoteRenewalSettingsJSONBodyRemembered = "allowed"
+	ChangeRemoteRenewalSettingsJSONBodyRememberedBlocked ChangeRemoteRenewalSettingsJSONBodyRemembered = "blocked"
+)
+
+// Valid indicates whether the value is a known member of the ChangeRemoteRenewalSettingsJSONBodyRemembered enum.
+func (e ChangeRemoteRenewalSettingsJSONBodyRemembered) Valid() bool {
+	switch e {
+	case ChangeRemoteRenewalSettingsJSONBodyRememberedAllowed:
+		return true
+	case ChangeRemoteRenewalSettingsJSONBodyRememberedBlocked:
 		return true
 	default:
 		return false
@@ -7101,8 +7137,14 @@ type MyMachine struct {
 	Named bool `json:"named"`
 
 	// PickedUp False for an approved session the machine has not used yet.
-	PickedUp bool                              `json:"pickedUp"`
-	Request  nullable.Nullable[PendingRenewal] `json:"request"`
+	PickedUp bool `json:"pickedUp"`
+
+	// RememberRule Why it cannot be remembered now: remember-blocked, one-key (its older enrollment has one machine key; sign in there and enroll again) or one of createRenewal's rules; null when it can.
+	RememberRule nullable.Nullable[string] `json:"rememberRule"`
+
+	// Remembered Its person remembered it (ADR-0082 Decision 2); it counts while the installation allows it.
+	Remembered bool                              `json:"remembered"`
+	Request    nullable.Nullable[PendingRenewal] `json:"request"`
 
 	// Rule Why it cannot ask, one of createRenewal's rules; null when it can.
 	Rule nullable.Nullable[string] `json:"rule"`
@@ -7119,6 +7161,17 @@ type MyMachine struct {
 
 // MyMachineState waiting: a request waits for the caller. signed-in: its session is valid. can-ask: its session ended and it may ask for a new one. sign-in: only a sign-in at the machine helps.
 type MyMachineState string
+
+// MyMachineRemembering What remembering a machine gives on this installation (ADR-0082 Decision 3).
+type MyMachineRemembering struct {
+	Allowed bool `json:"allowed"`
+
+	// PeriodSeconds How long after its session ended a remembered machine can ask.
+	PeriodSeconds int `json:"periodSeconds"`
+
+	// SessionSeconds How long a remembered machine's renewed session lasts.
+	SessionSeconds int `json:"sessionSeconds"`
+}
 
 // MyMachineSession A valid CLI session of the caller without remote renewal.
 type MyMachineSession struct {
@@ -7561,10 +7614,13 @@ type OwnCredential struct {
 	RemoteRenewal *struct {
 		ActivatedAt nullable.Nullable[time.Time] `json:"activatedAt"`
 
-		// ChainEndsAt The chain's start plus the installation's current chain maximum age: no renewal of this chain lasts past it. It moves when an Installation Admin changes the maximum age. Null only for a chain without a recorded start.
-		ChainEndsAt  nullable.Nullable[time.Time] `json:"chainEndsAt"`
-		ChainId      string                       `json:"chainId"`
-		DisabledAt   nullable.Nullable[time.Time] `json:"disabledAt"`
+		// ChainEndsAt The chain's start plus the installation's current chain maximum age: no renewal of this chain lasts past it. It moves when an Installation Admin changes the maximum age. Null for a chain without a recorded start and for a remembered machine (ADR-0082), which has none.
+		ChainEndsAt nullable.Nullable[time.Time] `json:"chainEndsAt"`
+		ChainId     string                       `json:"chainId"`
+		DisabledAt  nullable.Nullable[time.Time] `json:"disabledAt"`
+
+		// OpenUntil Until when this credential can ask for its renewal, unless revoked, renewed or turned off.
+		OpenUntil    nullable.Nullable[time.Time] `json:"openUntil"`
 		RenewedFrom  nullable.Nullable[string]    `json:"renewedFrom"`
 		SupersededAt nullable.Nullable[time.Time] `json:"supersededAt"`
 	} `json:"remoteRenewal,omitempty"`
@@ -7851,11 +7907,19 @@ type RemoteRenewalSettings struct {
 	ChainMaxAgeSeconds int                       `json:"chainMaxAgeSeconds"`
 	LengthSeconds      int                       `json:"lengthSeconds"`
 	Mode               RemoteRenewalSettingsMode `json:"mode"`
-	Version            int                       `json:"version"`
+
+	// Remembered Whether people may remember their machines (ADR-0082 Decision 3).
+	Remembered               RemoteRenewalSettingsRemembered `json:"remembered"`
+	RememberedPeriodSeconds  int                             `json:"rememberedPeriodSeconds"`
+	RememberedSessionSeconds int                             `json:"rememberedSessionSeconds"`
+	Version                  int                             `json:"version"`
 }
 
 // RemoteRenewalSettingsMode defines model for RemoteRenewalSettings.Mode.
 type RemoteRenewalSettingsMode string
+
+// RemoteRenewalSettingsRemembered Whether people may remember their machines (ADR-0082 Decision 3).
+type RemoteRenewalSettingsRemembered string
 
 // RenewalEnrollment A machine's enrollment for remote renewal (ADR-0074 Decision 1). status unknown (only from getRenewalEnrollmentStatus) has no other member but status.
 type RenewalEnrollment struct {
@@ -7882,7 +7946,10 @@ type RenewalEnrollmentStatus string
 // RenewalEnrollmentPage defines model for RenewalEnrollmentPage.
 type RenewalEnrollmentPage struct {
 	// Blocked The installation blocks remote renewal.
-	Blocked            bool                      `json:"blocked"`
+	Blocked bool `json:"blocked"`
+
+	// CanRemember Confirming can also remember the machine (ADR-0082 Decision 2).
+	CanRemember        bool                      `json:"canRemember"`
 	ChainMaxAgeSeconds int                       `json:"chainMaxAgeSeconds"`
 	Client             nullable.Nullable[string] `json:"client"`
 	Email              nullable.Nullable[string] `json:"email"`
@@ -7896,6 +7963,12 @@ type RenewalEnrollmentPage struct {
 	// NameTaken Another machine of the caller holds that name.
 	NameTaken bool `json:"nameTaken"`
 
+	// Remembered The machine is remembered.
+	Remembered bool `json:"remembered"`
+
+	// RememberedPeriodSeconds How long after its session ended a remembered machine can ask.
+	RememberedPeriodSeconds int `json:"rememberedPeriodSeconds"`
+
 	// SuggestedName machine, with a number when another machine holds it.
 	SuggestedName string `json:"suggestedName"`
 }
@@ -7906,14 +7979,16 @@ type RenewalOperationId = string
 // RenewalPage What a renewal request's page shows (ADR-0074 Decision 3).
 type RenewalPage struct {
 	// Capped The quote is under 10 minutes away because of the chain cap; approving closes it as capped.
-	Capped       bool                      `json:"capped"`
-	ChainEndsAt  time.Time                 `json:"chainEndsAt"`
-	Client       nullable.Nullable[string] `json:"client"`
-	DashboardUrl nullable.Nullable[string] `json:"dashboardUrl"`
-	Email        nullable.Nullable[string] `json:"email"`
-	Machine      string                    `json:"machine"`
+	Capped bool `json:"capped"`
 
-	// QuotedExpiresAt min(now + renewal length, chain cap), rounded down to the minute; what approving gives.
+	// ChainEndsAt The chain's maximum age; null for a remembered machine.
+	ChainEndsAt  nullable.Nullable[time.Time] `json:"chainEndsAt"`
+	Client       nullable.Nullable[string]    `json:"client"`
+	DashboardUrl nullable.Nullable[string]    `json:"dashboardUrl"`
+	Email        nullable.Nullable[string]    `json:"email"`
+	Machine      string                       `json:"machine"`
+
+	// QuotedExpiresAt now + the session length, at most the chain cap, rounded down to the minute; what approving gives.
 	QuotedExpiresAt time.Time `json:"quotedExpiresAt"`
 
 	// Request A renewal request's state as the machine reads it (ADR-0074 Decision 2). Tokens, proofs and candidate hashes never appear.
@@ -9103,10 +9178,18 @@ type ChangeRemoteRenewalSettingsJSONBody struct {
 	ExpectedVersion    *int                                    `json:"expectedVersion,omitempty"`
 	LengthSeconds      int                                     `json:"lengthSeconds"`
 	Mode               ChangeRemoteRenewalSettingsJSONBodyMode `json:"mode"`
+
+	// Remembered Whether people may remember their machines. Left as it is when absent, like the next two.
+	Remembered               *ChangeRemoteRenewalSettingsJSONBodyRemembered `json:"remembered,omitempty"`
+	RememberedPeriodSeconds  *int                                           `json:"rememberedPeriodSeconds,omitempty"`
+	RememberedSessionSeconds *int                                           `json:"rememberedSessionSeconds,omitempty"`
 }
 
 // ChangeRemoteRenewalSettingsJSONBodyMode defines parameters for ChangeRemoteRenewalSettings.
 type ChangeRemoteRenewalSettingsJSONBodyMode string
+
+// ChangeRemoteRenewalSettingsJSONBodyRemembered defines parameters for ChangeRemoteRenewalSettings.
+type ChangeRemoteRenewalSettingsJSONBodyRemembered string
 
 // RequestInstallationUpgradePlanJSONBody defines parameters for RequestInstallationUpgradePlan.
 type RequestInstallationUpgradePlanJSONBody struct {
@@ -9194,6 +9277,12 @@ type RenameMyMachineJSONBody struct {
 	Name string `json:"name"`
 }
 
+// RememberMyMachineJSONBody defines parameters for RememberMyMachine.
+type RememberMyMachineJSONBody struct {
+	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
+	Assertion map[string]interface{} `json:"assertion"`
+}
+
 // SetMyNotificationUrlJSONBody defines parameters for SetMyNotificationUrl.
 type SetMyNotificationUrlJSONBody struct {
 	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
@@ -9234,6 +9323,15 @@ type ConfirmRenewalEnrollmentJSONBody struct {
 
 	// Name What to call the machine; without it, the page's suggestedName. One another machine of the caller holds is VALIDATION_FAILED with details.reason name-taken, and nothing is confirmed.
 	Name *string `json:"name,omitempty"`
+
+	// Remember Also remember the machine; the challenge must have been issued with the same choice.
+	Remember *bool `json:"remember,omitempty"`
+}
+
+// StartRenewalEnrollmentConfirmationParams defines parameters for StartRenewalEnrollmentConfirmation.
+type StartRenewalEnrollmentConfirmationParams struct {
+	// Remember Whether confirming also remembers the machine (ADR-0082 Decision 2); refused as startRememberMyMachine is.
+	Remember *bool `form:"remember,omitempty" json:"remember,omitempty"`
 }
 
 // ApproveRenewalJSONBody defines parameters for ApproveRenewal.
@@ -10425,6 +10523,9 @@ type ExchangeCliCredentialJSONRequestBody ExchangeCliCredentialJSONBody
 
 // RenameMyMachineJSONRequestBody defines body for RenameMyMachine for application/json ContentType.
 type RenameMyMachineJSONRequestBody RenameMyMachineJSONBody
+
+// RememberMyMachineJSONRequestBody defines body for RememberMyMachine for application/json ContentType.
+type RememberMyMachineJSONRequestBody RememberMyMachineJSONBody
 
 // SetMyNotificationUrlJSONRequestBody defines body for SetMyNotificationUrl for application/json ContentType.
 type SetMyNotificationUrlJSONRequestBody SetMyNotificationUrlJSONBody

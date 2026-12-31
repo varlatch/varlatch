@@ -73,6 +73,7 @@ import type {
   OwnPasskey,
   NotificationUrlState,
   MyMachine,
+  MyMachineRemembering,
   MyMachineSession,
   PendingRenewal,
   RemoteRenewalSettings,
@@ -391,7 +392,7 @@ export type { Approval, ApprovalChange, ApprovalOptions, CredentialLifetimeConfi
 export type { SecurityControlCounts, SecurityControlReport, SecurityReportEntry, SecurityReportReason } from "@varlatch/protocol";
 export type { AuditCredential, AuditEventFilters, DeviceSignInLookup, DeviceSignInStarted, ExposureConfirmation, ExposureReport, Invitation, InvitationGroup, MachineReach, OrgRole, ReachAction, MemberRemoval, MemberReview, OrganizationDeletion, IncidentFreeze, IncidentFreezeLift, IncidentFreezeState, ResumingTarget, OwnCredential, OwnPasskey, PasskeyConfirmationOptions, IssuedCliCredential, Profile, TailnetDevice, TailnetEndpoint, WhoAmI } from "@varlatch/protocol";
 /** Remote renewal (ADR-0074) and the notification URL its requests are announced at. */
-export type { MyMachine, MyMachineSession, NotificationUrlState, PendingRenewal, RemoteRenewalSettings, RenewalEnrollment, RenewalEnrollmentPage, RenewalPage, RenewalState } from "@varlatch/protocol";
+export type { MyMachine, MyMachineRemembering, MyMachineSession, NotificationUrlState, PendingRenewal, RemoteRenewalSettings, RenewalEnrollment, RenewalEnrollmentPage, RenewalPage, RenewalState } from "@varlatch/protocol";
 
 const AUDIT_FILTERS = [
   "decision",
@@ -2358,13 +2359,28 @@ export class VarlatchClient {
   }
 
   /** The caller's machines and their CLI sessions without remote renewal (ADR-0082 Decision 1; varlatchd only). */
-  listMyMachines(): Promise<{ machines: MyMachine[]; sessions: MyMachineSession[] }> {
+  listMyMachines(): Promise<{ machines: MyMachine[]; sessions: MyMachineSession[]; remembering: MyMachineRemembering }> {
     return this.request("GET", "/v1/me/machines");
   }
 
   /** Rename one of the caller's machines; a name another holds is VALIDATION_FAILED, reason name-taken. */
   renameMyMachine(machineId: string, name: string): Promise<void> {
     return this.request("PATCH", `/v1/me/machines/${encodeURIComponent(machineId)}`, { name });
+  }
+
+  /** Start remembering one of the caller's machines (ADR-0082 Decision 2): a challenge over the caller's trusted passkeys. */
+  startRememberMyMachine(machineId: string): Promise<ApprovalOptions> {
+    return this.request("POST", `/v1/me/machines/${encodeURIComponent(machineId)}/remember/options`);
+  }
+
+  /** Remember a machine with an assertion over the started challenge: it can then ask long after its session ended. */
+  rememberMyMachine(machineId: string, assertion: unknown): Promise<void> {
+    return this.request("POST", `/v1/me/machines/${encodeURIComponent(machineId)}/remember`, { assertion });
+  }
+
+  /** Stop remembering a machine; no passkey. */
+  forgetMyMachine(machineId: string): Promise<void> {
+    return this.request("DELETE", `/v1/me/machines/${encodeURIComponent(machineId)}/remember`);
   }
 
   /** The caller's pending remote renewal requests, newest first (ADR-0074 Decision 3; varlatchd only). */
@@ -2402,13 +2418,13 @@ export class VarlatchClient {
   }
 
   /** Start confirming a machine enrollment: a challenge over the caller's trusted passkeys, user verification required. */
-  startRenewalEnrollmentConfirmation(enrollmentId: string): Promise<ApprovalOptions> {
-    return this.request("POST", `/v1/me/renewal-enrollments/${encodeURIComponent(enrollmentId)}/options`);
+  startRenewalEnrollmentConfirmation(enrollmentId: string, remember = false): Promise<ApprovalOptions> {
+    return this.request("POST", `/v1/me/renewal-enrollments/${encodeURIComponent(enrollmentId)}/options${remember ? "?remember=true" : ""}`);
   }
 
   /** Confirm a machine enrollment with an assertion over the started challenge. */
-  confirmRenewalEnrollment(enrollmentId: string, assertion: unknown, name?: string): Promise<RenewalEnrollment> {
-    return this.request("POST", `/v1/me/renewal-enrollments/${encodeURIComponent(enrollmentId)}/confirm`, { assertion, ...(name === undefined ? {} : { name }) });
+  confirmRenewalEnrollment(enrollmentId: string, assertion: unknown, name?: string, remember = false): Promise<RenewalEnrollment> {
+    return this.request("POST", `/v1/me/renewal-enrollments/${encodeURIComponent(enrollmentId)}/confirm`, { assertion, ...(name === undefined ? {} : { name }), ...(remember ? { remember } : {}) });
   }
 
   /** Turn remote renewal off for the chain of one of the caller's credentials. */
@@ -2446,6 +2462,9 @@ export class VarlatchClient {
     mode: RemoteRenewalSettings["mode"];
     lengthSeconds: number;
     chainMaxAgeSeconds: number;
+    remembered?: RemoteRenewalSettings["remembered"];
+    rememberedPeriodSeconds?: number;
+    rememberedSessionSeconds?: number;
     expectedVersion?: number;
   }): Promise<RemoteRenewalSettings> {
     return this.request("PUT", "/v1/installation/remote-renewal", input);

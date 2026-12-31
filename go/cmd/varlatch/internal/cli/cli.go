@@ -258,6 +258,7 @@ func (r *Run) finish(err error) int {
 	if err == nil {
 		return ExitOK
 	}
+	defer r.sayWhatHelps(err) // after the error itself
 	err = r.mapClientError(err)
 	// No home directory to find the configuration in: the command line (or
 	// the environment) must give one, as in main.ts's catch.

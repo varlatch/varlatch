@@ -91,7 +91,7 @@ export function closedText(page: RenewalPage, now: number): { title: string; bod
 export function cappedText(page: RenewalPage, now: number): string {
   const live = new Date(page.sourceExpiresAt).getTime() > now;
   return (
-    `This machine's renewals end at ${formatDateTime(page.chainEndsAt)}. ` +
+    (page.chainEndsAt ? `This machine's renewals end at ${formatDateTime(page.chainEndsAt)}. ` : "This machine can get no more renewals. ") +
     (live ? `Its current session stays live until ${formatDateTime(page.sourceExpiresAt)}.` : "Its session has expired.") +
     " Sign in at the machine to continue."
   );
@@ -100,7 +100,7 @@ export function cappedText(page: RenewalPage, now: number): string {
 function refusedText(rule: string | null, machine: string): string {
   switch (rule) {
     case "sign-in-again":
-      return `${machine}'s session expired more than 24 hours ago, so it can no longer be renewed. Sign in at the machine again.`;
+      return `${machine}'s session ended too long ago to be renewed. Sign in at the machine again.`;
     case "blocked":
       return "An Installation Admin has blocked remote renewal on this installation. Nothing was renewed.";
     case "identity-disabled":
@@ -117,6 +117,10 @@ export function reasonOf(err: unknown): string | null {
   if (err instanceof VarlatchApiError && typeof err.details?.reason === "string") return err.details.reason;
   return null;
 }
+
+/** What remembering a computer means, in one sentence, for its dialog and the confirmation page. */
+export const rememberText = (periodSeconds: number) =>
+  `Even if it was off for a while, it can ask you for up to ${duration(periodSeconds)} after it was last signed in. You still say yes every time.`;
 
 /** The passkey prompt did not complete in the browser: nothing was sent. */
 export function promptFailed(err: unknown): string {

@@ -35,8 +35,8 @@ import (
 
 // Remote renewal limits (ADR-0074 Decisions 1 to 4).
 const (
-	// RenewalGrace is how long after its expiry an unrevoked credential may
-	// still ask (Decision 2).
+	// RenewalGrace is how long after its expiry an unrevoked credential of a
+	// chain that is not remembered may still ask (Decision 2).
 	RenewalGrace = 24 * time.Hour
 	// renewalRequestLife is how long a request stays pending.
 	renewalRequestLife = 10 * time.Minute
@@ -75,6 +75,14 @@ const (
 	ChainMaxAgeMax       = 2_592_000
 )
 
+// Remembered machine settings bounds (ADR-0082 Decision 3), in seconds.
+const (
+	RememberedPeriodMin  = 604_800
+	RememberedPeriodMax  = 31_536_000
+	RememberedSessionMin = 1800
+	RememberedSessionMax = 86_400
+)
+
 // The installation switch (Decision 7).
 const (
 	RemoteRenewalAllowed = "allowed"
@@ -89,17 +97,53 @@ type RenewalSettings struct {
 	// how long after its enrollment a chain's credentials may last.
 	LengthSeconds      int64
 	ChainMaxAgeSeconds int64
-	Version            int64
+	// Remembered is whether a chain its person remembered (ADR-0082
+	// Decision 2) gets the longer rules: RememberedPeriodSeconds after its
+	// session ended to ask, and sessions of RememberedSessionSeconds.
+	Remembered               string
+	RememberedPeriodSeconds  int64
+	RememberedSessionSeconds int64
+	Version                  int64
 }
 
 func (r RenewalSettings) blocked() bool { return r.Mode != RemoteRenewalAllowed }
 
-func (r RenewalSettings) length() int64 { return r.LengthSeconds * int64(time.Second/time.Microsecond) }
+func seconds(n int64) int64 { return n * int64(time.Second/time.Microsecond) }
 
-// chainCap is when no credential of a chain started at startedAt may
-// expire after.
-func (r RenewalSettings) chainCap(startedAt int64) int64 {
-	return startedAt + r.ChainMaxAgeSeconds*int64(time.Second/time.Microsecond)
+// chainRules are one chain's limits: how long after its session ended it may
+// ask, how long a renewed session lasts and when no session of it may last
+// past (0: never).
+type chainRules struct {
+	window, length, cap int64
+}
+
+// rules are the limits of a chain started at startedAt, the one place that
+// decides them (ADR-0082 Decision 2): ADR-0074's, or a remembered chain's
+// while the installation allows remembering.
+func (r RenewalSettings) rules(startedAt int64, rememberedAt sql.NullInt64) chainRules {
+	if rememberedAt.Valid && r.Remembered == RemoteRenewalAllowed {
+		return chainRules{window: seconds(r.RememberedPeriodSeconds), length: seconds(r.RememberedSessionSeconds)}
+	}
+	return chainRules{window: micro(RenewalGrace), length: seconds(r.LengthSeconds), cap: startedAt + seconds(r.ChainMaxAgeSeconds)}
+}
+
+// askUntil is until when a chain whose session ends or ended at expiresAt
+// may ask.
+func (c chainRules) askUntil(expiresAt int64) int64 {
+	if c.cap == 0 {
+		return expiresAt + c.window
+	}
+	return min(expiresAt+c.window, c.cap-micro(renewalChainMinLeft))
+}
+
+// quote is the quoted expiry at now: now plus the session length, at most
+// the cap, rounded down to the minute (ADR-0074 Decision 3).
+func (c chainRules) quote(now int64) int64 {
+	at := now + c.length
+	if c.cap != 0 {
+		at = min(at, c.cap)
+	}
+	return roundDownToMinute(at)
 }
 
 func renewalSettings(ctx context.Context, db query.DBTX) (RenewalSettings, error) {
@@ -109,7 +153,8 @@ func renewalSettings(ctx context.Context, db query.DBTX) (RenewalSettings, error
 	}
 	return RenewalSettings{
 		InstallationID: row.ID, Mode: row.RemoteRenewal, LengthSeconds: row.RemoteRenewalLength,
-		ChainMaxAgeSeconds: row.RemoteRenewalChainMaxAge, Version: row.RemoteRenewalSettingsVersion,
+		ChainMaxAgeSeconds: row.RemoteRenewalChainMaxAge, Remembered: row.RememberedMachines, RememberedPeriodSeconds: row.RememberedPeriod,
+		RememberedSessionSeconds: row.RememberedSessionLength, Version: row.RemoteRenewalSettingsVersion,
 	}, nil
 }
 
@@ -118,11 +163,31 @@ func (s *Service) RemoteRenewalSettings(ctx context.Context) (RenewalSettings, e
 	return renewalSettings(ctx, s.store.Reader())
 }
 
+// RememberedChange is a change of the remembered machine settings; what is
+// nil stays as it is.
+type RememberedChange struct {
+	Mode           *string
+	PeriodSeconds  *int64
+	SessionSeconds *int64
+}
+
+func (c RememberedChange) check() error {
+	switch {
+	case c.Mode != nil && *c.Mode != RemoteRenewalAllowed && *c.Mode != RemoteRenewalBlocked:
+		return domainerr.New("VALIDATION_FAILED", `remembered: must be "allowed" or "blocked"`)
+	case c.PeriodSeconds != nil && (*c.PeriodSeconds < RememberedPeriodMin || *c.PeriodSeconds > RememberedPeriodMax):
+		return domainerr.New("VALIDATION_FAILED", "rememberedPeriodSeconds: must be 604800 (7 days) to 31536000 (365 days)")
+	case c.SessionSeconds != nil && (*c.SessionSeconds < RememberedSessionMin || *c.SessionSeconds > RememberedSessionMax):
+		return domainerr.New("VALIDATION_FAILED", "rememberedSessionSeconds: must be 1800 (30 minutes) to 86400 (24 hours)")
+	}
+	return nil
+}
+
 // ChangeRemoteRenewalSettings is an Installation Admin's change of the
 // settings, in one write job with installation.remote_renewal_changed;
 // expectedVersion, when set, must be the version now (VERSION_CONFLICT
 // otherwise). A change constrains future approvals only (Decision 4).
-func (s *Service) ChangeRemoteRenewalSettings(ctx context.Context, p *Principal, mode string, lengthSeconds, chainMaxAgeSeconds int64, expectedVersion *int64, requestID string) (RenewalSettings, error) {
+func (s *Service) ChangeRemoteRenewalSettings(ctx context.Context, p *Principal, mode string, lengthSeconds, chainMaxAgeSeconds int64, remembered RememberedChange, expectedVersion *int64, requestID string) (RenewalSettings, error) {
 	if p == nil || p.Identity.Kind != "human" || !p.Identity.InstallationAdmin {
 		return RenewalSettings{}, domainerr.New("PERMISSION_DENIED", "Only an Installation Admin may change the remote renewal settings")
 	}
@@ -134,6 +199,9 @@ func (s *Service) ChangeRemoteRenewalSettings(ctx context.Context, p *Principal,
 	}
 	if chainMaxAgeSeconds < ChainMaxAgeMin || chainMaxAgeSeconds > ChainMaxAgeMax {
 		return RenewalSettings{}, domainerr.New("VALIDATION_FAILED", "chainMaxAgeSeconds: must be 86400 (1 day) to 2592000 (30 days)")
+	}
+	if err := remembered.check(); err != nil {
+		return RenewalSettings{}, err
 	}
 	var out RenewalSettings
 	err := s.store.Write(ctx, func(tx *storage.Tx) error {
@@ -148,6 +216,8 @@ func (s *Service) ChangeRemoteRenewalSettings(ctx context.Context, p *Principal,
 		}
 		n, err := q.SetRemoteRenewalSettings(ctx, query.SetRemoteRenewalSettingsParams{
 			Mode: mode, Length: lengthSeconds, ChainMaxAge: chainMaxAgeSeconds, ExpectedVersion: expected,
+			RememberedMachines: orElse(remembered.Mode, before.Remembered), RememberedPeriod: orElse(remembered.PeriodSeconds, before.RememberedPeriodSeconds),
+			RememberedSessionLength: orElse(remembered.SessionSeconds, before.RememberedSessionSeconds),
 		})
 		if err != nil {
 			return err
@@ -167,6 +237,10 @@ func (s *Service) ChangeRemoteRenewalSettings(ctx context.Context, p *Principal,
 				{Key: "chainMaxAgeSeconds", Value: out.ChainMaxAgeSeconds}, {Key: "version", Value: out.Version},
 				{Key: "previousMode", Value: before.Mode}, {Key: "previousRenewalLengthSeconds", Value: before.LengthSeconds},
 				{Key: "previousChainMaxAgeSeconds", Value: before.ChainMaxAgeSeconds},
+				{Key: "remembered", Value: out.Remembered}, {Key: "rememberedPeriodSeconds", Value: out.RememberedPeriodSeconds},
+				{Key: "rememberedSessionSeconds", Value: out.RememberedSessionSeconds},
+				{Key: "previousRemembered", Value: before.Remembered}, {Key: "previousRememberedPeriodSeconds", Value: before.RememberedPeriodSeconds},
+				{Key: "previousRememberedSessionSeconds", Value: before.RememberedSessionSeconds},
 			},
 		})
 	})
@@ -417,11 +491,16 @@ func roundDownToMinute(micros int64) int64 {
 	return micros - micros%minute
 }
 
-// quoteAt is the quoted expiry at now for a chain started at startedAt:
-// min(now + renewal length, chain cap), rounded down to the minute
-// (Decision 3).
-func quoteAt(now int64, settings RenewalSettings, startedAt int64) int64 {
-	return roundDownToMinute(min(now+settings.length(), settings.chainCap(startedAt)))
+func orElse[T any](v *T, otherwise T) T {
+	if v == nil {
+		return otherwise
+	}
+	return *v
+}
+
+// chainRulesOf are the rules of c's chain.
+func chainRulesOf(c query.RenewalCredentialRow, settings RenewalSettings) chainRules {
+	return settings.rules(c.ChainStartedAt.Int64, c.RememberedAt)
 }
 
 // nullTime is a time column.

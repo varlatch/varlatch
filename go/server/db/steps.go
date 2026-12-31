@@ -974,4 +974,17 @@ ALTER TABLE entry_links ADD COLUMN as_enterer INTEGER NOT NULL DEFAULT 0
   CHECK (as_enterer = 0 OR as_enterer = 1 AND restricted_to <> 'anyone');
 ALTER TABLE identities ADD COLUMN connected_app TEXT CHECK (connected_app <> '');
 `},
+	// 25: remembered machines (ADR-0082 Decisions 2 and 3): blocked until an
+	// admin allows them. Neither is read by schema 24's varlatchd, which goes
+	// on holding every chain to ADR-0074's shorter limits: rollback-safe from 18.
+	{To: 25, CompatibleFrom: 18, SQL: `
+ALTER TABLE renewal_enrollments ADD COLUMN remembered_at INTEGER
+  CHECK (remembered_at IS NULL OR chain_id IS NOT NULL AND public_key_mldsa65 IS NOT NULL);
+ALTER TABLE installation ADD COLUMN remembered_machines TEXT NOT NULL DEFAULT 'blocked'
+  CHECK (remembered_machines IN ('allowed', 'blocked'));
+ALTER TABLE installation ADD COLUMN remembered_period INTEGER NOT NULL DEFAULT 7776000
+  CHECK (remembered_period BETWEEN 604800 AND 31536000);
+ALTER TABLE installation ADD COLUMN remembered_session_length INTEGER NOT NULL DEFAULT 43200
+  CHECK (remembered_session_length BETWEEN 1800 AND 86400);
+`},
 }

@@ -491,8 +491,9 @@ paths:
       summary: Installation Admin only, the remote renewal settings
       description: >
         ADR-0074 Decisions 4 and 7, varlatchd only: whether remote renewal
-        is allowed, the renewal length, the chain's maximum age and the
-        settings version each change increments.
+        is allowed, the renewal length, the chain's maximum age, the
+        remembered machine settings (ADR-0082 Decision 3) and the settings
+        version each change increments.
       responses:
         "200":
           description: The settings
@@ -506,7 +507,8 @@ paths:
       operationId: changeRemoteRenewalSettings
       summary: Installation Admin only, change the remote renewal settings
       description: >
-        Sets all three, in one write job with an
+        Sets the first three, and of the remembered machine settings
+        (ADR-0082 Decision 3) those given, in one write job with an
         installation.remote_renewal_changed audit event. lengthSeconds is
         1800 to 86400, chainMaxAgeSeconds 86400 to 2592000. With
         expectedVersion, a settings version that changed meanwhile is
@@ -522,6 +524,12 @@ paths:
                 mode: { type: string, enum: [allowed, blocked] }
                 lengthSeconds: { type: integer, minimum: 1800, maximum: 86400 }
                 chainMaxAgeSeconds: { type: integer, minimum: 86400, maximum: 2592000 }
+                remembered:
+                  type: string
+                  enum: [allowed, blocked]
+                  description: Whether people may remember their machines. Left as it is when absent, like the next two.
+                rememberedPeriodSeconds: { type: integer, minimum: 604800, maximum: 31536000 }
+                rememberedSessionSeconds: { type: integer, minimum: 1800, maximum: 86400 }
                 expectedVersion: { type: integer, minimum: 1 }
       responses:
         "200":
@@ -4872,7 +4880,8 @@ paths:
         waiting come first. A machine that needs a sign-in is left out once
         another has its name, or 30 days after its session ended; one that
         was revoked or signed out is not listed. sessions are the caller's
-        valid CLI sessions that are not enrolled. Requires the dashboard's
+        valid CLI sessions that are not enrolled. remembering is what
+        remembering a machine gives on this installation. Requires the dashboard's
         session bearer. Cache-Control no-store.
       responses:
         "200":
@@ -4881,8 +4890,9 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [machines, sessions]
+                required: [machines, sessions, remembering]
                 properties:
+                  remembering: { $ref: "#/components/schemas/MyMachineRemembering" }
                   machines:
                     type: array
                     items: { $ref: "#/components/schemas/MyMachine" }
@@ -4917,6 +4927,77 @@ paths:
                 name: { type: string, minLength: 1, maxLength: 64 }
       responses:
         "204": { description: Renamed }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/machines/{machine}/remember/options:
+    post:
+      tags: [identities]
+      operationId: startRememberMyMachine
+      summary: Start remembering one of the caller's machines with a trusted passkey
+      description: >
+        ADR-0082 Decision 2, varlatchd only. WebAuthn request options over
+        the caller's trusted passkeys, user verification required, with a
+        one-use challenge valid 5 minutes, bound to remembering this machine,
+        the person and the dashboard session. A machine that cannot be
+        remembered now is PERMISSION_DENIED with details.reason
+        remember-refused and details.rule, as MyMachine's rememberRule.
+        Another person's machine, or none, is RESOURCE_NOT_FOUND. Requires
+        the dashboard's session bearer. Cache-Control no-store.
+      parameters:
+        - { name: machine, in: path, required: true, description: The machine's chain id., schema: { type: string } }
+      responses:
+        "200":
+          description: The challenge
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApprovalOptions" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/machines/{machine}/remember:
+    post:
+      tags: [identities]
+      operationId: rememberMyMachine
+      summary: Remember one of the caller's machines
+      description: >
+        ADR-0082 Decision 2, varlatchd only. The machine can then ask for a
+        new session until the remembered period after its last one ended,
+        without the chain's maximum age; each session still takes the
+        caller's approval. The assertion must answer the challenge of
+        startRememberMyMachine. Refused as that is. Requires the dashboard's
+        session bearer. Cache-Control no-store.
+      parameters:
+        - { name: machine, in: path, required: true, description: The machine's chain id., schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assertion]
+              properties:
+                assertion:
+                  type: object
+                  additionalProperties: true
+                  description: WebAuthn authentication response (AuthenticationResponseJSON).
+      responses:
+        "204": { description: Remembered }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [identities]
+      operationId: forgetMyMachine
+      summary: Stop remembering one of the caller's machines
+      description: >
+        ADR-0082 Decision 2, varlatchd only. The machine is back under the
+        ordinary limits at its next request or approval; sessions already
+        issued stay valid. No passkey. Requires the dashboard's session
+        bearer.
+      parameters:
+        - { name: machine, in: path, required: true, description: The machine's chain id., schema: { type: string } }
+      responses:
+        "204": { description: Not remembered }
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
@@ -5097,10 +5178,16 @@ paths:
       description: >
         WebAuthn request options over the caller's trusted passkeys, user
         verification required, with a one-use challenge valid 5 minutes,
-        bound to the enrollment, the person and the dashboard session.
+        bound to the enrollment, the choice to remember the machine, the
+        person and the dashboard session.
         Requires the dashboard's session bearer. Cache-Control no-store.
       parameters:
         - { name: enrollment, in: path, required: true, schema: { type: string } }
+        - name: remember
+          in: query
+          required: false
+          description: Whether confirming also remembers the machine (ADR-0082 Decision 2); refused as startRememberMyMachine is.
+          schema: { type: boolean }
       responses:
         "200":
           description: The confirmation challenge
@@ -5145,6 +5232,9 @@ paths:
                     suggestedName. One another machine of the caller holds is
                     VALIDATION_FAILED with details.reason name-taken, and
                     nothing is confirmed.
+                remember:
+                  type: boolean
+                  description: Also remember the machine; the challenge must have been issued with the same choice.
       responses:
         "200":
           description: The confirmed enrollment
@@ -10937,7 +11027,7 @@ components:
             before 0.14.0; absent from older servers.
         remoteRenewal:
           type: object
-          required: [chainId, renewedFrom, activatedAt, supersededAt, disabledAt, chainEndsAt]
+          required: [chainId, renewedFrom, activatedAt, supersededAt, disabledAt, chainEndsAt, openUntil]
           description: >
             varlatchd only, present for a credential of a remote renewal
             chain (ADR-0074): its chain, the credential it renewed, when it
@@ -10957,7 +11047,12 @@ components:
                 The chain's start plus the installation's current chain
                 maximum age: no renewal of this chain lasts past it. It
                 moves when an Installation Admin changes the maximum age.
-                Null only for a chain without a recorded start.
+                Null for a chain without a recorded start and for a
+                remembered machine (ADR-0082), which has none.
+            openUntil:
+              type: [string, "null"]
+              format: date-time
+              description: Until when this credential can ask for its renewal, unless revoked, renewed or turned off.
 
     OwnPasskey:
       type: object
@@ -11874,7 +11969,7 @@ components:
 
     RenewalEnrollmentPage:
       type: object
-      required: [enrollment, machine, nameTaken, suggestedName, client, email, chainMaxAgeSeconds, blocked]
+      required: [enrollment, machine, nameTaken, suggestedName, client, email, chainMaxAgeSeconds, blocked, canRemember, remembered, rememberedPeriodSeconds]
       properties:
         enrollment: { $ref: "#/components/schemas/RenewalEnrollment" }
         machine: { type: string, description: "The name the machine proposed, or has once confirmed; untrusted text." }
@@ -11884,6 +11979,9 @@ components:
         email: { type: [string, "null"] }
         chainMaxAgeSeconds: { type: integer }
         blocked: { type: boolean, description: The installation blocks remote renewal. }
+        canRemember: { type: boolean, description: Confirming can also remember the machine (ADR-0082 Decision 2). }
+        remembered: { type: boolean, description: The machine is remembered. }
+        rememberedPeriodSeconds: { type: integer, description: How long after its session ended a remembered machine can ask. }
 
     RenewalState:
       type: object
@@ -11919,7 +12017,7 @@ components:
 
     MyMachine:
       type: object
-      required: [id, credentialId, name, named, system, state, enrolledAt, lastUsedAt, sessionExpiresAt, pickedUp, rule, askUntil, request]
+      required: [id, credentialId, name, named, system, state, enrolledAt, lastUsedAt, sessionExpiresAt, pickedUp, rule, askUntil, remembered, rememberRule, request]
       description: One of the caller's machines (ADR-0082 Decision 1), a remote renewal chain.
       properties:
         id: { type: string, description: The chain's id. }
@@ -11940,8 +12038,24 @@ components:
         pickedUp: { type: boolean, description: False for an approved session the machine has not used yet. }
         rule: { type: [string, "null"], description: "Why it cannot ask, one of createRenewal's rules; null when it can." }
         askUntil: { type: [string, "null"], format: date-time, description: Until when it can ask; null when it cannot. }
+        remembered: { type: boolean, description: "Its person remembered it (ADR-0082 Decision 2); it counts while the installation allows it." }
+        rememberRule:
+          type: [string, "null"]
+          description: >
+            Why it cannot be remembered now: remember-blocked, one-key (its
+            older enrollment has one machine key; sign in there and enroll
+            again) or one of createRenewal's rules; null when it can.
         request:
           anyOf: [{ $ref: "#/components/schemas/PendingRenewal" }, { type: "null" }]
+
+    MyMachineRemembering:
+      type: object
+      required: [allowed, periodSeconds, sessionSeconds]
+      description: What remembering a machine gives on this installation (ADR-0082 Decision 3).
+      properties:
+        allowed: { type: boolean }
+        periodSeconds: { type: integer, description: How long after its session ended a remembered machine can ask. }
+        sessionSeconds: { type: integer, description: How long a remembered machine's renewed session lasts. }
 
     MyMachineSession:
       type: object
@@ -11984,19 +12098,22 @@ components:
         quotedExpiresAt:
           type: string
           format: date-time
-          description: min(now + renewal length, chain cap), rounded down to the minute; what approving gives.
+          description: now + the session length, at most the chain cap, rounded down to the minute; what approving gives.
         settingsVersion: { type: integer }
-        chainEndsAt: { type: string, format: date-time }
+        chainEndsAt: { type: [string, "null"], format: date-time, description: The chain's maximum age; null for a remembered machine. }
         shortensSource: { type: boolean, description: Approving lowers the current session's expiry to the quote. }
         capped: { type: boolean, description: The quote is under 10 minutes away because of the chain cap; approving closes it as capped. }
 
     RemoteRenewalSettings:
       type: object
-      required: [mode, lengthSeconds, chainMaxAgeSeconds, version]
+      required: [mode, lengthSeconds, chainMaxAgeSeconds, remembered, rememberedPeriodSeconds, rememberedSessionSeconds, version]
       properties:
         mode: { type: string, enum: [allowed, blocked] }
         lengthSeconds: { type: integer }
         chainMaxAgeSeconds: { type: integer }
+        remembered: { type: string, enum: [allowed, blocked], description: Whether people may remember their machines (ADR-0082 Decision 3). }
+        rememberedPeriodSeconds: { type: integer }
+        rememberedSessionSeconds: { type: integer }
         version: { type: integer }
 
     ApprovalOptions:

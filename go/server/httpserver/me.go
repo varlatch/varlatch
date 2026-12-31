@@ -155,6 +155,7 @@ func (o *operations) ListMyCredentials(ctx context.Context, _ api.ListMyCredenti
 				{Key: "chainId", Value: rr.ChainID}, {Key: "renewedFrom", Value: orNull(rr.RenewedFrom, id[string])},
 				{Key: "activatedAt", Value: orNull(rr.ActivatedAt, iso)}, {Key: "supersededAt", Value: orNull(rr.SupersededAt, iso)},
 				{Key: "disabledAt", Value: orNull(rr.DisabledAt, iso)}, {Key: "chainEndsAt", Value: orNull(rr.ChainEndsAt, iso)},
+				{Key: "openUntil", Value: orNull(rr.OpenUntil, iso)},
 			}})
 		}
 		items = append(items, item)

@@ -444,6 +444,9 @@ type Installation struct {
 	RemoteRenewalLength          int64
 	RemoteRenewalChainMaxAge     int64
 	RemoteRenewalSettingsVersion int64
+	RememberedMachines           string
+	RememberedPeriod             int64
+	RememberedSessionLength      int64
 }
 
 type InvitationGroup struct {
@@ -752,6 +755,7 @@ type RenewalEnrollment struct {
 	UserVerified     sql.NullInt64
 	PublicKeyMldsa65 sql.NullString
 	MachineName      sql.NullString
+	RememberedAt     sql.NullInt64
 }
 
 type RenewalRequest struct {

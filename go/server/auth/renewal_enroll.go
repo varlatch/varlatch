@@ -258,6 +258,34 @@ type EnrollmentPage struct {
 	Email              *string
 	ChainMaxAgeSeconds int64
 	Blocked            bool
+	// CanRemember is whether confirming may also remember the machine
+	// (ADR-0082 Decision 2), Remembered whether it did, and
+	// RememberedPeriodSeconds for how long it may then ask.
+	CanRemember             bool
+	Remembered              bool
+	RememberedPeriodSeconds int64
+}
+
+// enrollmentRememberRule is why confirming an enrollment cannot also remember
+// its machine, "" when it can. Whether the session may start a chain at all is
+// enrollable's to say.
+func enrollmentRememberRule(row query.RenewalEnrollment, settings RenewalSettings) string {
+	switch {
+	case settings.Remembered != RemoteRenewalAllowed:
+		return RuleRememberBlocked
+	case !row.PublicKeyMldsa65.Valid:
+		return RuleOneKey
+	}
+	return ""
+}
+
+// enrollmentTarget is what confirming an enrollment binds its challenge to:
+// the enrollment and whether the machine is also remembered.
+func enrollmentTarget(enrollmentID string, remember bool) string {
+	if remember {
+		return rememberTarget(enrollmentID)
+	}
+	return enrollmentID
 }
 
 // ownEnrollment reads an enrollment of identityID; ErrOtherAccount for
@@ -288,6 +316,7 @@ func (s *Service) GetEnrollmentPage(ctx context.Context, enrollmentID, identityI
 	out := EnrollmentPage{
 		Enrollment: enrollmentOf(row, s.micros()), Machine: suggestedMachineName(row.MachineName, c.Name, c.Client), Client: ptrStr(c.Client),
 		ChainMaxAgeSeconds: settings.ChainMaxAgeSeconds, Blocked: settings.blocked(),
+		CanRemember: enrollmentRememberRule(row, settings) == "", Remembered: row.RememberedAt.Valid, RememberedPeriodSeconds: settings.RememberedPeriodSeconds,
 	}
 	taken, err := takenNames(ctx, db, identityID, row.ChainID.String, s.micros())
 	if err != nil {
@@ -383,9 +412,9 @@ func enrollmentNotPending(status string) error {
 }
 
 // EnrollmentChallenge is POST /v1/me/renewal-enrollments/{enrollment}/options:
-// a challenge bound to the enrollment, the person and the dashboard
-// session, over the person's trusted passkeys, user verification required.
-func (s *Service) EnrollmentChallenge(ctx context.Context, enrollmentID, identityID, sessionID string) (RequestOptions, error) {
+// a challenge bound to the enrollment, whether the machine is also
+// remembered, the person and the dashboard session, over the person's trusted passkeys, user verification required.
+func (s *Service) EnrollmentChallenge(ctx context.Context, enrollmentID, identityID, sessionID string, remember bool) (RequestOptions, error) {
 	if s.rp == nil {
 		return RequestOptions{}, errNoPublicURL
 	}
@@ -398,7 +427,16 @@ func (s *Service) EnrollmentChallenge(ctx context.Context, enrollmentID, identit
 		if e := enrollmentOf(row, s.micros()); e.Status != EnrollmentPending {
 			return enrollmentNotPending(e.Status)
 		}
-		out, err = s.renewalChallenge(ctx, tx, "enrollment", enrollmentID, identityID, sessionID, nil)
+		if remember {
+			settings, err := renewalSettings(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if rule := enrollmentRememberRule(row, settings); rule != "" {
+				return rememberRefusal(rule)
+			}
+		}
+		out, err = s.renewalChallenge(ctx, tx, "enrollment", enrollmentTarget(enrollmentID, remember), identityID, sessionID, nil)
 		return err
 	})
 	return out, err
@@ -422,10 +460,11 @@ func passkeyRefusal(reason string) error {
 // and the installation switch, verify the assertion with a trusted passkey
 // and user verification, and start the chain: renewal_key, chain_id and
 // chain_started_at on the credential, under the name the person chose (nil
-// takes the suggested one). A name another machine holds is refused before
+// takes the suggested one), and remembers the machine when the person chose
+// that too (ADR-0082 Decision 2). A name another machine holds is refused before
 // the challenge is spent. A refused challenge or assertion
 // stays consumed and is audited.
-func (s *Service) ConfirmEnrollment(ctx context.Context, enrollmentID, identityID, sessionID string, response json.RawMessage, chosen *string, requestID string) (RenewalEnrollment, error) {
+func (s *Service) ConfirmEnrollment(ctx context.Context, enrollmentID, identityID, sessionID string, response json.RawMessage, chosen *string, remember bool, requestID string) (RenewalEnrollment, error) {
 	if s.rp == nil {
 		return RenewalEnrollment{}, errNoPublicURL
 	}
@@ -460,7 +499,7 @@ func (s *Service) ConfirmEnrollment(ctx context.Context, enrollmentID, identityI
 		if chosen != nil && taken[nameKey(name)] {
 			return machineNameTaken(name)
 		}
-		bound, err := s.consumeRenewalChallenge(ctx, tx, "enrollment", enrollmentID, identityID, sessionID, response)
+		bound, err := s.consumeRenewalChallenge(ctx, tx, "enrollment", enrollmentTarget(enrollmentID, remember), identityID, sessionID, response)
 		if err != nil {
 			return err
 		}
@@ -475,6 +514,12 @@ func (s *Service) ConfirmEnrollment(ctx context.Context, enrollmentID, identityI
 		if err := enrollable(c, settings, now); err != nil {
 			refused = err
 			return nil
+		}
+		if remember {
+			if rule := enrollmentRememberRule(row, settings); rule != "" {
+				refused = rememberRefusal(rule)
+				return nil
+			}
 		}
 		var evidence *Evidence
 		reason := refusalChallenge
@@ -522,6 +567,11 @@ func (s *Service) ConfirmEnrollment(ctx context.Context, enrollmentID, identityI
 			jsvalue.Object{{Key: "enrollmentId", Value: row.ID}, {Key: "passkeyId", Value: evidence.PasskeyID},
 				{Key: "userVerified", Value: evidence.UserVerified}, {Key: "keyFingerprint", Value: KeyFingerprint(row.PublicKey)}, {Key: "name", Value: name}}); err != nil {
 			return err
+		}
+		if remember {
+			if err := rememberChain(ctx, tx, now, identityID, c.ID, chainID, evidence, requestID); err != nil {
+				return err
+			}
 		}
 		after, err := q.RenewalEnrollment(ctx, row.ID)
 		if err != nil {

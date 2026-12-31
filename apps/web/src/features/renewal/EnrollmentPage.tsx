@@ -8,10 +8,10 @@ import { VarlatchApiError, type RenewalEnrollmentPage } from "@varlatch/sdk";
 import { displayEmail } from "../../lib/identity";
 import { useSession } from "../../lib/session";
 import { countdown, useNow } from "../../lib/time";
-import { Button, Callout, Field, Input, Spinner } from "../../components/ui";
+import { Button, Callout, Checkbox, Field, Input, Spinner } from "../../components/ui";
 import { errorMessage } from "../../shell/Shell";
 import { Frame, OtherAccount } from "./RenewalRequestPage";
-import { duration, nameRefusal, passkeyRefusal, promptFailed, secureOrigin } from "./renewal";
+import { duration, nameRefusal, passkeyRefusal, promptFailed, rememberText, secureOrigin } from "./renewal";
 
 /**
  * Confirming a machine's enrollment for remote renewal (ADR-0074 Decision
@@ -35,6 +35,8 @@ export function EnrollmentPage() {
   const [error, setError] = useState<string | null>(null);
   // What the person typed; null: the server's suggestion.
   const [typed, setTyped] = useState<string | null>(null);
+  // Never preselected (ADR-0082 Decision 2).
+  const [remember, setRemember] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -71,14 +73,15 @@ export function EnrollmentPage() {
   const { enrollment } = page;
   const name = typed ?? page.suggestedName;
 
-  const options = async () => (await api.startRenewalEnrollmentConfirmation(id)).publicKey as unknown as PublicKeyCredentialRequestOptionsJSON;
+  const remembers = remember && page.canRemember;
+  const options = async (withRemember: boolean) => (await api.startRenewalEnrollmentConfirmation(id, withRemember)).publicKey as unknown as PublicKeyCredentialRequestOptionsJSON;
 
   const confirm = async () => {
     setBusy("confirm");
     setError(null);
     setNameError(null);
     try {
-      const optionsJSON = await options();
+      const optionsJSON = await options(remembers);
       let assertion: unknown;
       try {
         assertion = await startAuthentication({ optionsJSON });
@@ -86,7 +89,7 @@ export function EnrollmentPage() {
         setError(`${promptFailed(err)} Nothing was confirmed.`);
         return;
       }
-      await api.confirmRenewalEnrollment(id, assertion, name);
+      await api.confirmRenewalEnrollment(id, assertion, name, remembers);
       await loaded.refetch();
     } catch (err) {
       if (err instanceof VarlatchApiError && err.code === "STATE_CHANGED") {
@@ -110,7 +113,7 @@ export function EnrollmentPage() {
     setBusy("test");
     setTest(null);
     try {
-      const optionsJSON = await options();
+      const optionsJSON = await options(false);
       try {
         await startAuthentication({ optionsJSON });
         setTest({ ok: true, text: "This device has a trusted passkey that works here. Renewal requests can be approved from it." });
@@ -135,7 +138,7 @@ export function EnrollmentPage() {
           <span className="block [overflow-wrap:anywhere] font-medium">{displayEmail(page.email) ?? "your account"}</span>
           <span className="block [overflow-wrap:anywhere] font-mono text-[12.5px] text-muted">on {location.origin}</span>
         </div>
-        <Body page={page} now={now} />
+        <Body page={page} now={now} remembers={remembers} />
         {enrollment.status === "pending" && !page.blocked && (
           <>
             <Field
@@ -168,6 +171,17 @@ export function EnrollmentPage() {
                 }}
               />
             </Field>
+            {page.canRemember && (
+              <Checkbox
+                className="mt-4 rounded-lg border border-bd p-4"
+                checked={remember}
+                onChange={setRemember}
+                disabled={busy !== null}
+                label={<span className="font-medium">Remember this computer</span>}
+                description={`${rememberText(page.rememberedPeriodSeconds)} Only for a computer that is yours.`}
+                data-testid="enrollment-remember"
+              />
+            )}
             <p className="mt-4 text-[13px] text-muted">
               Make sure you can sign in on your phone: approving a renewal there takes a trusted passkey that asks for your PIN, fingerprint or
               face.
@@ -215,7 +229,7 @@ export function EnrollmentPage() {
   );
 }
 
-function Body({ page, now }: { page: RenewalEnrollmentPage; now: number }) {
+function Body({ page, now, remembers }: { page: RenewalEnrollmentPage; now: number; remembers: boolean }) {
   const { enrollment, machine } = page;
   const maxAge = duration(page.chainMaxAgeSeconds);
   switch (enrollment.status) {
@@ -225,7 +239,8 @@ function Body({ page, now }: { page: RenewalEnrollmentPage; now: number }) {
           <ShieldCheck size={36} className="mx-auto text-accent" aria-hidden="true" />
           <h1 className="mt-4 text-[20px] font-semibold">Remote renewal is on</h1>
           <p className="mt-2 text-[13px] text-muted">
-            {machine} can ask you for more time from your phone, for up to {maxAge}. Turn it off under{" "}
+            {machine} can ask you for more time from your phone
+            {page.remembered ? `. It is remembered: it can ask for up to ${duration(page.rememberedPeriodSeconds)} after it was last signed in` : `, for up to ${maxAge}`}. Turn it off under{" "}
             <Link to="/account/machines" className="link">
               My computers
             </Link>
@@ -249,7 +264,7 @@ function Body({ page, now }: { page: RenewalEnrollmentPage; now: number }) {
         <>
           <h1 className="text-[20px] font-semibold">Turn on remote renewal for {machine}?</h1>
           <p className="mt-3 text-[14px] leading-relaxed" data-testid="enrollment-sentence">
-            {machine} will be able to ask you for more time from your phone, for up to {maxAge}.
+            {machine} will be able to ask you for more time from your phone, for up to {remembers ? duration(page.rememberedPeriodSeconds) : maxAge}.
           </p>
           <p className="mt-2 text-xs text-muted">
             Key fingerprint <span className="[overflow-wrap:anywhere] font-mono">{enrollment.keyFingerprint.slice(0, 16)}</span> · confirm within{" "}

@@ -332,6 +332,8 @@ type Status struct {
 	LastOutcome     string
 	RetryAfter      string
 	ChainEndPending bool
+	// Ask is whether the refused session may still ask, nil when unknown.
+	Ask *AskAnswer
 }
 
 // ReadStatus reads the server's remote renewal status for its store entry.
@@ -355,6 +357,9 @@ func ReadStatus(env clientctx.Env, server string, entry any) (Status, error) {
 	if k != nil && !chainEnding(j, k.ChainID) {
 		out.Enrolled = k.CredentialID == id || j.Renewal != nil && j.Renewal.ChainID == k.ChainID
 		out.Disabled = out.Enrolled && k.DisabledAt != ""
+		if out.Enrolled && !out.Disabled && out.Pending == nil {
+			out.Ask = j.askOf(entry)
+		}
 	}
 	source := id
 	if j.Renewal != nil {

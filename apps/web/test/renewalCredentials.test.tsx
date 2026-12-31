@@ -42,7 +42,7 @@ const earlier = new Date(Date.now() - 60 * 60_000).toISOString();
 const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60_000).toISOString();
 const chainEnd = new Date(Date.now() + 6 * 24 * 60 * 60_000 + 60_000).toISOString();
 const chain = (extra: Record<string, unknown> = {}) => ({
-  chainId: "chn_1", renewedFrom: null, activatedAt: null, supersededAt: null, disabledAt: null, chainEndsAt: chainEnd, ...extra,
+  chainId: "chn_1", renewedFrom: null, activatedAt: null, supersededAt: null, disabledAt: null, chainEndsAt: chainEnd, openUntil: later, ...extra,
 });
 const cred = (id: string, kind: string, extra: Record<string, unknown> = {}) => ({
   id, kind, name: null, createdAt: earlier, expiresAt: later, revokedAt: null, maxUses: null, useCount: 0, current: false, client: null, ...extra,
@@ -53,11 +53,11 @@ const ITEMS = [
   cred("crd_source", "cli", { name: "build-box", remoteRenewal: chain({ supersededAt: earlier }) }),
   cred("crd_off", "cli", { name: "laptop", remoteRenewal: chain({ chainId: "chn_2", disabledAt: earlier }) }),
   cred("crd_plain", "cli", { name: "desk" }),
-  // Expired an hour ago: inside the 24-hour grace window, so the machine can still ask.
+  // Expired an hour ago: the server says the machine can still ask.
   cred("crd_lapsing", "cli", { name: "nas", expiresAt: earlier, remoteRenewal: chain({ chainId: "chn_3" }) }),
   cred("crd_old_plain", "cli", { name: "old", expiresAt: earlier }),
-  // Expired two days ago: past the grace window, the server refuses it.
-  cred("crd_beyond", "cli", { name: "attic", expiresAt: twoDaysAgo, remoteRenewal: chain({ chainId: "chn_4", chainEndsAt: later }) }),
+  // Expired two days ago: the server says it can no longer ask.
+  cred("crd_beyond", "cli", { name: "attic", expiresAt: twoDaysAgo, remoteRenewal: chain({ chainId: "chn_4", chainEndsAt: later, openUntil: earlier }) }),
   // Its chain reached its maximum age an hour ago (inside the grace window).
   cred("crd_capped", "cli", { name: "kiosk", expiresAt: earlier, remoteRenewal: chain({ chainId: "chn_5", chainEndsAt: earlier }) }),
 ];

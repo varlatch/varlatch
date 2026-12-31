@@ -1706,7 +1706,7 @@
       "sync_import_allowances": "Import allowances: what an admin approved for moving one Coolify application into a new root environment of one Project, once, within 30 days: Go only, schema version 15.",
       "notification_urls": "A person's notification URL, where their machines' remote renewal requests are announced, sealed under the Root KEK (envelope purpose notification-url) and never kept in plaintext: Go only, schema version 17.",
       "notification_url_challenges": "The one-use passkey challenges of setting or changing a person's notification URL, five minutes each: Go only, schema version 17.",
-      "renewal_enrollments": "Remote renewal enrollments (ADR-0074): a machine's proposed key for one CLI credential, confirmed by its person with a trusted passkey: Go only, schema version 18, its ML-DSA-65 key from version 20, its machine name from version 22.",
+      "renewal_enrollments": "Remote renewal enrollments (ADR-0074): a machine's proposed key for one CLI credential, confirmed by its person with a trusted passkey: Go only, schema version 18, its ML-DSA-65 key from version 20, its machine name from version 22, whether it is remembered (ADR-0082) from version 25.",
       "renewal_requests": "Remote renewal requests (ADR-0074): a credential's request for a new credential of its chain, decided by its person with a trusted passkey: Go only, schema version 18.",
       "renewal_challenges": "One-use passkey challenges for confirming a remote renewal enrollment or approving a request (ADR-0074), five minutes each: Go only, schema version 18.",
       "sync_destination_names": "What a platform last called a sync destination, by Organization, for display only: Go only, schema version 23."
@@ -1724,7 +1724,10 @@
       "installation.remote_renewal": "Whether remote renewal is allowed or blocked on this installation (ADR-0074 Decision 7): Go only, schema version 18.",
       "installation.remote_renewal_length": "How long a remotely renewed credential lasts, in seconds (ADR-0074 Decision 4): Go only, schema version 18.",
       "installation.remote_renewal_chain_max_age": "How long after its enrollment a remote renewal chain's credentials may last, in seconds (ADR-0074 Decision 4): Go only, schema version 18.",
-      "installation.remote_renewal_settings_version": "The remote renewal settings' version, which each change increments (ADR-0074 Decision 4): Go only, schema version 18."
+      "installation.remote_renewal_settings_version": "The remote renewal settings' version, which each change increments (ADR-0074 Decision 4): Go only, schema version 18.",
+      "installation.remembered_machines": "Whether people may remember a machine, so that it can ask long after its session ended (ADR-0082 Decision 3): Go only, schema version 25.",
+      "installation.remembered_period": "How long after its session ended a remembered machine may ask, in seconds (ADR-0082 Decision 3): Go only, schema version 25.",
+      "installation.remembered_session_length": "How long a remembered machine's renewed session lasts, in seconds (ADR-0082 Decision 3): Go only, schema version 25."
     },
     "indexes": {
       "audit_events_capability_issued_idx": "A Capability's capability.issued by Organization, for the repair of Capabilities earlier retirements left live (capabilities.RevokeOfRetired): schema version 3. The TypeScript server's migration 53 adds its PostgreSQL counterpart, after v0.22.0.",

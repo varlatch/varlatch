@@ -11,7 +11,8 @@ package db
 // URLs, are compatible from 13, the marker; schema 18, remote renewal,
 // schema 19, organization Root KEK indexes, schema 20, remote renewal's
 // ML-DSA-65 keys, schema 21, approvals for Sync Targets, schema 22,
-// machine names, schema 23, destination names, and schema 24, apps
-// that ask for values, are compatible from 18), and
+// machine names, schema 23, destination names, schema 24, apps that ask
+// for values, and schema 25, remembered machines, are compatible from
+// 18), and
 // compatibility never goes down from one step to the next.
 const CompatibleFrom = releaseVersion

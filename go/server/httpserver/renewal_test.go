@@ -172,6 +172,33 @@ func TestRemoteRenewalOverHTTP(t *testing.T) {
 		t.Fatalf("rename: %d %s", w.Code, w.Body)
 	}
 
+	// Remembered with a passkey once an admin allows it, by the dashboard only.
+	if mine["remembered"] != false || mine["rememberRule"] != "remember-blocked" {
+		t.Fatalf("machine %v", mine)
+	}
+	if w := do(s, "POST", machinePath+"/remember/options", "", dash); w.Code != 403 || decode(t, w).Error.Details["rule"] != "remember-blocked" {
+		t.Fatalf("remembered while blocked: %d %s", w.Code, w.Body)
+	}
+	if st := jsonOf(t, do(s, "PUT", "/v1/installation/remote-renewal", `{"mode":"allowed","lengthSeconds":7200,"chainMaxAgeSeconds":604800,"remembered":"allowed"}`, dash), 200); st["remembered"] != "allowed" || st["rememberedPeriodSeconds"] != float64(90*86400) {
+		t.Fatalf("settings %v", st)
+	}
+	if w := do(s, "POST", machinePath+"/remember/options", "", asCLI); w.Code != 403 {
+		t.Fatalf("a CLI bearer started remembering: %d", w.Code)
+	}
+	if w := do(s, "POST", machinePath+"/remember", assert(machinePath+"/remember/options", ""), dash); w.Code != 204 {
+		t.Fatalf("remember: %d %s", w.Code, w.Body)
+	}
+	listed := jsonOf(t, do(s, "GET", "/v1/me/machines", "", dash), 200)
+	if m := listed["machines"].([]any)[0].(map[string]any); m["remembered"] != true || listed["remembering"].(map[string]any)["allowed"] != true {
+		t.Fatalf("remembered %v", listed)
+	}
+	if w := do(s, "DELETE", machinePath+"/remember", "", asCLI); w.Code != 403 {
+		t.Fatalf("a CLI bearer forgot a machine: %d", w.Code)
+	}
+	if w := do(s, "DELETE", machinePath+"/remember", "", dash); w.Code != 204 {
+		t.Fatalf("forget: %d %s", w.Code, w.Body)
+	}
+
 	// Renew: the machine asks with a candidate it made.
 	candidate := auth.GenerateToken(auth.KindCLI)
 	op := randomOperationID(t)

@@ -112,11 +112,11 @@ func (e *env) stage(t *testing.T, identityID string) (*machine, auth.RenewalEnro
 func (e *env) enrollMachine(t *testing.T, me signedIn, k *softKey) *machine {
 	t.Helper()
 	m, en := e.stage(t, me.identityID)
-	o, err := e.svc.EnrollmentChallenge(e.ctx, en.ID, me.identityID, me.session.ID)
+	o, err := e.svc.EnrollmentChallenge(e.ctx, en.ID, me.identityID, me.session.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	confirmed, err := e.svc.ConfirmEnrollment(e.ctx, en.ID, me.identityID, me.session.ID, k.Assert(t, o, origin), nil, "req_confirm")
+	confirmed, err := e.svc.ConfirmEnrollment(e.ctx, en.ID, me.identityID, me.session.ID, k.Assert(t, o, origin), nil, false, "req_confirm")
 	if err != nil || confirmed.Status != auth.EnrollmentConfirmed || confirmed.ChainID == nil {
 		t.Fatalf("confirm %+v %v", confirmed, err)
 	}
@@ -205,7 +205,7 @@ func TestRemoteRenewalMainTrace(t *testing.T) {
 	k := newSoftKey(t)
 	me := e.dashboard(k)
 	// A 30-minute renewal length, so approval lowers the source's expiry.
-	if _, err := e.svc.ChangeRemoteRenewalSettings(e.ctx, me.principal, auth.RemoteRenewalAllowed, 1800, 7*86400, nil, "req_set"); err != nil {
+	if _, err := e.svc.ChangeRemoteRenewalSettings(e.ctx, me.principal, auth.RemoteRenewalAllowed, 1800, 7*86400, auth.RememberedChange{}, nil, "req_set"); err != nil {
 		t.Fatal(err)
 	}
 	m := e.enrollMachine(t, me, k)
@@ -321,7 +321,7 @@ func TestRenewalAdmissionRules(t *testing.T) {
 			e.exec(`UPDATE identities SET disabled = 1 WHERE id = ?`, me.identityID)
 		}, auth.RuleIdentityDisabled, "PERMISSION_DENIED"},
 		{"blocked", func(t *testing.T, e *env, me signedIn, k *softKey, m *machine) {
-			if _, err := e.svc.ChangeRemoteRenewalSettings(e.ctx, me.principal, auth.RemoteRenewalBlocked, 7200, 7*86400, nil, "req"); err != nil {
+			if _, err := e.svc.ChangeRemoteRenewalSettings(e.ctx, me.principal, auth.RemoteRenewalBlocked, 7200, 7*86400, auth.RememberedChange{}, nil, "req"); err != nil {
 				t.Fatal(err)
 			}
 		}, auth.RuleBlocked, "PERMISSION_DENIED"},
@@ -561,11 +561,11 @@ func TestRenewalMLDSA65Key(t *testing.T) {
 	status := e.signed(m.key, m.token, auth.ProofEnrollmentStatus, "GET", "/v1/auth/renewal-enrollments", op, nil, 0)
 	_, err = e.svc.EnrollmentStatus(e.ctx, status)
 	refused("the enrollment's status without it", err)
-	o, err := e.svc.EnrollmentChallenge(e.ctx, en.ID, me.identityID, me.session.ID)
+	o, err := e.svc.EnrollmentChallenge(e.ctx, en.ID, me.identityID, me.session.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.svc.ConfirmEnrollment(e.ctx, en.ID, me.identityID, me.session.ID, k.Assert(t, o, origin), nil, "req_confirm"); err != nil {
+	if _, err := e.svc.ConfirmEnrollment(e.ctx, en.ID, me.identityID, me.session.ID, k.Assert(t, o, origin), nil, false, "req_confirm"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -660,7 +660,7 @@ func TestRenewalRetries(t *testing.T) {
 		t.Fatalf("enrollment cancel %+v %v", st, err)
 	}
 	// A cancelled enrollment cannot be confirmed.
-	if o, err := e.svc.EnrollmentChallenge(e.ctx, en.ID, me.identityID, me.session.ID); codeOf(err) != "STATE_CHANGED" {
+	if o, err := e.svc.EnrollmentChallenge(e.ctx, en.ID, me.identityID, me.session.ID, false); codeOf(err) != "STATE_CHANGED" {
 		t.Fatalf("challenge for a cancelled enrollment: %+v %v", o, err)
 	}
 	if st, err := e.svc.EnrollmentStatus(e.ctx, e.signed(key, token, auth.ProofEnrollmentStatus, "GET", "/v1/auth/renewal-enrollments", newOperationID(t), nil, 0)); err != nil || st.Status != auth.EnrollmentUnknown {
@@ -848,7 +848,7 @@ func TestRenewalApprovalCloses(t *testing.T) {
 			e.exec(`UPDATE credentials SET revoked_at = ?, renewal_disabled_at = ? WHERE id = ?`, e.micros(), e.micros(), m.id)
 		}, auth.RenewalChainEnded, "", "", ""},
 		{"settings changed: stale quote", func(t *testing.T, e *env, me signedIn, k *softKey, m *machine, id string) {
-			if _, err := e.svc.ChangeRemoteRenewalSettings(e.ctx, me.principal, auth.RemoteRenewalAllowed, 3600, 7*86400, nil, "req"); err != nil {
+			if _, err := e.svc.ChangeRemoteRenewalSettings(e.ctx, me.principal, auth.RemoteRenewalAllowed, 3600, 7*86400, auth.RememberedChange{}, nil, "req"); err != nil {
 				t.Fatal(err)
 			}
 		}, auth.RenewalPending, "", "STATE_CHANGED", "quote-stale"},
@@ -1003,9 +1003,9 @@ func TestRenewalOwnership(t *testing.T) {
 	isOther("deny", err)
 	_, err = e.svc.GetEnrollmentPage(e.ctx, staged.ID, other.identityID)
 	isOther("enrollment page", err)
-	_, err = e.svc.EnrollmentChallenge(e.ctx, staged.ID, other.identityID, other.session.ID)
+	_, err = e.svc.EnrollmentChallenge(e.ctx, staged.ID, other.identityID, other.session.ID, false)
 	isOther("enrollment challenge", err)
-	_, err = e.svc.ConfirmEnrollment(e.ctx, staged.ID, other.identityID, other.session.ID, []byte(`{}`), nil, "req")
+	_, err = e.svc.ConfirmEnrollment(e.ctx, staged.ID, other.identityID, other.session.ID, []byte(`{}`), nil, false, "req")
 	isOther("enrollment confirm", err)
 	if err := e.svc.DisableRemoteRenewal(e.ctx, other.principal, m.id, "req"); codeOf(err) != "RESOURCE_NOT_FOUND" {
 		t.Errorf("disable: %v", err)
@@ -1021,7 +1021,7 @@ func TestRenewalOwnership(t *testing.T) {
 		t.Fatal("another account changed the request")
 	}
 	// Settings: Installation Admin only.
-	if _, err := e.svc.ChangeRemoteRenewalSettings(e.ctx, other.principal, auth.RemoteRenewalBlocked, 7200, 86400, nil, "req"); codeOf(err) != "PERMISSION_DENIED" {
+	if _, err := e.svc.ChangeRemoteRenewalSettings(e.ctx, other.principal, auth.RemoteRenewalBlocked, 7200, 86400, auth.RememberedChange{}, nil, "req"); codeOf(err) != "PERMISSION_DENIED" {
 		t.Errorf("settings by a member: %v", err)
 	}
 }
@@ -1100,7 +1100,7 @@ func TestRenewalChainEnd(t *testing.T) {
 			t.Fatal("staged enrollment not cancelled")
 		}
 		// A late confirmation finds the credential revoked.
-		if _, err := e.svc.EnrollmentChallenge(e.ctx, en.ID, me.identityID, me.session.ID); codeOf(err) != "STATE_CHANGED" {
+		if _, err := e.svc.EnrollmentChallenge(e.ctx, en.ID, me.identityID, me.session.ID, false); codeOf(err) != "STATE_CHANGED" {
 			t.Fatalf("%v", err)
 		}
 	})
@@ -1241,19 +1241,19 @@ func TestRemoteRenewalSettings(t *testing.T) {
 		t.Fatalf("defaults %+v %v", st, err)
 	}
 	for _, bad := range [][3]int64{{1799, 604800}, {86401, 604800}, {7200, 86399}, {7200, 2592001}} {
-		if _, err := e.svc.ChangeRemoteRenewalSettings(e.ctx, me.principal, auth.RemoteRenewalAllowed, bad[0], bad[1], nil, "req"); codeOf(err) != "VALIDATION_FAILED" {
+		if _, err := e.svc.ChangeRemoteRenewalSettings(e.ctx, me.principal, auth.RemoteRenewalAllowed, bad[0], bad[1], auth.RememberedChange{}, nil, "req"); codeOf(err) != "VALIDATION_FAILED" {
 			t.Errorf("%v: %v", bad, err)
 		}
 	}
-	if _, err := e.svc.ChangeRemoteRenewalSettings(e.ctx, me.principal, "sometimes", 7200, 604800, nil, "req"); codeOf(err) != "VALIDATION_FAILED" {
+	if _, err := e.svc.ChangeRemoteRenewalSettings(e.ctx, me.principal, "sometimes", 7200, 604800, auth.RememberedChange{}, nil, "req"); codeOf(err) != "VALIDATION_FAILED" {
 		t.Errorf("mode: %v", err)
 	}
 	v := int64(1)
-	st, err = e.svc.ChangeRemoteRenewalSettings(e.ctx, me.principal, auth.RemoteRenewalBlocked, 1800, 86400, &v, "req")
+	st, err = e.svc.ChangeRemoteRenewalSettings(e.ctx, me.principal, auth.RemoteRenewalBlocked, 1800, 86400, auth.RememberedChange{}, &v, "req")
 	if err != nil || st.Version != 2 || st.Mode != auth.RemoteRenewalBlocked {
 		t.Fatalf("%+v %v", st, err)
 	}
-	if _, err := e.svc.ChangeRemoteRenewalSettings(e.ctx, me.principal, auth.RemoteRenewalAllowed, 1800, 86400, &v, "req"); codeOf(err) != "VERSION_CONFLICT" {
+	if _, err := e.svc.ChangeRemoteRenewalSettings(e.ctx, me.principal, auth.RemoteRenewalAllowed, 1800, 86400, auth.RememberedChange{}, &v, "req"); codeOf(err) != "VERSION_CONFLICT" {
 		t.Fatalf("stale version: %v", err)
 	}
 	if e.events("installation.remote_renewal_changed") != 1 {

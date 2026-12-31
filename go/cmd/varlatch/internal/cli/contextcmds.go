@@ -234,6 +234,9 @@ func statusCommand(r *Run) error {
 				}
 				token, tokenOK := jsval.Get(opened, "token")
 				probe = r.probeServer(e.Server, token, tokenOK)
+				if probe.Value("state") == "invalid" && probe.Value("detail") == "INVALID_CREDENTIAL" {
+					r.checkCanAsk(e.Server) // for remoteRenewal below
+				}
 			}
 			// The probe may have backfilled metadata; report the stored
 			// state as it is now, not as it was before the probe.

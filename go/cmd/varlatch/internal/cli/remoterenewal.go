@@ -68,6 +68,51 @@ func (r *Run) beforeContact(server string) {
 	r.sayResumed(server, res)
 }
 
+// canAskTimeout bounds asking whether a refused session can still ask.
+const canAskTimeout = 10 * time.Second
+
+// checkCanAsk asks the server whether the stored session it refused may
+// still ask for a renewal (ADR-0082 Decision 2), nil when there is no answer.
+func (r *Run) checkCanAsk(server string) *remoterenewal.AskAnswer {
+	if clientctx.AgentRunOf(r.Env) != "" || r.Getenv("VARLATCH_TOKEN") != "" {
+		return nil
+	}
+	m := r.renewalMachine(server)
+	if !remoterenewal.FilesOf(r.Env, m.Server).Exists() {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), canAskTimeout)
+	defer cancel()
+	answer, err := m.CheckCanAsk(ctx)
+	if err != nil {
+		return nil // the command's own error is what counts
+	}
+	return answer
+}
+
+// sayWhatHelps follows the error of a command whose stored session the
+// server refused, on an enrolled machine, with the one command that helps.
+func (r *Run) sayWhatHelps(err error) {
+	var api *apiclient.APIError
+	if len(r.stored) == 0 || !errors.As(err, &api) || api.Status != 401 {
+		return
+	}
+	server := r.stored[len(r.stored)-1].server
+	answer := r.checkCanAsk(server)
+	if answer == nil {
+		return
+	}
+	at := ""
+	if shown := clientctx.DisplayServer(server); shown == server {
+		at = " --server " + shellWord(shown)
+	}
+	if answer.CanAsk {
+		_ = r.warn("You don't have to sign in again. Run this, then approve on your phone:\n  varlatch session renew --remote --wait" + at)
+		return
+	}
+	_ = r.warn("This computer can no longer ask for a new session. Sign in again:\n  varlatch login" + at)
+}
+
 // sayResumed says on stderr what a resume pass changed.
 func (r *Run) sayResumed(server string, res remoterenewal.Result) {
 	if res.Stale {
@@ -306,6 +351,11 @@ func (r *Run) remoteRenewalStatus(server string, credential any) any {
 	if st.Disabled {
 		// Turned off for the chain (an addition, left out when false).
 		doc = append(doc, jsjson.Member{Key: "disabled", Value: true})
+	}
+	if st.Ask != nil {
+		// What the server said when it last refused this session (an
+		// addition, left out until then).
+		doc = append(doc, jsjson.Member{Key: "canAsk", Value: st.Ask.CanAsk}, jsjson.Member{Key: "canAskCheckedAt", Value: st.Ask.At})
 	}
 	return append(doc, jsjson.Object{
 		{Key: "pending", Value: pending},

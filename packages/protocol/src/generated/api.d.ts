@@ -255,12 +255,12 @@ export interface paths {
         };
         /**
          * Installation Admin only, the remote renewal settings
-         * @description ADR-0074 Decisions 4 and 7, varlatchd only: whether remote renewal is allowed, the renewal length, the chain's maximum age and the settings version each change increments.
+         * @description ADR-0074 Decisions 4 and 7, varlatchd only: whether remote renewal is allowed, the renewal length, the chain's maximum age, the remembered machine settings (ADR-0082 Decision 3) and the settings version each change increments.
          */
         get: operations["getRemoteRenewalSettings"];
         /**
          * Installation Admin only, change the remote renewal settings
-         * @description Sets all three, in one write job with an installation.remote_renewal_changed audit event. lengthSeconds is 1800 to 86400, chainMaxAgeSeconds 86400 to 2592000. With expectedVersion, a settings version that changed meanwhile is VERSION_CONFLICT. They constrain future approvals only.
+         * @description Sets the first three, and of the remembered machine settings (ADR-0082 Decision 3) those given, in one write job with an installation.remote_renewal_changed audit event. lengthSeconds is 1800 to 86400, chainMaxAgeSeconds 86400 to 2592000. With expectedVersion, a settings version that changed meanwhile is VERSION_CONFLICT. They constrain future approvals only.
          */
         put: operations["changeRemoteRenewalSettings"];
         post?: never;
@@ -2051,7 +2051,7 @@ export interface paths {
         };
         /**
          * The caller's machines, and their CLI sessions without remote renewal
-         * @description ADR-0082 Decision 1, varlatchd only. A machine is a remote renewal chain, with its name, its state and its waiting request; those waiting come first. A machine that needs a sign-in is left out once another has its name, or 30 days after its session ended; one that was revoked or signed out is not listed. sessions are the caller's valid CLI sessions that are not enrolled. Requires the dashboard's session bearer. Cache-Control no-store.
+         * @description ADR-0082 Decision 1, varlatchd only. A machine is a remote renewal chain, with its name, its state and its waiting request; those waiting come first. A machine that needs a sign-in is left out once another has its name, or 30 days after its session ended; one that was revoked or signed out is not listed. sessions are the caller's valid CLI sessions that are not enrolled. remembering is what remembering a machine gives on this installation. Requires the dashboard's session bearer. Cache-Control no-store.
          */
         get: operations["listMyMachines"];
         put?: never;
@@ -2080,6 +2080,50 @@ export interface paths {
          * @description ADR-0082 Decision 1, varlatchd only. White space is collapsed and invisible characters are dropped. A name another machine of the caller holds, one that is signed in or can still ask, is VALIDATION_FAILED with details.reason name-taken; names that differ only in case are the same. Another person's machine, or none, is RESOURCE_NOT_FOUND. Requires the dashboard's session bearer.
          */
         patch: operations["renameMyMachine"];
+        trace?: never;
+    };
+    "/me/machines/{machine}/remember/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start remembering one of the caller's machines with a trusted passkey
+         * @description ADR-0082 Decision 2, varlatchd only. WebAuthn request options over the caller's trusted passkeys, user verification required, with a one-use challenge valid 5 minutes, bound to remembering this machine, the person and the dashboard session. A machine that cannot be remembered now is PERMISSION_DENIED with details.reason remember-refused and details.rule, as MyMachine's rememberRule. Another person's machine, or none, is RESOURCE_NOT_FOUND. Requires the dashboard's session bearer. Cache-Control no-store.
+         */
+        post: operations["startRememberMyMachine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/machines/{machine}/remember": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remember one of the caller's machines
+         * @description ADR-0082 Decision 2, varlatchd only. The machine can then ask for a new session until the remembered period after its last one ended, without the chain's maximum age; each session still takes the caller's approval. The assertion must answer the challenge of startRememberMyMachine. Refused as that is. Requires the dashboard's session bearer. Cache-Control no-store.
+         */
+        post: operations["rememberMyMachine"];
+        /**
+         * Stop remembering one of the caller's machines
+         * @description ADR-0082 Decision 2, varlatchd only. The machine is back under the ordinary limits at its next request or approval; sessions already issued stay valid. No passkey. Requires the dashboard's session bearer.
+         */
+        delete: operations["forgetMyMachine"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/me/renewals": {
@@ -2213,7 +2257,7 @@ export interface paths {
         put?: never;
         /**
          * Start confirming a machine enrollment with a trusted passkey
-         * @description WebAuthn request options over the caller's trusted passkeys, user verification required, with a one-use challenge valid 5 minutes, bound to the enrollment, the person and the dashboard session. Requires the dashboard's session bearer. Cache-Control no-store.
+         * @description WebAuthn request options over the caller's trusted passkeys, user verification required, with a one-use challenge valid 5 minutes, bound to the enrollment, the choice to remember the machine, the person and the dashboard session. Requires the dashboard's session bearer. Cache-Control no-store.
          */
         post: operations["startRenewalEnrollmentConfirmation"];
         delete?: never;
@@ -5262,9 +5306,14 @@ export interface components {
                 disabledAt: string | null;
                 /**
                  * Format: date-time
-                 * @description The chain's start plus the installation's current chain maximum age: no renewal of this chain lasts past it. It moves when an Installation Admin changes the maximum age. Null only for a chain without a recorded start.
+                 * @description The chain's start plus the installation's current chain maximum age: no renewal of this chain lasts past it. It moves when an Installation Admin changes the maximum age. Null for a chain without a recorded start and for a remembered machine (ADR-0082), which has none.
                  */
                 chainEndsAt: string | null;
+                /**
+                 * Format: date-time
+                 * @description Until when this credential can ask for its renewal, unless revoked, renewed or turned off.
+                 */
+                openUntil: string | null;
             };
         };
         /** @description One of the caller's passkeys and its provenance (ADR-0054 Decision 4). Only a trusted passkey will be able to approve operations once Security Controls exist; sign-in works with any passkey. */
@@ -5922,6 +5971,12 @@ export interface components {
             chainMaxAgeSeconds: number;
             /** @description The installation blocks remote renewal. */
             blocked: boolean;
+            /** @description Confirming can also remember the machine (ADR-0082 Decision 2). */
+            canRemember: boolean;
+            /** @description The machine is remembered. */
+            remembered: boolean;
+            /** @description How long after its session ended a remembered machine can ask. */
+            rememberedPeriodSeconds: number;
         };
         /** @description A renewal request's state as the machine reads it (ADR-0074 Decision 2). Tokens, proofs and candidate hashes never appear. */
         RenewalState: {
@@ -5992,7 +6047,19 @@ export interface components {
              * @description Until when it can ask; null when it cannot.
              */
             askUntil: string | null;
+            /** @description Its person remembered it (ADR-0082 Decision 2); it counts while the installation allows it. */
+            remembered: boolean;
+            /** @description Why it cannot be remembered now: remember-blocked, one-key (its older enrollment has one machine key; sign in there and enroll again) or one of createRenewal's rules; null when it can. */
+            rememberRule: string | null;
             request: components["schemas"]["PendingRenewal"] | null;
+        };
+        /** @description What remembering a machine gives on this installation (ADR-0082 Decision 3). */
+        MyMachineRemembering: {
+            allowed: boolean;
+            /** @description How long after its session ended a remembered machine can ask. */
+            periodSeconds: number;
+            /** @description How long a remembered machine's renewed session lasts. */
+            sessionSeconds: number;
         };
         /** @description A valid CLI session of the caller without remote renewal. */
         MyMachineSession: {
@@ -6035,12 +6102,15 @@ export interface components {
             requesterUserAgent: string | null;
             /**
              * Format: date-time
-             * @description min(now + renewal length, chain cap), rounded down to the minute; what approving gives.
+             * @description now + the session length, at most the chain cap, rounded down to the minute; what approving gives.
              */
             quotedExpiresAt: string;
             settingsVersion: number;
-            /** Format: date-time */
-            chainEndsAt: string;
+            /**
+             * Format: date-time
+             * @description The chain's maximum age; null for a remembered machine.
+             */
+            chainEndsAt: string | null;
             /** @description Approving lowers the current session's expiry to the quote. */
             shortensSource: boolean;
             /** @description The quote is under 10 minutes away because of the chain cap; approving closes it as capped. */
@@ -6051,6 +6121,13 @@ export interface components {
             mode: "allowed" | "blocked";
             lengthSeconds: number;
             chainMaxAgeSeconds: number;
+            /**
+             * @description Whether people may remember their machines (ADR-0082 Decision 3).
+             * @enum {string}
+             */
+            remembered: "allowed" | "blocked";
+            rememberedPeriodSeconds: number;
+            rememberedSessionSeconds: number;
             version: number;
         };
         ApprovalOptions: {
@@ -6996,6 +7073,13 @@ export interface operations {
                     mode: "allowed" | "blocked";
                     lengthSeconds: number;
                     chainMaxAgeSeconds: number;
+                    /**
+                     * @description Whether people may remember their machines. Left as it is when absent, like the next two.
+                     * @enum {string}
+                     */
+                    remembered?: "allowed" | "blocked";
+                    rememberedPeriodSeconds?: number;
+                    rememberedSessionSeconds?: number;
                     expectedVersion?: number;
                 };
             };
@@ -11113,6 +11197,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        remembering: components["schemas"]["MyMachineRemembering"];
                         machines: components["schemas"]["MyMachine"][];
                         sessions: components["schemas"]["MyMachineSession"][];
                     };
@@ -11141,6 +11226,86 @@ export interface operations {
         };
         responses: {
             /** @description Renamed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    startRememberMyMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's chain id. */
+                machine: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The challenge */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalOptions"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    rememberMyMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's chain id. */
+                machine: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description WebAuthn authentication response (AuthenticationResponseJSON). */
+                    assertion: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Remembered */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    forgetMyMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's chain id. */
+                machine: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Not remembered */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -11314,7 +11479,10 @@ export interface operations {
     };
     startRenewalEnrollmentConfirmation: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Whether confirming also remembers the machine (ADR-0082 Decision 2); refused as startRememberMyMachine is. */
+                remember?: boolean;
+            };
             header?: never;
             path: {
                 enrollment: string;
@@ -11354,6 +11522,8 @@ export interface operations {
                     };
                     /** @description What to call the machine; without it, the page's suggestedName. One another machine of the caller holds is VALIDATION_FAILED with details.reason name-taken, and nothing is confirmed. */
                     name?: string;
+                    /** @description Also remember the machine; the challenge must have been issued with the same choice. */
+                    remember?: boolean;
                 };
             };
         };

@@ -35,6 +35,9 @@ const (
 	endRenewalChainsPattern           = "POST /v1/auth/renewal-chains/end"
 	listMyMachinesPattern             = "GET /v1/me/machines"
 	renameMyMachinePattern            = "PATCH /v1/me/machines/{machine}"
+	startRememberMachinePattern       = "POST /v1/me/machines/{machine}/remember/options"
+	rememberMachinePattern            = "POST /v1/me/machines/{machine}/remember"
+	forgetMachinePattern              = "DELETE /v1/me/machines/{machine}/remember"
 	listMyRenewalsPattern             = "GET /v1/me/renewals"
 	getMyRenewalPattern               = "GET /v1/me/renewals/{renewal}"
 	startRenewalApprovalPattern       = "POST /v1/me/renewals/{renewal}/options"
@@ -52,7 +55,7 @@ const (
 var renewalOperations = []string{
 	createRenewalEnrollmentPattern, renewalEnrollmentStatusPattern, cancelRenewalEnrollmentPattern,
 	createRenewalPattern, renewalStatusPattern, cancelRenewalPattern, endRenewalChainsPattern,
-	listMyMachinesPattern, renameMyMachinePattern,
+	listMyMachinesPattern, renameMyMachinePattern, startRememberMachinePattern, rememberMachinePattern, forgetMachinePattern,
 	listMyRenewalsPattern, getMyRenewalPattern, startRenewalApprovalPattern, approveRenewalPattern, denyRenewalPattern,
 	getMyRenewalEnrollmentPattern, startEnrollmentConfirmPattern, confirmRenewalEnrollmentPattern,
 	disableRemoteRenewalPattern, getRemoteRenewalSettingsPattern, changeRemoteRenewalSettingPattern,
@@ -102,6 +105,9 @@ func (r reply) VisitCancelRenewalResponse(w http.ResponseWriter) error          
 func (r reply) VisitEndRenewalChainsResponse(w http.ResponseWriter) error        { return r.visit(w) }
 func (r reply) VisitListMyMachinesResponse(w http.ResponseWriter) error          { return r.visit(w) }
 func (r reply) VisitRenameMyMachineResponse(w http.ResponseWriter) error         { return r.visit(w) }
+func (r reply) VisitStartRememberMyMachineResponse(w http.ResponseWriter) error  { return r.visit(w) }
+func (r reply) VisitRememberMyMachineResponse(w http.ResponseWriter) error       { return r.visit(w) }
+func (r reply) VisitForgetMyMachineResponse(w http.ResponseWriter) error         { return r.visit(w) }
 func (r reply) VisitListMyRenewalsResponse(w http.ResponseWriter) error          { return r.visit(w) }
 func (r reply) VisitGetMyRenewalResponse(w http.ResponseWriter) error            { return r.visit(w) }
 func (r reply) VisitStartRenewalApprovalResponse(w http.ResponseWriter) error    { return r.visit(w) }
@@ -272,6 +278,10 @@ func renewalStateJS(st auth.RenewalState) jsvalue.Object {
 }
 
 func renewalPageJS(p auth.RenewalPage) jsvalue.Object {
+	var chainEndsAt any
+	if p.ChainEndsAt != 0 {
+		chainEndsAt = iso(p.ChainEndsAt)
+	}
 	return jsvalue.Object{
 		{Key: "request", Value: renewalStateJS(p.State)}, {Key: "machine", Value: p.Machine},
 		{Key: "client", Value: orNull(p.Client, id[string])}, {Key: "email", Value: orNull(p.Email, id[string])},
@@ -279,14 +289,16 @@ func renewalPageJS(p auth.RenewalPage) jsvalue.Object {
 		{Key: "requesterIp", Value: orNull(p.RequesterIP, id[string])},
 		{Key: "requesterUserAgent", Value: orNull(p.RequesterUserAgent, id[string])},
 		{Key: "quotedExpiresAt", Value: iso(p.QuotedExpiresAt)}, {Key: "settingsVersion", Value: p.SettingsVersion},
-		{Key: "chainEndsAt", Value: iso(p.ChainEndsAt)}, {Key: "shortensSource", Value: p.ShortensSource}, {Key: "capped", Value: p.Capped},
+		{Key: "chainEndsAt", Value: chainEndsAt}, {Key: "shortensSource", Value: p.ShortensSource}, {Key: "capped", Value: p.Capped},
 	}
 }
 
 func settingsJS(st auth.RenewalSettings) jsvalue.Object {
 	return jsvalue.Object{
 		{Key: "mode", Value: st.Mode}, {Key: "lengthSeconds", Value: st.LengthSeconds},
-		{Key: "chainMaxAgeSeconds", Value: st.ChainMaxAgeSeconds}, {Key: "version", Value: st.Version},
+		{Key: "chainMaxAgeSeconds", Value: st.ChainMaxAgeSeconds}, {Key: "remembered", Value: st.Remembered},
+		{Key: "rememberedPeriodSeconds", Value: st.RememberedPeriodSeconds}, {Key: "rememberedSessionSeconds", Value: st.RememberedSessionSeconds},
+		{Key: "version", Value: st.Version},
 	}
 }
 
@@ -492,7 +504,7 @@ func pendingRenewalJS(r auth.PendingRenewal) any {
 	}
 }
 
-const machinesRefusal = "Only the person signed in to the dashboard may see and rename their machines"
+const machinesRefusal = "Only the person signed in to the dashboard may see and change their machines"
 
 // ListMyMachines is GET /v1/me/machines.
 func (o *operations) ListMyMachines(ctx context.Context, _ api.ListMyMachinesRequestObject) (api.ListMyMachinesResponseObject, error) {
@@ -504,6 +516,10 @@ func (o *operations) ListMyMachines(ctx context.Context, _ api.ListMyMachinesReq
 	if err != nil {
 		return nil, err
 	}
+	settings, err := o.s.opts.Auth.RemoteRenewalSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]any, 0, len(machines))
 	for _, m := range machines {
 		var rule, askUntil any = m.Rule, iso(m.AskUntil)
@@ -512,12 +528,17 @@ func (o *operations) ListMyMachines(ctx context.Context, _ api.ListMyMachinesReq
 		} else {
 			askUntil = nil
 		}
+		var rememberRule any
+		if m.RememberRule != "" {
+			rememberRule = m.RememberRule
+		}
 		items = append(items, jsvalue.Object{
 			{Key: "id", Value: m.ChainID}, {Key: "credentialId", Value: m.CredentialID}, {Key: "name", Value: m.Name},
 			{Key: "named", Value: m.Named}, {Key: "system", Value: orNull(m.System, id[string])}, {Key: "state", Value: m.State},
 			{Key: "enrolledAt", Value: iso(m.EnrolledAt)}, {Key: "lastUsedAt", Value: orNull(m.LastUsedAt, iso)},
 			{Key: "sessionExpiresAt", Value: iso(m.SessionExpiresAt)}, {Key: "pickedUp", Value: m.PickedUp},
-			{Key: "rule", Value: rule}, {Key: "askUntil", Value: askUntil}, {Key: "request", Value: orNull(m.Request, pendingRenewalJS)},
+			{Key: "rule", Value: rule}, {Key: "askUntil", Value: askUntil},
+			{Key: "remembered", Value: m.Remembered}, {Key: "rememberRule", Value: rememberRule}, {Key: "request", Value: orNull(m.Request, pendingRenewalJS)},
 		})
 	}
 	others := make([]any, 0, len(sessions))
@@ -528,7 +549,10 @@ func (o *operations) ListMyMachines(ctx context.Context, _ api.ListMyMachinesReq
 			{Key: "expiresAt", Value: orNull(c.ExpiresAt, iso)},
 		})
 	}
-	return ok(jsvalue.Object{{Key: "machines", Value: items}, {Key: "sessions", Value: others}}), nil
+	return ok(jsvalue.Object{{Key: "machines", Value: items}, {Key: "sessions", Value: others}, {Key: "remembering", Value: jsvalue.Object{
+		{Key: "allowed", Value: settings.Remembered == auth.RemoteRenewalAllowed}, {Key: "periodSeconds", Value: settings.RememberedPeriodSeconds},
+		{Key: "sessionSeconds", Value: settings.RememberedSessionSeconds},
+	}}}), nil
 }
 
 // RenameMyMachine is PATCH /v1/me/machines/{machine}.
@@ -544,6 +568,53 @@ func (o *operations) RenameMyMachine(ctx context.Context, req api.RenameMyMachin
 		return nil, validation("name: Invalid input: expected string, received undefined")
 	}
 	if err := o.s.opts.Auth.RenameMachine(ctx, identityID, req.Machine, req.Body.Name, requestIDOf(httpRequestOf(ctx))); err != nil {
+		return nil, err
+	}
+	return reply{status: http.StatusNoContent}, nil
+}
+
+// StartRememberMyMachine is POST /v1/me/machines/{machine}/remember/options.
+func (o *operations) StartRememberMyMachine(ctx context.Context, req api.StartRememberMyMachineRequestObject) (api.StartRememberMyMachineResponseObject, error) {
+	identityID, sessionID, err := dashboardSession(ctx, machinesRefusal)
+	if err != nil {
+		return nil, err
+	}
+	options, err := o.s.opts.Auth.RememberChallenge(ctx, req.Machine, identityID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	pk, err := optionsJS(options)
+	if err != nil {
+		return nil, err
+	}
+	return ok(jsvalue.Object{{Key: "publicKey", Value: pk}}), nil
+}
+
+// RememberMyMachine is POST /v1/me/machines/{machine}/remember.
+func (o *operations) RememberMyMachine(ctx context.Context, req api.RememberMyMachineRequestObject) (api.RememberMyMachineResponseObject, error) {
+	identityID, sessionID, err := dashboardSession(ctx, machinesRefusal)
+	if err != nil {
+		return nil, err
+	}
+	if err := bodyError(ctx); err != nil {
+		return nil, err
+	}
+	if req.Body == nil || req.Body.Assertion == nil {
+		return nil, validation("assertion: Invalid input: expected record, received undefined")
+	}
+	if err := o.s.opts.Auth.RememberMachine(ctx, req.Machine, identityID, sessionID, rawAssertion(req.Body.Assertion), requestIDOf(httpRequestOf(ctx))); err != nil {
+		return nil, err
+	}
+	return reply{status: http.StatusNoContent}, nil
+}
+
+// ForgetMyMachine is DELETE /v1/me/machines/{machine}/remember.
+func (o *operations) ForgetMyMachine(ctx context.Context, req api.ForgetMyMachineRequestObject) (api.ForgetMyMachineResponseObject, error) {
+	identityID, _, err := dashboardSession(ctx, machinesRefusal)
+	if err != nil {
+		return nil, err
+	}
+	if err := o.s.opts.Auth.ForgetMachine(ctx, req.Machine, identityID, requestIDOf(httpRequestOf(ctx))); err != nil {
 		return nil, err
 	}
 	return reply{status: http.StatusNoContent}, nil
@@ -650,6 +721,8 @@ func (o *operations) GetMyRenewalEnrollment(ctx context.Context, req api.GetMyRe
 		{Key: "nameTaken", Value: page.NameTaken}, {Key: "suggestedName", Value: page.SuggestedName},
 		{Key: "client", Value: orNull(page.Client, id[string])}, {Key: "email", Value: orNull(page.Email, id[string])},
 		{Key: "chainMaxAgeSeconds", Value: page.ChainMaxAgeSeconds}, {Key: "blocked", Value: page.Blocked},
+		{Key: "canRemember", Value: page.CanRemember}, {Key: "remembered", Value: page.Remembered},
+		{Key: "rememberedPeriodSeconds", Value: page.RememberedPeriodSeconds},
 	}), nil
 }
 
@@ -660,7 +733,7 @@ func (o *operations) StartRenewalEnrollmentConfirmation(ctx context.Context, req
 	if err != nil {
 		return nil, err
 	}
-	options, err := o.s.opts.Auth.EnrollmentChallenge(ctx, req.Enrollment, identityID, sessionID)
+	options, err := o.s.opts.Auth.EnrollmentChallenge(ctx, req.Enrollment, identityID, sessionID, req.Params.Remember != nil && *req.Params.Remember)
 	if err != nil {
 		return nil, err
 	}
@@ -684,7 +757,8 @@ func (o *operations) ConfirmRenewalEnrollment(ctx context.Context, req api.Confi
 	if req.Body == nil || req.Body.Assertion == nil {
 		return nil, validation("assertion: Invalid input: expected record, received undefined")
 	}
-	e, err := o.s.opts.Auth.ConfirmEnrollment(ctx, req.Enrollment, identityID, sessionID, rawAssertion(req.Body.Assertion), req.Body.Name, requestIDOf(httpRequestOf(ctx)))
+	e, err := o.s.opts.Auth.ConfirmEnrollment(ctx, req.Enrollment, identityID, sessionID, rawAssertion(req.Body.Assertion), req.Body.Name,
+		req.Body.Remember != nil && *req.Body.Remember, requestIDOf(httpRequestOf(ctx)))
 	if err != nil {
 		return nil, err
 	}
@@ -729,8 +803,21 @@ func (o *operations) ChangeRemoteRenewalSettings(ctx context.Context, req api.Ch
 		v := int64(*req.Body.ExpectedVersion)
 		expected = &v
 	}
+	var remembered auth.RememberedChange
+	if v := req.Body.Remembered; v != nil {
+		mode := string(*v)
+		remembered.Mode = &mode
+	}
+	if v := req.Body.RememberedPeriodSeconds; v != nil {
+		n := int64(*v)
+		remembered.PeriodSeconds = &n
+	}
+	if v := req.Body.RememberedSessionSeconds; v != nil {
+		n := int64(*v)
+		remembered.SessionSeconds = &n
+	}
 	st, err := o.s.opts.Auth.ChangeRemoteRenewalSettings(ctx, principalOf(ctx), string(req.Body.Mode), int64(req.Body.LengthSeconds),
-		int64(req.Body.ChainMaxAgeSeconds), expected, requestIDOf(httpRequestOf(ctx)))
+		int64(req.Body.ChainMaxAgeSeconds), remembered, expected, requestIDOf(httpRequestOf(ctx)))
 	if err != nil {
 		return nil, err
 	}
