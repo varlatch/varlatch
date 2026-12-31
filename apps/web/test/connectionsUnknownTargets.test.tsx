@@ -177,19 +177,19 @@ describe("a connection whose integrations are not known", () => {
 
   it("after a refusal and then another failure, does not show the refused list kept in the cache", async () => {
     await mount();
-    expect(usedBy()).toContain("Used by 1 target");
+    expect(usedBy()).toContain("Used by 1 integration");
     await refreshTargets(refused);
     expect(usedBy()).toContain(COULD_NOT_CHECK);
     await refreshTargets(failed);
     expect(usedBy()).toContain(COULD_NOT_CHECK);
-    expect(usedBy()).not.toContain("Used by 1 target");
+    expect(usedBy()).not.toContain("Used by 1 integration");
     expect(await askRevoke()).toEqual([COULD_NOT_CHECK]);
   });
 
   it("keeps the list loaded before a failure of another kind", async () => {
     await mount();
     await refreshTargets(failed);
-    expect(usedBy()).toContain("Used by 1 target");
+    expect(usedBy()).toContain("Used by 1 integration");
     const consequences = await askRevoke();
     expect(consequences[0]).toBe("1 integration stops pushing until pointed at another connection:");
   });

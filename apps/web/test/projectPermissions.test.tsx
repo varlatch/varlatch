@@ -33,8 +33,9 @@ vi.hoisted(() => {
     dispatchEvent: fake.events.dispatchEvent.bind(fake.events),
     scrollTo: () => {},
   });
-  vi.stubGlobal("matchMedia", () => ({
-    matches: true,
+  // A wide window.
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: !query.includes("max-width"),
     addEventListener: () => {},
     removeEventListener: () => {},
   }));
@@ -483,7 +484,7 @@ describe("viewer with no Grants sees no write controls", () => {
       </WithProject>,
     );
     expect(all("contract-items")).toHaveLength(1);
-    expect(all("contract-add-item")).toHaveLength(0);
+    expect(all("contract-add")).toHaveLength(0);
     expect(all("contract-rules")).toHaveLength(1);
   });
 });
@@ -676,7 +677,7 @@ describe("admin keeps everything", () => {
       </WithProject>,
     );
     expect(all("managed-editor")).toHaveLength(1);
-    expect(all("contract-add-item")).toHaveLength(1);
+    expect(all("contract-add")).toHaveLength(1);
     expect(all("move-rules")).toHaveLength(1);
   });
 });

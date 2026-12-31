@@ -170,7 +170,7 @@ describe('"This device"', () => {
     await connection(connectedAt(Date.now() + 1, { tailnet: "other.ts.net" }));
     expect(entries("nodes")).toEqual(["nAbc123CNTRL"]);
     expect(tailnetInput().props.value).toBe("example.ts.net");
-    expect(text(one("req-this-device-notice"))).toContain("is on other.ts.net, but the requirement is for example.ts.net. Nothing was added.");
+    expect(text(one("req-this-device-notice"))).toContain("is on other.ts.net, but the rule is for example.ts.net. Nothing was added.");
     // The explicit, separate change of the tailnet.
     await act(async () => one("req-use-device-tailnet").props.onClick());
     expect(tailnetInput().props.value).toBe("other.ts.net");

@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import type { AuditCredential, OrgIdentity } from "@varlatch/sdk";
 import { shortId } from "../../lib/identity";
+import { dayLabel } from "../../lib/time";
 import { Avatar, Badge, cn } from "../../components/ui";
 import type { AuditEventLike, EventIcon, Segment } from "./describe";
 
@@ -209,10 +210,10 @@ export function SentenceText({ segments, className }: { segments: Segment[]; cla
 }
 
 export function DecisionBadge({ decision }: { decision: string }) {
-  const tone = decision === "deny" ? "danger" : decision === "allow" ? "accent" : "info";
+  const tone = decision === "deny" ? "danger" : decision === "allow" ? "accent" : "neutral";
   return (
-    <Badge tone={tone} className="font-mono" data-decision={decision}>
-      {decision}
+    <Badge tone={tone} data-decision={decision}>
+      {decision === "deny" ? "Refused" : decision === "allow" ? "Allowed" : "Recorded"}
     </Badge>
   );
 }
@@ -227,6 +228,31 @@ export function sameDelivery(a: AuditEventLike, b: AuditEventLike): boolean {
   const ga = (a.metadata as Record<string, unknown> | undefined)?.generation;
   const gb = (b.metadata as Record<string, unknown> | undefined)?.generation;
   return Boolean(ra.targetId) && ra.targetId === rb.targetId && ga !== undefined && ga === gb;
+}
+
+const withoutVersions = (items: unknown) => (typeof items === "string" ? items.replace(/@[^,]*/g, "") : items);
+
+/** What an event is about, apart from when: the same place, the same names, the same reason. */
+function about(e: AuditEventLike): string {
+  const m = (e.metadata ?? {}) as Record<string, unknown>;
+  const denial = ((e.authorization ?? {}) as Record<string, unknown>).denial;
+  return JSON.stringify([e.action, e.resource, { ...m, items: withoutVersions(m.items) }, denial]);
+}
+
+/**
+ * The same act again: the same kind of event with the same outcome, by the
+ * same actor the same way, about exactly the same, on the same day. Anything
+ * that differs beside the time and an item's version keeps its own line.
+ */
+export function sameAct(a: { event: AuditEventLike; actor: Actor }, b: { event: AuditEventLike; actor: Actor }): boolean {
+  return (
+    a.event.eventType === b.event.eventType &&
+    a.event.decision === b.event.decision &&
+    a.event.actorIdentityId === b.event.actorIdentityId &&
+    a.actor.via === b.actor.via &&
+    about(a.event) === about(b.event) &&
+    dayLabel(a.event.occurredAt) === dayLabel(b.event.occurredAt)
+  );
 }
 
 /** 24-hour clock, like the rest of the log. */

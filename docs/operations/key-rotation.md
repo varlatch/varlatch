@@ -1117,7 +1117,7 @@ non-active keys to a separate path such as `root-kek-next` or a restore path.
 ## Upgrades and rolling back past 0.53.0
 
 **No upgrade, rollback, schema update, or migration while a rotation is open.**
-`varlatch upgrade` (and the dashboard Release tab), `varlatch upgrade
+`varlatch upgrade` (and the dashboard Updates tab), `varlatch upgrade
 --rollback`, container image automatic schema upgrades, `admin schema upgrade`,
 and `admin migrate` refuse while a rotation is in progress, pending, or
 unfinished (switched but not yet finished). Check `varlatchd admin kek rotate

@@ -61,8 +61,8 @@ export function RemoteRenewalTab({ admin, checking }: { admin: boolean; checking
   if (checking || settings.isLoading) return <Skeleton className="h-48" />;
   if (!admin || settings.isError || !data) {
     return (
-      <Callout tone="danger" icon={<TriangleAlert size={17} />} title="Remote renewal settings are unavailable" data-testid="remote-renewal-error">
-        {admin && settings.error ? errorMessage(settings.error) : "Installation Admin authority is required to see this installation's remote renewal settings."}
+      <Callout tone="danger" icon={<TriangleAlert size={17} />} title="Phone approvals are unavailable" data-testid="remote-renewal-error">
+        {admin && settings.error ? errorMessage(settings.error) : "Only whoever administers this server can see this."}
       </Callout>
     );
   }
@@ -82,7 +82,7 @@ export function RemoteRenewalTab({ admin, checking }: { admin: boolean; checking
     try {
       const after = await api.changeRemoteRenewalSettings({ mode, ...parsed, expectedVersion: data.version });
       qc.setQueryData(remoteRenewalSettingsKey, after);
-      toast.success("Remote renewal settings saved", { description: "They apply to approvals from now on; sessions already issued keep their expiry." });
+      toast.success("Saved", { description: "It counts for approvals from now on." });
     } catch (err) {
       if (err instanceof VarlatchApiError && err.code === "VERSION_CONFLICT") {
         await settings.refetch();
@@ -97,14 +97,14 @@ export function RemoteRenewalTab({ admin, checking }: { admin: boolean; checking
 
   return (
     <SectionCard
-      title="Remote renewal"
-      description="People can let a machine ask them for more time from their phone, and approve it with a trusted passkey. Each machine is turned on by its person; nothing is on by default."
+      title="Give a computer more time from your phone"
+      description="When a computer's sign-in runs out, it can ask its person, who approves with a passkey on their phone. Everyone turns this on for each of their own computers; nothing is on by default. In commands it is called remote renewal."
       data-testid="remote-renewal-settings"
     >
       <form onSubmit={(e) => void save(e)} className="space-y-5 px-5 py-4">
-        <Field label="On this installation" hint={mode === "blocked" ? "Blocked: no machine can enroll or ask, and pending requests can no longer be approved. Sessions already issued are not touched." : "Allowed: a person may turn remote renewal on for each of their machines."}>
+        <Field label="May people use this here?" hint={mode === "blocked" ? "No computer can ask, and what is waiting can no longer be approved. Computers that are signed in stay signed in." : "Everyone may turn it on for their own computers."}>
           <Segmented
-            aria-label="Remote renewal on this installation"
+            aria-label="May people use this here?"
             value={mode}
             onChange={setMode}
             options={[
@@ -113,7 +113,7 @@ export function RemoteRenewalTab({ admin, checking }: { admin: boolean; checking
             ]}
           />
         </Field>
-        <Field label="Renewal length" htmlFor="remote-renewal-length" hint={`How long each approved renewal lasts, in minutes: 30 to 1440 (24 hours). Now ${duration(data.lengthSeconds)}.`}>
+        <Field label="One approval gives (minutes)" htmlFor="remote-renewal-length" hint={`30 to 1440 (24 hours). Now ${duration(data.lengthSeconds)}.`}>
           <Input
             id="remote-renewal-length"
             type="number"
@@ -127,9 +127,9 @@ export function RemoteRenewalTab({ admin, checking }: { admin: boolean; checking
           />
         </Field>
         <Field
-          label="Chain's maximum age"
+          label="Then sign in again after (days)"
           htmlFor="remote-renewal-max-age"
-          hint={`No renewed session lasts past this long after its machine was enrolled, in days: 1 to 30. Now ${duration(data.chainMaxAgeSeconds)}. Lowering it does not shorten sessions already issued.`}
+          hint={`1 to 30, counted from when the computer was signed in and turned on. Now ${duration(data.chainMaxAgeSeconds)}. A lower number does not shorten what was already given.`}
         >
           <Input
             id="remote-renewal-max-age"

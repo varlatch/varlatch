@@ -782,13 +782,13 @@ func offsiteRefusal(lines []upgradecheck.Line, withoutOffsite bool) error {
 	case backup == nil:
 		return nil
 	case withoutOffsite && backup.Status == upgradecheck.Pass:
-		return stateChanged("offsite-usable", "The off-site backup destination can be used, so this upgrade takes an off-site copy: file it again without withoutOffsiteBackup (the Release tab's usual upgrade, or varlatch upgrade --remote without --without-offsite-backup)")
+		return stateChanged("offsite-usable", "The off-site backup destination can be used, so this upgrade takes an off-site copy: file it again without withoutOffsiteBackup (the Updates tab's usual upgrade, or varlatch upgrade --remote without --without-offsite-backup)")
 	case !withoutOffsite && backup.Status == upgradecheck.Warn:
 		reason := backup.Detail
 		if i := strings.Index(reason, ". "); i >= 0 {
 			reason = reason[:i+1]
 		}
-		return stateChanged("offsite-confirmation-required", reason+" The upgrade goes ahead without an off-site copy only once you confirm it: the Release tab's confirmation, or varlatch upgrade --remote --without-offsite-backup")
+		return stateChanged("offsite-confirmation-required", reason+" The upgrade goes ahead without an off-site copy only once you confirm it: the Updates tab's confirmation, or varlatch upgrade --remote --without-offsite-backup")
 	}
 	return nil
 }
@@ -1017,7 +1017,7 @@ func containerNotOfferedMessage(version string, lines []upgradecheck.Line, witho
 			return fmt.Sprintf("An upgrade to %s is not offered now: %s (%s)", version, l.Title, l.Detail)
 		}
 	}
-	return "An upgrade to " + version + " is not offered now: every line of the Release tab's pre-flight must pass for it"
+	return "An upgrade to " + version + " is not offered now: every line of the Updates tab's pre-flight must pass for it"
 }
 
 func (s *Service) clearFinishedContainerFiles() {

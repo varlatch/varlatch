@@ -307,7 +307,7 @@ credential file never stops `varlatchd` from starting; `sudo varlatch
 admin watcher status` says what is wrong, and whether the server is being
 watched: not known until the watcher service first accepts a heartbeat,
 and not watched once 15 minutes pass without one.
-`varlatch doctor` and the dashboard (Installation, Watcher) show the
+`varlatch doctor` and the dashboard (Server, Watcher) show the
 same, read-only. [The offline watcher](../operations/watcher.md) says what
 it does and does not do, how to pair, and each state.
 
@@ -405,7 +405,7 @@ restore or a migration, which need one.
 At its first join `varlatchd` pins the tailnet. If it finds itself in
 another one later, the listener closes until you decide with `sudo
 varlatch tailnet repin`. `sudo varlatch doctor` shows the state, and
-**Installation settings**, then **Tailnet**, in the dashboard.
+**Server**, then **Tailnet**, in the dashboard.
 
 `varlatchd` takes the node's settings from this file only. It refuses to
 start the node when `TS_AUTHKEY` or another of Tailscale's variables that
@@ -479,7 +479,7 @@ Wildcards are refused.
 
 How the container image's launcher chooses which `varlatchd` release runs:
 `pinned` (the default, also when unset) runs the seed release baked into the
-image; `managed` enables launcher-managed upgrades from the Release tab or
+image; `managed` enables launcher-managed upgrades from the Updates tab or
 `varlatch upgrade --remote`
 ([Upgrading a container (managed mode)](../operations/upgrade.md#upgrading-a-container-managed-mode)).
 Ignored on a systemd host.

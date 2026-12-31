@@ -192,7 +192,7 @@ func validateManagedBackupDestinations(paths Paths, confPath string) (config.Bac
 
 // offsiteConfirmHint names the two ways to confirm an upgrade without an
 // off-site copy.
-const offsiteConfirmHint = "the Release tab's confirmation, or varlatch upgrade --remote --without-offsite-backup"
+const offsiteConfirmHint = "the Updates tab's confirmation, or varlatch upgrade --remote --without-offsite-backup"
 
 // offsiteUnusableError is the refusal of an upgrade filed without the waiver
 // when the off-site destination cannot be used.

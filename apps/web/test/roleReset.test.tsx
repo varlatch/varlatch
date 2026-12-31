@@ -1028,7 +1028,8 @@ describe("from admin to viewer, reset mechanics", () => {
   it("drops the managed Contract editor's unsaved edit and loaded default, and a publish still pending", async () => {
     await open("contract");
     await ready();
-    const description = () => hosts().filter((n) => n.props["aria-label"] === "Description of API_URL" && n.type === "input");
+    const description = () => hosts().filter((n) => n.props["data-testid"] === "row-description-API_URL" && n.type === "input");
+    await click("edit-item-API_URL");
     await act(async () => description()[0]!.props.onChange({ target: { value: UNSAVED } }));
     expect(rendered()).toContain(UNSAVED);
     expect(rendered()).toContain(`default${before}`);
@@ -1876,7 +1877,8 @@ describe("a role that stays the same", () => {
   it("while hidden, Ctrl+S publishes nothing from the Contract editor; shown again, it does", async () => {
     await open("contract");
     await ready();
-    const description = () => hosts().filter((n) => n.props["aria-label"] === "Description of API_URL" && n.type === "input");
+    const description = () => hosts().filter((n) => n.props["data-testid"] === "row-description-API_URL" && n.type === "input");
+    await click("edit-item-API_URL");
     await act(async () => description()[0]!.props.onChange({ target: { value: UNSAVED } }));
     await failReads();
     await press("s", { ctrlKey: true });
@@ -1886,6 +1888,16 @@ describe("a role that stays the same", () => {
     await fireTimers(1);
     await press("s", { ctrlKey: true });
     expect(server.pushes).toBe(1);
+  });
+
+  it("asks before leaving a contract with unpublished edits", async () => {
+    await open("contract");
+    await ready();
+    await click("edit-item-API_URL");
+    await act(async () => byTestId("row-description-API_URL")[0]!.props.onChange({ target: { value: UNSAVED } }));
+    await go("/o/acme/values/development");
+    expect(byTestId("confirm-dialog")).toHaveLength(1);
+    expect(mounts.values).toBeUndefined();
   });
 
   it("lets navigation leave a hidden editor with unsaved drafts, and keeps asking when it is shown", async () => {

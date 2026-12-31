@@ -16,9 +16,9 @@ export function backupHealth(data: InstallationBackups, now: number) {
   const ageHours = latest ? (now - new Date(latest.createdAt).getTime()) / 3_600_000 : Infinity;
   const tone: "ok" | "warn" | "error" = data.warnings.length > 0 || ageHours > 48 ? (ageHours > 72 || !latest ? "error" : "warn") : "ok";
   const headline = latest
-    ? `Last archive ${timeAgo(latest.createdAt, now)}${verified && archivePassed(verified) ? " · verified" : ""}`
-    : "No archive yet";
-  const detail = data.warnings[0] ?? (verified ? `Last verification ${timeAgo(verified.verification!.checkedAt, now)}` : "No archive has been verified yet");
+    ? `Last backup ${timeAgo(latest.createdAt, now)}${archivePassed(latest) ? ", checked and fine" : ""}`
+    : "No backup yet";
+  const detail = data.warnings[0] ?? (verified ? `A backup was last checked ${timeAgo(verified.verification!.checkedAt, now)}.` : "No backup has been checked yet.");
   const lastWeek = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(now - (6 - i) * 86_400_000);
     const day = d.toISOString().slice(0, 10);

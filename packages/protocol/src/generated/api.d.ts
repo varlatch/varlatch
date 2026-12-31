@@ -1221,7 +1221,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The caller's own organization-level permissions in this Organization (capability organizations.permissions): the caller's role, and which of the organization-scoped actions (organization.read, organization.manage, project.read, project.manage, identity.read, identity.manage, policy.read, policy.manage, audit.read) their role and organization-wide Grants allow. Grants on a project or an environment are not counted; value and environment actions are not listed. The authorization outcome only: no Grant ids or other data. Clients use it to show only what the caller may read. Needs organization.read; existence-hiding. Never cached. */
+        /** The caller's own organization-level permissions in this Organization (capability organizations.permissions): the caller's role, and which of the organization-scoped actions (organization.read, organization.manage, project.read, project.manage, identity.read, identity.manage, policy.read, policy.manage, audit.read) their role and organization-wide Grants allow, and whether they allow managing integrations. Grants on a project or an environment are not counted; value and environment actions are not listed. The authorization outcome only: no Grant ids or other data. Clients use it to show only what the caller may read. Needs organization.read; existence-hiding. Never cached. */
         get: operations["myOrganizationPermissions"];
         put?: never;
         post?: never;
@@ -2798,7 +2798,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read-only access check (ADR-0031, amendment 2026-10-09): does a credential reach the base identity, and the destination when one is named? Either a new credential (platform, baseIdentity, credential) or a Connection's stored one (connectionId), optionally replaced by a candidate credential. Nothing is stored or pushed; the outcome is audited. A completed check answers 200 whatever the platform said. */
+        /** Read-only access check (ADR-0031, amendment 2026-10-09): does a credential reach the base identity, and the destination when one is named? Either a new credential (platform, baseIdentity, credential) or a Connection's stored one (connectionId), optionally replaced by a candidate credential. Nothing is pushed, and nothing is stored but, through a Connection, an expiry the platform reports and the name Coolify gives the destination; the outcome is audited. A completed check answers 200 whatever the platform said. */
         post: operations["checkPlatformAccess"];
         delete?: never;
         options?: never;
@@ -5316,6 +5316,8 @@ export interface components {
             role: "admin" | "member" | "viewer" | null;
             /** @description The organization-scoped actions the caller is allowed here. */
             actions: ("organization.read" | "organization.manage" | "project.read" | "project.manage" | "identity.read" | "identity.manage" | "policy.read" | "policy.manage" | "audit.read")[];
+            /** @description Whether the role and organization-wide Grants allow managing integrations (config.sync.manage). Absent from older servers. */
+            manageIntegrations?: boolean;
         };
         EnvironmentPermissions: {
             id: string;
@@ -5335,6 +5337,8 @@ export interface components {
             environmentTier?: components["schemas"]["Tier"];
             connectionId?: string;
             applicationUuid?: string;
+            /** @description What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known. */
+            applicationName?: string;
             coolifyVersion?: string;
             /** @description The import allowance a member planned the move through; null on an admin's move */
             allowanceId?: string | null;
@@ -5412,6 +5416,8 @@ export interface components {
             state: "open" | "consumed" | "revoked" | "expired";
             connectionId: string;
             applicationUuid: string;
+            /** @description What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known. */
+            applicationName?: string;
             projectId: string;
             environmentName: string;
             environmentTier: components["schemas"]["Tier"];
@@ -6351,6 +6357,8 @@ export interface components {
             destination: {
                 [key: string]: string;
             };
+            /** @description What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known. */
+            destinationName?: string;
             mapping: components["schemas"]["SyncMapping"];
             removeOrphans: boolean;
             redeploy: boolean;
@@ -6502,7 +6510,7 @@ export interface components {
         cursor: string;
         /** @description Only events with this decision (capability audit.filters). */
         auditDecision: "allow" | "deny" | "info";
-        /** @description Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters). */
+        /** @description Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters). With capability audit.filters.types, up to 50 of these separated by commas; an event matching any of them is included. */
         auditEventType: string;
         /** @description Only events whose actor is this identity ID (capability audit.filters). */
         auditActorIdentityId: string;
@@ -12686,7 +12694,7 @@ export interface operations {
                 cursor?: components["parameters"]["cursor"];
                 /** @description Only events with this decision (capability audit.filters). */
                 decision?: components["parameters"]["auditDecision"];
-                /** @description Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters). */
+                /** @description Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters). With capability audit.filters.types, up to 50 of these separated by commas; an event matching any of them is included. */
                 eventType?: components["parameters"]["auditEventType"];
                 /** @description Only events whose actor is this identity ID (capability audit.filters). */
                 actorIdentityId?: components["parameters"]["auditActorIdentityId"];
@@ -12737,7 +12745,7 @@ export interface operations {
             query?: {
                 /** @description Only events with this decision (capability audit.filters). */
                 decision?: components["parameters"]["auditDecision"];
-                /** @description Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters). */
+                /** @description Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters). With capability audit.filters.types, up to 50 of these separated by commas; an event matching any of them is included. */
                 eventType?: components["parameters"]["auditEventType"];
                 /** @description Only events whose actor is this identity ID (capability audit.filters). */
                 actorIdentityId?: components["parameters"]["auditActorIdentityId"];

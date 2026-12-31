@@ -12,7 +12,6 @@ import { useToast } from "../../components/Toast";
 import { useOrganizationPermission } from "../access/shared";
 import { useOrgName } from "../projects/hooks";
 import { AuditTimeline, NO_FILTERS, rangeStart, serverFilters, useServerFiltering, type AuditFilterState } from "./AuditTimeline";
-import { WebhooksSection } from "./WebhooksSection";
 import { useAuditLiveRefresh } from "./liveRefresh";
 
 /**
@@ -26,7 +25,6 @@ export function AuditPage() {
   const toast = useToast();
   const orgName = useOrgName(org);
   const mayReadAudit = useOrganizationPermission(org, "audit.read") !== "denied";
-  const mayManageOrg = useOrganizationPermission(org, "organization.manage") !== "denied";
   const orgQuery = useQuery({ queryKey: ["org", org], queryFn: () => api.getOrganization(org) });
   // Not a plain invalidation: a refused read is an audit event too (liveRefresh.ts).
   useAuditLiveRefresh(orgQuery.data?.id, org);
@@ -37,16 +35,20 @@ export function AuditPage() {
     ...NO_FILTERS,
     actor: params.get("actor") ?? "",
     project: params.get("project") ?? "",
-    decision: (["allow", "deny", "info"].includes(params.get("decision") ?? "") ? params.get("decision") : "") as AuditFilterState["decision"],
+    kind: params.get("decision") === "deny" ? "refused" : "",
   }));
   const server = useServerFiltering(filters);
+  // An older server filters by everything but the changes: those are left out of the file's filter, never the rest.
+  const withoutKind = { ...filters, kind: "" as const };
+  const serverWithoutKind = useServerFiltering(withoutKind);
+  const exported = server ? filters : serverWithoutKind ? withoutKind : null;
   const [exporting, setExporting] = useState(false);
   const scope = useViewScope();
 
   const exportNdjson = async () => {
     setExporting(true);
     try {
-      const body = await api.exportAuditEventsNdjson(org, server ? serverFilters(filters, {}, rangeStart(filters.range)) : {});
+      const body = await api.exportAuditEventsNdjson(org, exported ? serverFilters(exported, {}, rangeStart(exported.range)) : {});
       // Not written when the view ended meanwhile (the caller's role changed).
       downloadIn(scope, new Blob([body], { type: "application/x-ndjson" }), `varlatch-audit-${org}.ndjson`);
     } catch (err) {
@@ -61,18 +63,14 @@ export function AuditPage() {
       <PageHeader
         breadcrumbs={[{ label: orgName, to: `/o/${org}/projects` }, { label: "Audit" }]}
         title="Audit log"
+        subtitle="Who did what, and when. Nothing here can be changed."
         actions={
           <>
-            <span
-              data-testid="audit-live"
-              title={
-                live
-                  ? "New events appear as they are recorded."
-                  : "Live updates are not connected; the log refreshes when you reload or filter."
-              }
-            >
-              {live ? <Status tone="live">Live</Status> : <Status tone="muted">Not live</Status>}
-            </span>
+            {!live && (
+              <span data-testid="audit-live" title="New events show when you reload the page or change a filter.">
+                <Status tone="muted">Not updating by itself</Status>
+              </span>
+            )}
             {mayReadAudit && (
               <Button
                 data-testid="audit-export"
@@ -81,11 +79,13 @@ export function AuditPage() {
                 onClick={() => void exportNdjson()}
                 title={
                   server
-                    ? "Downloads every event matching the actor, project, decision and time filters."
-                    : "Downloads every event; this server does not filter exports."
+                    ? "Downloads everything you filtered on, however far back, as NDJSON. A word you look for is not a filter."
+                    : exported
+                      ? "Downloads everything you filtered on, however far back, as NDJSON, but not only the changes: this server cannot filter on those."
+                      : "Downloads every event as NDJSON. This server does not filter exports."
                 }
               >
-                Export NDJSON
+                Export
               </Button>
             )}
           </>
@@ -95,9 +95,8 @@ export function AuditPage() {
         org={org}
         filters={filters}
         onFiltersChange={setFilters}
-        emptyHint="Every sign-in, change, disclosure and denial in this organization is recorded here."
+        emptyHint="Every sign-in, every change, every secret shown and everything refused is recorded here."
       />
-      {mayManageOrg && <WebhooksSection org={org} orgId={orgQuery.data?.id} className="mt-8" />}
     </>
   );
 }

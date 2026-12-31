@@ -172,12 +172,12 @@ it("says what each machine may do next", async () => {
   await mount();
   const until = formatMoment(soon);
   expect(row("attic")).toContain(`Signed inUntil ${until}, then it can ask you.`);
-  expect(row("fresh")).toContain("Approved; it switches to the new session when it next connects.");
+  expect(row("fresh")).toContain("Approved; it gets the extra time when it next connects.");
   expect(row("muted")).toContain("then it needs a sign-in: you turned asking off.");
   // Its session ends with its chain: it cannot ask once that is over.
-  expect(row("last")).toContain(`Until ${until}, then it needs a sign-in: it has been renewed for as long as allowed.`);
-  expect(row("nas")).toContain(`Can askSession ended 1h ago. It can ask until ${until}.`);
-  expect(row("old")).toContain("Sign in at the machine");
+  expect(row("last")).toContain(`Until ${until}, then it needs a sign-in: it has had all the time allowed.`);
+  expect(row("nas")).toContain(`Can askSigned out 1h ago. It can ask until ${until}.`);
+  expect(row("old")).toContain("Signed out");
   expect(byTestId("machine-name-it-old")).toHaveLength(1);
   expect(byTestId("machine-name-it-attic")).toHaveLength(0);
   // What is already off is not turned off again.
@@ -239,7 +239,7 @@ it("turns off and revokes the machine's newest credential, after a question", as
   expect(fake.api.disableMyCredentialRemoteRenewal).toHaveBeenCalledWith("crd_attic");
   expect(fake.api.revokeMyCredential).not.toHaveBeenCalled();
   await click("machine-revoke-attic");
-  expect(fake.confirm.mock.lastCall![0].description).toContain("Its session ends now");
+  expect(fake.confirm.mock.lastCall![0].description).toContain("Commands there stop working at once");
   expect(fake.api.revokeMyCredential).toHaveBeenCalledWith("crd_attic");
 });
 

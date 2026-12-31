@@ -138,7 +138,7 @@ func (s *Service) admit(ctx context.Context, req auth.Requester, version, reques
 	}
 	r := s.Preflight(ctx)
 	if !r.Offers(version) {
-		return auth.UsedApproval{}, hosted.ReadCredential{}, stateChanged("not-offered", "An upgrade to "+version+" is not offered from the web now: every line of the Release tab's pre-flight must pass for it; the tab shows the commands")
+		return auth.UsedApproval{}, hosted.ReadCredential{}, stateChanged("not-offered", "An upgrade to "+version+" is not offered from the web now: every line of the Updates tab's pre-flight must pass for it; the tab shows the commands")
 	}
 	b := Binding(installation, s.Version, version, requestID)
 	if approvalID == "" {

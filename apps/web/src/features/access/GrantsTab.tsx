@@ -32,6 +32,7 @@ import {
   actionLabel,
   grantSentence,
   permissionPhrase,
+  presetOf,
   refusesImportScope,
   scopeParts,
   type SubjectKind,
@@ -46,7 +47,7 @@ import { useAccessNames } from "./useAccessNames";
 const failureMessage = (err: unknown) => approvalOutcomeMessage(err) ?? errorMessage(err);
 
 /**
- * Grants: the single source of permission. The builder reads as one
+ * Grants, under Advanced: the single source of permission. The builder reads as one
  * sentence (subject can permission on scope in environments); presets and
  * roles are conveniences that compile to an ordinary grant. Editing a grant
  * is an atomic replace that keeps subject and scope.
@@ -81,7 +82,8 @@ export function GrantsTab({ org }: { org: string }) {
   const [subject, setSubject] = useState("");
   const [permission, setPermission] = useState<Permission>({ kind: "preset", key: PRESETS[0]!.key });
   const [customActions, setCustomActions] = useState<string[]>(PRESETS[0]!.actions);
-  const [scope, setScope] = useState("org"); // org | project:<id> | team:<id>
+  // Chosen, never assumed: the whole organization is the last one offered.
+  const [scope, setScope] = useState(""); // org | project:<id> | team:<id>
   const [envScope, setEnvScope] = useState("all"); // all | tier:<tier> | pick
   const [envIds, setEnvIds] = useState<string[]>([]);
   const [showActions, setShowActions] = useState(false);
@@ -136,9 +138,9 @@ export function GrantsTab({ org }: { org: string }) {
       void qc.invalidateQueries({ queryKey: ["grants", org] });
       void qc.invalidateQueries({ queryKey: myPermissionsKey(org) });
       void qc.invalidateQueries({ queryKey: orgProjectPermissionsKey(org) });
-      toast.success("Access granted", { description: `${subjectOptions.find((o) => o.value === chosenSubject)?.label ?? "Subject"} · ${permissionPhrase(effectiveActions, permission.kind === "role" ? roleName(permission.id) : null)}` });
+      toast.success("Access given", { description: `${subjectOptions.find((o) => o.value === chosenSubject)?.label ?? "Subject"} · ${permissionPhrase(effectiveActions, permission.kind === "role" ? roleName(permission.id) : null)}` });
     },
-    onError: (err) => toast.error("Could not create the grant", { description: failureMessage(err) }),
+    onError: (err) => toast.error("Could not give access", { description: failureMessage(err) }),
   });
   const importScopeRefused = refusesImportScope(effectiveActions, grantScope);
   const ready = chosenSubject !== "" && grantScope !== null && effectiveActions.length > 0 && !importScopeRefused;
@@ -190,8 +192,8 @@ export function GrantsTab({ org }: { org: string }) {
             }}
             options={[
               ...PRESETS.map((p) => ({ value: `preset:${p.key}`, label: p.label, description: p.hint })),
-              ...roleItems.map((r) => ({ value: `role:${r.id}`, label: r.name, description: `Role · ${r.actions.length} actions` })),
-              { value: "custom", label: "Custom actions…", description: "Pick actions one by one" },
+              ...roleItems.map((r) => ({ value: `role:${r.id}`, label: r.name, description: "Role" })),
+              { value: "custom", label: "Something else…", description: "Choose one by one" },
             ]}
           />
           <span className="text-muted">on</span>
@@ -199,6 +201,7 @@ export function GrantsTab({ org }: { org: string }) {
             data-testid="grant-scope"
             aria-label="Scope"
             className="min-w-44"
+            placeholder="Choose where…"
             value={scope}
             onChange={(v) => {
               setScope(v);
@@ -206,9 +209,9 @@ export function GrantsTab({ org }: { org: string }) {
               setEnvIds([]);
             }}
             options={[
-              { value: "org", label: "the whole organization" },
               ...projects.map((p) => (p.name !== p.slug ? { value: `project:${p.id}`, label: p.slug, description: p.name } : { value: `project:${p.id}`, label: p.slug })),
               ...teamItems.map((t) => ({ value: `team:${t.id}`, label: `${t.name}'s projects`, description: "Every project the team owns, now and later" })),
+              { value: "org", label: "the whole organization", description: "Every project, new ones too" },
             ]}
           />
           {projectId && (
@@ -233,7 +236,7 @@ export function GrantsTab({ org }: { org: string }) {
           )}
           <span className="flex-1" />
           <Button variant="primary" data-testid="create-grant" disabled={!ready} loading={create.isPending} onClick={() => create.mutate()}>
-            Grant access
+            Give access
           </Button>
         </div>
         {projectId && envScope === "pick" && (
@@ -262,17 +265,14 @@ export function GrantsTab({ org }: { org: string }) {
         )}
         {importScopeRefused && <ImportScopeNote className="mt-3" data-testid="grant-import-scope" />}
         <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-muted">
-          <span>
-            Compiles to {effectiveActions.length} action{effectiveActions.length === 1 ? "" : "s"}
-            {permission.kind === "role" && " through the role; editing the role later updates this grant"}
-          </span>
+          {permission.kind === "role" && <span>Changing the role later changes this too.</span>}
           <button
             type="button"
             data-testid="toggle-advanced"
             onClick={() => setShowActions((v) => !v)}
             className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-bd px-2 py-0.5 text-xs text-fg hover:bg-hover"
           >
-            {showActions ? "Hide actions" : "Show actions"}
+            {showActions ? "Hide the exact actions" : "Show the exact actions"}
             <ChevronDown size={12} className={cn("transition-transform", showActions && "rotate-180")} />
           </button>
         </div>
@@ -292,10 +292,10 @@ export function GrantsTab({ org }: { org: string }) {
       )}
 
       <SectionCard
-        title="Active grants"
-        description="Explicit grants. People also get the built-in grants of their organization role: Admins can do everything; Members get read, write and show secrets in development, read and show secrets in staging, and production item names only; Viewers get names and structure only."
+        title="Given so far"
+        description="On top of what an admin, member or viewer can do anyway."
         actions={
-          !grantsDenied && !grants.isError ? (
+          !grantsDenied && !grants.isError && all.length > 8 ? (
             <FilterInput
               className="w-72"
               value={filter}
@@ -318,8 +318,8 @@ export function GrantsTab({ org }: { org: string }) {
         ) : grants.isPending ? null : all.length === 0 ? (
           <EmptyState
             icon={<KeyRound size={20} />}
-            title="No grants yet"
-            description={mayManagePolicy ? "Everything is denied. Build the first sentence above to open the first door." : "No explicit grants exist in this organization yet."}
+            title="Nothing given yet"
+            description={mayManagePolicy ? "Nobody has more access than their role until you give it." : undefined}
           />
         ) : visible.length === 0 ? (
           <p className="px-5 py-6 text-center text-[13px] text-muted">No grant matches “{filter}”.</p>
@@ -394,6 +394,8 @@ function GrantRow({ org, grant: g, subjectName, canManage }: { org: string; gran
   const [editing, setEditing] = useState(false);
   const [editRoleId, setEditRoleId] = useState(g.roleId ?? "");
   const [editActions, setEditActions] = useState<string[]>(g.actions ?? []);
+  const [oneByOne, setOneByOne] = useState(false);
+  const preset = oneByOne ? undefined : presetOf(editActions);
   const phrase = permissionPhrase(g.actions, roleName(g.roleId));
   const parts = scopeParts(g.scope, names);
   const revoke = useMutation({
@@ -403,7 +405,7 @@ function GrantRow({ org, grant: g, subjectName, canManage }: { org: string; gran
       void qc.invalidateQueries({ queryKey: myPermissionsKey(org) });
       void qc.invalidateQueries({ queryKey: orgProjectPermissionsKey(org) });
     },
-    onError: (err) => toast.error("Could not revoke the grant", { description: failureMessage(err) }),
+    onError: (err) => toast.error("Could not take it away", { description: failureMessage(err) }),
   });
   const replace = useMutation({
     mutationFn: () =>
@@ -448,20 +450,20 @@ function GrantRow({ org, grant: g, subjectName, canManage }: { org: string; gran
         <span className="flex-1" />
         {canManage && (
           <span className="flex items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-            <IconButton size="sm" label="Edit grant" data-testid={`edit-grant-${g.id}`} onClick={() => setEditing((v) => !v)}>
+            <IconButton size="sm" label="Change" data-testid={`edit-grant-${g.id}`} onClick={() => setEditing((v) => !v)}>
               <Pencil size={14} />
             </IconButton>
             <IconButton
               size="sm"
               tone="danger"
-              label="Revoke grant"
+              label="Take away"
               data-testid={`revoke-grant-${g.id}`}
               onClick={async () => {
                 const ok = await confirm({
-                  title: "Revoke this grant?",
+                  title: "Take this access away?",
                   description: sentence,
-                  consequences: [{ text: "It stops applying on the next request. Other grants of this subject stay in place." }],
-                  confirmLabel: "Revoke grant",
+                  consequences: [{ text: "It stops with the next request. Anything else they were given stays." }],
+                  confirmLabel: "Take away",
                   tone: "danger",
                 });
                 if (ok) revoke.mutate();
@@ -475,16 +477,22 @@ function GrantRow({ org, grant: g, subjectName, canManage }: { org: string; gran
       {editing && (
         <div data-testid={`grant-editor-${g.id}`} className="mb-3 space-y-3 rounded-lg border border-bd bg-inset p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[13px] text-muted">Keep who and where; change what:</span>
+            <span className="text-[13px] text-muted">{subjectName} can</span>
             <Select
               data-testid={`edit-grant-role-${g.id}`}
               className="min-w-52"
-              value={editRoleId}
-              onChange={setEditRoleId}
+              value={editRoleId || (preset ? `preset:${preset.key}` : "")}
+              onChange={(v) => {
+                const chosen = PRESETS.find((p) => v === `preset:${p.key}`);
+                setOneByOne(v === "");
+                setEditRoleId(chosen ? "" : v);
+                if (chosen) setEditActions(chosen.actions);
+              }}
               aria-label="Permission"
               options={[
-                { value: "", label: "Explicit actions" },
-                ...(roles.data?.items ?? []).map((r) => ({ value: r.id, label: r.name, description: "role" })),
+                ...PRESETS.map((p) => ({ value: `preset:${p.key}`, label: p.label, description: p.hint })),
+                ...(roles.data?.items ?? []).map((r) => ({ value: r.id, label: r.name, description: "Role" })),
+                { value: "", label: "Something else…", description: "Choose one by one" },
               ]}
             />
             <span className="flex-1" />
@@ -499,12 +507,21 @@ function GrantRow({ org, grant: g, subjectName, canManage }: { org: string; gran
               disabled={(!editRoleId && editActions.length === 0) || editImportRefused}
               onClick={() => replace.mutate()}
             >
-              Replace grant
+              Save
             </Button>
           </div>
-          {!editRoleId && <ActionPicker dataAttr="edit-grant-action" value={editActions} onChange={setEditActions} />}
+          {!editRoleId && !preset && (
+            <ActionPicker
+              dataAttr="edit-grant-action"
+              value={editActions}
+              onChange={(actions) => {
+                // Ticked one by one: it stays that way when the ticks happen to match a preset.
+                setOneByOne(true);
+                setEditActions(actions);
+              }}
+            />
+          )}
           {editImportRefused && <ImportScopeNote data-testid={`edit-grant-import-scope-${g.id}`} />}
-          <p className="text-xs text-muted">Replacing is atomic: the old grant is revoked and the new one created in one step, linked in the audit log.</p>
           {replace.error && <p className="text-sm text-deny">{failureMessage(replace.error)}</p>}
         </div>
       )}

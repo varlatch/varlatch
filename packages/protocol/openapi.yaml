@@ -3059,7 +3059,8 @@ paths:
         of the organization-scoped actions (organization.read,
         organization.manage, project.read, project.manage, identity.read,
         identity.manage, policy.read, policy.manage, audit.read) their role
-        and organization-wide Grants allow. Grants on a project or an
+        and organization-wide Grants allow, and whether they allow managing
+        integrations. Grants on a project or an
         environment are not counted; value and environment actions are not
         listed. The authorization outcome only: no Grant ids or other data.
         Clients use it to show only what the caller may read. Needs
@@ -6531,8 +6532,10 @@ paths:
         credential reach the base identity, and the destination when one
         is named? Either a new credential (platform, baseIdentity,
         credential) or a Connection's stored one (connectionId), optionally
-        replaced by a candidate credential. Nothing is stored or pushed;
-        the outcome is audited. A completed check answers 200 whatever the
+        replaced by a candidate credential. Nothing is pushed, and nothing
+        is stored but, through a Connection, an expiry the platform
+        reports and the name Coolify gives the destination; the outcome
+        is audited. A completed check answers 200 whatever the
         platform said.
       parameters: [{ $ref: "#/components/parameters/org" }]
       requestBody:
@@ -7725,7 +7728,9 @@ components:
         Only events of this type, such as value.written; a value ending in
         .* is a prefix, so value.* matches value.written and
         value.rotation_started but not values.x (capability audit.filters).
-      schema: { type: string, maxLength: 202, pattern: "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*(\\.\\*)?$" }
+        With capability audit.filters.types, up to 50 of these separated by
+        commas; an event matching any of them is included.
+      schema: { type: string, maxLength: 10149, pattern: "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*(\\.\\*)?(,[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)*(\\.\\*)?)*$" }
     auditActorIdentityId:
       name: actorIdentityId
       in: query
@@ -11001,6 +11006,9 @@ components:
           items:
             type: string
             enum: [organization.read, organization.manage, project.read, project.manage, identity.read, identity.manage, policy.read, policy.manage, audit.read]
+        manageIntegrations:
+          type: boolean
+          description: Whether the role and organization-wide Grants allow managing integrations (config.sync.manage). Absent from older servers.
 
     EnvironmentPermissions:
       type: object
@@ -11052,6 +11060,11 @@ components:
         environmentTier: { $ref: "#/components/schemas/Tier" }
         connectionId: { type: string }
         applicationUuid: { type: string }
+        applicationName:
+          type: string
+          description: >
+            What Coolify calls it, as Varlatch last saw it (platform text, for
+            display only: the id is what identifies it). Absent when not known.
         coolifyVersion: { type: string }
         allowanceId: { type: [string, "null"], description: The import allowance a member planned the move through; null on an admin's move }
         createdBy: { type: string }
@@ -11149,6 +11162,11 @@ components:
         state: { type: string, enum: [open, consumed, revoked, expired] }
         connectionId: { type: string }
         applicationUuid: { type: string }
+        applicationName:
+          type: string
+          description: >
+            What Coolify calls it, as Varlatch last saw it (platform text, for
+            display only: the id is what identifies it). Absent when not known.
         projectId: { type: string }
         environmentName: { type: string }
         environmentTier: { $ref: "#/components/schemas/Tier" }
@@ -12383,6 +12401,11 @@ components:
             instance that has only the older is_build_time flag is sent that
             flag alone (on an update, the one the variable has), and still
             makes a build-time variable available at runtime.
+        destinationName:
+          type: string
+          description: >
+            What Coolify calls it, as Varlatch last saw it (platform text, for
+            display only: the id is what identifies it). Absent when not known.
         mapping: { $ref: "#/components/schemas/SyncMapping" }
         removeOrphans: { type: boolean }
         redeploy: { type: boolean }

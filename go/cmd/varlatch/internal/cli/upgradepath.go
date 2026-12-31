@@ -261,7 +261,7 @@ func (r *Run) waitRemoteRunning(api *apiclient.Client, version string) error {
 		}
 		select {
 		case <-ctx.Done():
-			return Fail("varlatch upgrade --remote --all: "+version+" does not answer yet. Check the Release tab, then run the command again to go on.", ExitTempfail)
+			return Fail("varlatch upgrade --remote --all: "+version+" does not answer yet. Check the Updates tab, then run the command again to go on.", ExitTempfail)
 		case <-time.After(remoteUpgradePollInterval):
 		}
 	}

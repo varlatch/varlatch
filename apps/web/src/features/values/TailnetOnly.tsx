@@ -40,7 +40,7 @@ function useCoveringRules(org: string, project: Project, env: Environment, envir
     const byId = new Map((reqs.data?.items ?? []).map((r) => [r.id, r]));
     return ids.map((id) => {
       const req = byId.get(id);
-      return req ? requirementSentence(req, names) : `Requirement ${id}`;
+      return req ? requirementSentence(req, names) : `Network rule ${id}`;
     });
   }, [ids, reqs.data, project, environments]);
 }
@@ -90,7 +90,7 @@ export function TailnetOnlyBadge({
       )}
       <span
         role="tooltip"
-        className="pointer-events-none absolute left-0 top-full z-40 mt-1.5 w-80 rounded-lg border border-bd bg-raised px-3 py-2 text-xs font-normal normal-case leading-relaxed text-fg opacity-0 shadow-pop transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+        className="pointer-events-none absolute left-0 top-full z-40 mt-1.5 w-80 max-sm:w-56 rounded-lg border border-bd bg-raised px-3 py-2 text-xs font-normal normal-case leading-relaxed text-fg shadow-pop hidden group-focus-within:block group-hover:block"
       >
         {rules ? (
           <>
@@ -100,7 +100,7 @@ export function TailnetOnlyBadge({
                 {r}
               </span>
             ))}
-            <span className="mt-1 block text-muted">Select to see the network requirements.</span>
+            <span className="mt-1 block text-muted">Select to see the network rules.</span>
           </>
         ) : (
           TAILNET_ONLY_GUIDANCE
@@ -168,7 +168,7 @@ export function TailnetConnectStatus({ connection, connect, deviceRefused }: { c
       return (
         <span className="mt-2 block" data-testid="tailnet-connect-status" data-status={deviceRefused ? "refused" : "connected"}>
           {deviceRefused
-            ? `Connected from this browser as ${deviceName(connection.device)}, but this device does not meet the requirements here (checked by Varlatch).`
+            ? `Connected from this browser as ${deviceName(connection.device)}, but this device does not meet the network rules here (checked by Varlatch).`
             : `Connected from this browser as ${deviceName(connection.device)} (checked by Varlatch). Reading values through the tailnet.`}
         </span>
       );
@@ -211,7 +211,7 @@ export function TailnetOnlyNotice({
               ? "The dashboard reads them only through the tailnet, from an approved device."
               : "The dashboard cannot read them: it never connects through the tailnet. Use the CLI configured for the Tailscale endpoint on an approved device."}{" "}
             <Link to={rulesHref(org)} className="text-accent hover:underline">
-              Network requirements
+              Network rules
             </Link>
           </span>
         </>

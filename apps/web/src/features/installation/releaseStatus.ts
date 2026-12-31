@@ -42,8 +42,8 @@ export function releaseSummary(r: InstallationRelease, now: number): ReleaseSumm
   const latest = r.latest;
   if (!latest) {
     return r.unreadable
-      ? { tone: "muted", headline: "The check record is unreadable", detail: "Run the check on the host again to replace it.", stale: false }
-      : { tone: "muted", headline: "Not checked", detail: "This installation has no record of a release check. Run it on the host.", stale: false };
+      ? { tone: "muted", headline: "The check record is unreadable", detail: "Look again to replace it.", stale: false }
+      : { tone: "muted", headline: "Not checked", detail: r.lastAttempt?.failed ? "No check has succeeded yet." : "Nobody has looked for a newer version yet.", stale: false };
   }
   // An old check still proves that a newer release exists.
   if (r.newer) {

@@ -5,7 +5,7 @@ import { ArrowRight, CircleCheck, Sparkles } from "lucide-react";
 import type { ContractRevision } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
 import { Dialog } from "../../components/Dialog";
-import { Button, Callout, InfoTip, Mono, cn } from "../../components/ui";
+import { Button, Callout, Mono, cn } from "../../components/ui";
 import { useToast } from "../../components/Toast";
 import { canMoveRules, movedContract, moveConsequences, reviewMove, revisionSemanticsVersion, semanticsSteps } from "./semanticsMove";
 
@@ -96,14 +96,13 @@ export function RulesCard({
             <span className={cn("text-[13px] font-medium", movable ? "text-info" : "text-accent")}>
               · {movable ? `version ${newest} available` : "newest"}
             </span>
-            <InfoTip text="The validation rules this contract is evaluated with. Edits keep the version; to change it, move to the newest rules here or push with --semantics latest." />
           </p>
           <p className="mt-0.5 text-[13px] text-muted">
             {movable
               ? canMove
-                ? "Moving changes the version and nothing else. You review the stored revision before it becomes active."
-                : "Newer validation rules are available for this contract."
-              : `Validated with the newest rules this server supports.`}
+                ? "How Varlatch checks whether a value has the right form. Moving changes the version and nothing else, and you review it before it counts."
+                : "How Varlatch checks whether a value has the right form. There is a newer version."
+              : "How Varlatch checks whether a value has the right form. These are the newest rules this server has."}
           </p>
           {movable && canMove && (
             <Button

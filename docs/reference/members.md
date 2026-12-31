@@ -5,7 +5,7 @@ by invitation. Access is denied unless something allows it.
 
 ## Invite your team
 
-Invite each person from the dashboard (Access, then Members), or from the
+Invite each person from the dashboard (Access, then People), or from the
 repository with the CLI:
 
 ```sh
@@ -97,8 +97,8 @@ A viewer changes no configuration through their role. These remain:
 
 ## When someone leaves
 
-An admin removes them from the dashboard (Access, then Members, then the
-person's menu), or with the CLI:
+An admin removes them from the dashboard (Access, then People, then
+**Change** beside their name), or with the CLI:
 
 ```sh
 varlatch member remove "Ada Lovelace" --confirm "Ada Lovelace"

@@ -11,10 +11,11 @@ import type {
 } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { formatDateTime, timeAgo, useNow } from "../../lib/time";
-import { Badge, Button, Callout, Field, Input, SectionCard, Segmented, Switch } from "../../components/ui";
+import { Badge, Button, Callout, Field, Fold, Input, Segmented, Switch } from "../../components/ui";
 import { Dialog, useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
+import { LookRow } from "./Group";
 
 /**
  * The audit export on the Security page (ADR-0056 Decision 11): the
@@ -106,20 +107,20 @@ export function retentionLoosens(a: AuditExportRetention | null, b: AuditExportR
 
 /** The state in a few words, and its tone. */
 export function exportHealth(e: AuditExport, enabled: boolean, now: number): { label: string; tone: "accent" | "warn" | "danger" | "neutral" } {
-  if (!enabled) return { label: "Stopped by the host operator", tone: "warn" };
+  if (!enabled) return { label: "Turned off by whoever runs this server", tone: "warn" };
   if (e.state === "removed") return { label: "Removed", tone: "neutral" };
   if (e.state === "completed") return { label: "Completed", tone: "neutral" };
   if (e.state === "abandoned") return { label: "Abandoned", tone: "warn" };
   if (e.stoppedReason !== null || e.unsupportedPlanFormat !== null) return { label: "Stopped", tone: "danger" };
   if (e.failingSince) return { label: "Failing", tone: "danger" };
-  if (e.state === "draining") return { label: "Delivering the final events", tone: "warn" };
+  if (e.state === "draining") return { label: "Copying the last events", tone: "warn" };
   const oldest = e.lag?.oldestPendingAt ? Date.parse(e.lag.oldestPendingAt) : null;
   if (oldest !== null && now - oldest > LAG_WARNING_MS) return { label: "Behind", tone: "warn" };
-  return { label: "Delivering", tone: "accent" };
+  return { label: "Working", tone: "accent" };
 }
 
-/** The Security page's section. `status` is GET .../audit-export. */
-export function AuditExportCard({ org, status }: { org: string; status: AuditExportStatus }) {
+/** Its row on the Security page. `status` is GET .../audit-export; `problem` is shown instead when the last refresh failed. */
+export function AuditExportCard({ org, status, problem = null }: { org: string; status: AuditExportStatus; problem?: React.ReactNode }) {
   const now = useNow();
   const [editing, setEditing] = useState<"create" | "change" | "key" | null>(null);
   const qc = useQueryClient();
@@ -132,9 +133,9 @@ export function AuditExportCard({ org, status }: { org: string; status: AuditExp
     mutationFn: (version: number) => api.removeAuditExport(org, version),
     onSuccess: async () => {
       await refresh();
-      toast.success("Audit export removed", { description: "What it delivered stays in the bucket." });
+      toast.success("Copy stopped", { description: "What is in the bucket stays there." });
     },
-    onError: (err) => toast.error("Could not remove the audit export", { description: errorMessage(err) }),
+    onError: (err) => toast.error("Could not stop the copy", { description: errorMessage(err) }),
   });
   const check = useMutation({
     mutationFn: (e: AuditExport) => api.checkAuditExport(org, { destination: e.destination, retention: e.retention }),
@@ -150,69 +151,81 @@ export function AuditExportCard({ org, status }: { org: string; status: AuditExp
 
   const askRemove = async (e: AuditExport) => {
     const ok = await confirm({
-      title: `Remove the audit export of ${org}?`,
-      description: "It needs your approval with a trusted passkey.",
+      title: `Stop copying the audit log of ${org}?`,
+      description: "It asks for your passkey.",
       consequences: [
-        { text: "The copy stops, and the export's key is cleared from this installation." },
-        { text: `What it delivered stays in ${e.destination.bucket}, under its retention.` },
-        { text: "A new export can backfill the whole audit log again." },
+        { text: "Nothing new is copied, and Varlatch forgets the key." },
+        { text: `What is in ${e.destination.bucket} stays there, locked as it is.` },
+        { text: "You can set up a copy again later, from the beginning." },
       ],
-      confirmLabel: "Remove audit export",
+      confirmLabel: "Stop copying",
       tone: "danger",
       typeToConfirm: org,
     });
     if (ok) remove.mutate(e.version);
   };
 
+  const live = isLive(current) ? current : null;
+  const health = live ? exportHealth(live, status.enabled, now) : null;
+  const stopped = !status.enabled && (
+    <Callout tone="warn" icon={<PauseCircle size={16} />} className="m-5" data-testid="audit-export-off" title="Turned off by whoever runs this server">
+      Nothing is copied while audit_export = off in varlatchd.conf.{live ? " You can still stop copying for good." : ""}
+    </Callout>
+  );
   return (
-    <SectionCard
-      id="security-audit-export"
-      title="Audit export"
-      description="A copy of this organization's audit log in a bucket you control, with a retention nobody here can shorten."
-      className="scroll-mt-6"
-      data-testid="security-audit-export"
-      actions={
-        <a href={AUDIT_EXPORT_DOCS} target="_blank" rel="noreferrer" className="inline-flex h-7 items-center rounded-md border border-bd px-2.5 text-xs font-medium text-fg hover:bg-hover">
-          How it works
-        </a>
-      }
-    >
-      {!status.enabled && (
-        <Callout tone="warn" icon={<PauseCircle size={16} />} className="m-5 mb-0" data-testid="audit-export-off" title="Stopped by the host operator">
-          Whoever runs this installation turned audit export off (audit_export = off in varlatchd.conf): nothing is delivered and no export can be set up.
-          {isLive(current) ? " The export can still be removed." : ""}
-        </Callout>
-      )}
-      {current !== null && isLive(current) ? (
-        <ExportStatus
-          e={current}
-          enabled={status.enabled}
-          now={now}
-          checked={check.data ?? null}
-          checking={check.isPending}
-          onCheck={() => check.mutate(current)}
-          onChange={() => setEditing("change")}
-          onKey={() => setEditing("key")}
-          onRemove={() => void askRemove(current)}
-          removing={remove.isPending}
-        />
+    <>
+      {problem ? (
+        problem
+      ) : live && health ? (
+        <LookRow
+          id="audit-export"
+          state={health.tone !== "accent" ? "look" : live.lastSuccessAt ? "fine" : "none"}
+          title={
+            health.tone === "accent" ? (
+              <>
+                {live.lastSuccessAt ? "The audit log is copied to " : "Nothing has been copied yet to "}
+                <span className="font-mono text-[13px]">{live.destination.bucket}</span>
+              </>
+            ) : (
+              <>The copy of the audit log: {health.label.toLowerCase()}</>
+            )
+          }
+          line={live.lastError && live.failingSince ? live.lastError : live.lastSuccessAt ? `Last written ${timeAgo(live.lastSuccessAt, now)}.` : "The first events are written within minutes of being recorded."}
+        >
+          {stopped}
+          <ExportStatus
+            e={live}
+            enabled={status.enabled}
+            now={now}
+            checked={check.data ?? null}
+            checking={check.isPending}
+            onCheck={() => check.mutate(live)}
+            onChange={() => setEditing("change")}
+            onKey={() => setEditing("key")}
+            onRemove={() => void askRemove(live)}
+            removing={remove.isPending}
+          />
+        </LookRow>
       ) : (
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-[13px]" data-testid="audit-export-none">
-          <span className="flex items-center gap-2">
-            <CircleDashed size={16} className="text-muted" aria-hidden="true" />
-            {current
-              ? `Not set up. The last export was ${current.state}${current.removedAt ? ` on ${formatDateTime(current.removedAt)}` : ""}.`
-              : "Not set up. The audit log stays in this installation only."}
-          </span>
-          <Button size="sm" variant="primary" disabled={!status.enabled} onClick={() => setEditing("create")} data-testid="audit-export-create">
-            Set up audit export…
-          </Button>
-        </div>
+        <LookRow
+          id="audit-export"
+          state={status.enabled ? "look" : "none"}
+          title={current ? "The audit log isn't being copied any more" : "The audit log has no copy outside this server"}
+          line={
+            !status.enabled
+              ? "Whoever runs this server turned copies off (audit_export = off in varlatchd.conf)."
+              : current
+                ? `Copying stopped${current.removedAt ? ` on ${formatDateTime(current.removedAt)}` : ""}. What was copied stays in ${current.destination.bucket}.`
+                : "Someone who takes over the server could change it unnoticed."
+          }
+          action="Set up a copy"
+          onAction={status.enabled ? () => setEditing("create") : undefined}
+        />
       )}
       {editing === "create" && <ExportDialog org={org} current={null} onClose={() => setEditing(null)} />}
       {editing === "change" && current !== null && isLive(current) && <ExportDialog org={org} current={current} onClose={() => setEditing(null)} />}
       {editing === "key" && current !== null && isLive(current) && <KeyDialog org={org} current={current} onClose={() => setEditing(null)} />}
-    </SectionCard>
+    </>
   );
 }
 
@@ -266,7 +279,7 @@ function ExportStatus({
         {!draining && (
           <div className="ml-auto flex flex-wrap gap-2">
             <Button size="sm" variant="secondary" loading={checking} disabled={!enabled} onClick={onCheck} data-testid="audit-export-check">
-              Check destination
+              Test it
             </Button>
             <Button size="sm" variant="secondary" disabled={!enabled} onClick={onChange} data-testid="audit-export-change">
               Change…
@@ -275,7 +288,7 @@ function ExportStatus({
               Replace key…
             </Button>
             <Button size="sm" variant="danger" loading={removing} onClick={onRemove} data-testid="audit-export-remove">
-              Remove…
+              Stop copying…
             </Button>
           </div>
         )}
@@ -343,13 +356,13 @@ function ExportStatus({
 function CheckResult({ result }: { result: AuditExportCheck }) {
   if (!result.ok) {
     return (
-      <Callout tone="danger" icon={<OctagonX size={16} />} title="The destination check failed" role="alert" data-testid="audit-export-check-result">
+      <Callout tone="danger" icon={<OctagonX size={16} />} title="The test failed" role="alert" data-testid="audit-export-check-result">
         {result.message ?? "No reason given."} Nothing was saved.
       </Callout>
     );
   }
   return (
-    <Callout tone="success" icon={<CircleCheck size={16} />} title="The destination passed the check" role="status" data-testid="audit-export-check-result">
+    <Callout tone="success" icon={<CircleCheck size={16} />} title="The test passed" role="status" data-testid="audit-export-check-result">
       It refuses to overwrite an existing object. {result.objectLock ? `Object Lock: ${LOCK_WORDS[result.objectLock]}.` : ""} Nothing was saved.
     </Callout>
   );
@@ -420,14 +433,14 @@ function ExportDialog({ org, current, onClose }: { org: string; current: AuditEx
     mutationFn: async () => {
       if (current === null) {
         await api.createAuditExport(org, { destination, credential: { accessKeyId: accessKeyId.trim(), secretAccessKey: secret }, retention, from });
-        return "Audit export set up";
+        return "The audit log is being copied";
       }
       const changed = await api.changeAuditExport(org, {
         expectedVersion: current.version,
         ...(changedFields.length > 0 ? { destination: Object.fromEntries(changedFields.map((k) => [k, normalized[k]])) } : {}),
         ...(retentionWords(current.retention) !== retentionWords(retention) ? { retention } : {}),
       });
-      return changed.changed ? "Audit export changed" : "Nothing to change";
+      return changed.changed ? "Copy changed" : "Nothing to change";
     },
     onSuccess: (title) => done(title),
   });
@@ -442,11 +455,11 @@ function ExportDialog({ org, current, onClose }: { org: string; current: AuditEx
       open
       onClose={onClose}
       size="lg"
-      title={current ? "Change the audit export" : "Set up audit export"}
+      title={current ? "Change the copy of the audit log" : "Copy the audit log to a bucket"}
       description={
         current
-          ? "A new destination starts a new stream there; the old bucket keeps what it received."
-          : "Varlatch writes a test object first and checks that the bucket refuses to overwrite it."
+          ? "A new place gets everything from now on. The old one keeps what it has."
+          : "To S3 storage that refuses to overwrite files, best in an account whoever runs this server can't reach. Varlatch tests that first."
       }
       data-testid="audit-export-dialog"
       footer={
@@ -456,11 +469,11 @@ function ExportDialog({ org, current, onClose }: { org: string; current: AuditEx
           </Button>
           {current === null && (
             <Button variant="secondary" loading={probe.isPending} disabled={!ready} onClick={() => probe.mutate()} data-testid="audit-export-dialog-check">
-              Check
+              Test it
             </Button>
           )}
           <Button variant="primary" loading={save.isPending} disabled={!ready} onClick={() => save.mutate()} data-testid="audit-export-save">
-            {current ? (loosens ? "Approve and save…" : "Save") : "Set up"}
+            {current ? (loosens ? "Approve and save…" : "Save") : "Start copying"}
           </Button>
         </>
       }
@@ -473,30 +486,34 @@ function ExportDialog({ org, current, onClose }: { org: string; current: AuditEx
         }}
       >
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Endpoint" hint="https://s3.eu-central-1.amazonaws.com or https://s3.eu-central-003.backblazeb2.com" className="sm:col-span-2">
-            <Input mono className="w-full" value={endpoint} onChange={(ev) => setEndpoint(ev.target.value)} data-testid="audit-export-endpoint" data-autofocus />
+          <Field label="Bucket">
+            <Input mono className="w-full" value={bucket} onChange={(ev) => setBucket(ev.target.value)} data-testid="audit-export-bucket" data-autofocus />
           </Field>
           <Field label="Region">
             <Input mono className="w-full" value={region} onChange={(ev) => setRegion(ev.target.value)} data-testid="audit-export-region" />
           </Field>
-          <Field label="Bucket">
-            <Input mono className="w-full" value={bucket} onChange={(ev) => setBucket(ev.target.value)} data-testid="audit-export-bucket" />
+          <Field label="Address of the storage (S3 endpoint)" hint="Such as https://s3.eu-central-1.amazonaws.com or https://s3.eu-central-003.backblazeb2.com" className="sm:col-span-2">
+            <Input mono className="w-full" value={endpoint} onChange={(ev) => setEndpoint(ev.target.value)} data-testid="audit-export-endpoint" />
           </Field>
-          <Field label="Prefix" hint="Optional. Objects go under <prefix>varlatch-audit/.">
-            <Input mono className="w-full" value={prefix} onChange={(ev) => setPrefix(ev.target.value)} data-testid="audit-export-prefix" />
-          </Field>
-          <Field label="Path-style addressing" hint="For MinIO and some other providers.">
-            <Switch checked={pathStyle} onChange={setPathStyle} label="Path-style addressing" data-testid="audit-export-path-style" />
-          </Field>
+          {current === null && (
+            <>
+              <Field label="Access key ID">
+                <Input mono className="w-full" autoComplete="off" value={accessKeyId} onChange={(ev) => setAccessKeyId(ev.target.value)} data-testid="audit-export-key-id" />
+              </Field>
+              <Field label="Secret access key" hint="Never shown again.">
+                <Input mono type="password" className="w-full" autoComplete="new-password" value={secret} onChange={(ev) => setSecret(ev.target.value)} data-testid="audit-export-secret" />
+              </Field>
+            </>
+          )}
         </div>
-        <Field label="Retention (Object Lock)" hint="Compliance for at least 400 days is recommended. The bucket needs Object Lock, and the key permission to set retention.">
+        <Field label="How long is it locked?" hint="Compliance for 400 days or more is what we suggest: nobody can shorten it, not even the bucket's owner. Governance can be bypassed by accounts allowed to. The bucket needs Object Lock, and the key the right to use it.">
           <div className="flex flex-wrap items-center gap-3">
             <Segmented<RetentionChoice>
               value={mode}
               onChange={setMode}
-              aria-label="Retention mode"
+              aria-label="How it is locked"
               options={[
-                { value: "none", label: "None", "data-testid": "audit-export-retention-none" },
+                { value: "none", label: "Not locked", "data-testid": "audit-export-retention-none" },
                 { value: "governance", label: "Governance", "data-testid": "audit-export-retention-governance" },
                 { value: "compliance", label: "Compliance", "data-testid": "audit-export-retention-compliance" },
               ]}
@@ -509,32 +526,35 @@ function ExportDialog({ org, current, onClose }: { org: string; current: AuditEx
             )}
           </div>
         </Field>
-        {current === null && (
-          <>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Access key ID">
-                <Input mono className="w-full" autoComplete="off" value={accessKeyId} onChange={(ev) => setAccessKeyId(ev.target.value)} data-testid="audit-export-key-id" />
-              </Field>
-              <Field label="Secret access key" hint="Sent once; never shown again.">
-                <Input mono type="password" className="w-full" autoComplete="new-password" value={secret} onChange={(ev) => setSecret(ev.target.value)} data-testid="audit-export-secret" />
-              </Field>
-            </div>
-            <Field label="Start from">
-              <Segmented<"beginning" | "now">
-                value={from}
-                onChange={setFrom}
-                aria-label="Start from"
-                options={[
-                  { value: "beginning", label: "The whole audit log", "data-testid": "audit-export-from-beginning" },
-                  { value: "now", label: "Now", "data-testid": "audit-export-from-now" },
-                ]}
-              />
+        <a href={AUDIT_EXPORT_DOCS} target="_blank" rel="noreferrer" className="inline-block text-[13px] text-accent hover:underline">
+          How to set up the bucket and its key
+        </a>
+        <Fold title="More" startOpen={current !== null && (prefix !== "" || pathStyle)} data-testid="audit-export-more">
+          <div className="space-y-4">
+            <Field label="Folder in the bucket (prefix)" hint="Files go under <folder>varlatch-audit/.">
+              <Input mono className="w-full" value={prefix} onChange={(ev) => setPrefix(ev.target.value)} data-testid="audit-export-prefix" />
             </Field>
-          </>
-        )}
+            <Field label="Path-style addresses" hint="For MinIO and some other providers.">
+              <Switch checked={pathStyle} onChange={setPathStyle} label="Path-style addresses" data-testid="audit-export-path-style" />
+            </Field>
+            {current === null && (
+              <Field label="What to copy">
+                <Segmented<"beginning" | "now">
+                  value={from}
+                  onChange={setFrom}
+                  aria-label="What to copy"
+                  options={[
+                    { value: "beginning", label: "The whole audit log", "data-testid": "audit-export-from-beginning" },
+                    { value: "now", label: "From now on", "data-testid": "audit-export-from-now" },
+                  ]}
+                />
+              </Field>
+            )}
+          </div>
+        </Fold>
         {loosens && (
           <Callout tone="info" icon={<Fingerprint size={16} />} data-testid="audit-export-needs-approval">
-            {destinationChanged ? "A new destination" : "A shorter or weaker retention"} needs your approval with a trusted passkey. Saving asks for it.
+            {destinationChanged ? "Another place" : "Locking it for less time"} asks for your passkey when you save.
           </Callout>
         )}
         {checked && <CheckResult result={checked} />}
@@ -562,7 +582,7 @@ function KeyDialog({ org, current, onClose }: { org: string; current: AuditExpor
     onSuccess: async () => {
       setSecret("");
       await qc.invalidateQueries({ queryKey: auditExportKey(org) });
-      toast.success("Audit export key replaced", { description: "Delivery continues with the new key." });
+      toast.success("Key replaced", { description: "The copy goes on with the new key." });
       onClose();
     },
   });
@@ -571,8 +591,8 @@ function KeyDialog({ org, current, onClose }: { org: string; current: AuditExpor
       open
       onClose={onClose}
       size="sm"
-      title="Replace the audit export's key"
-      description="A wrong key stops delivery, so this needs your approval with a trusted passkey."
+      title="Replace the key"
+      description="A wrong key stops the copy, so this asks for your passkey."
       data-testid="audit-export-key-dialog"
       footer={
         <>

@@ -88,8 +88,8 @@ down or off requires approving with a trusted passkey.
 
 Turn one control on at a time, in `report` first:
 
-1. **Make sure every admin has a trusted passkey.** The Security page's
-   approval keys show, per admin, which passkeys are trusted. Only a
+1. **Make sure every admin has a trusted passkey.** The Security page,
+   under Worth a look, shows per admin which passkeys are trusted. Only a
    trusted passkey can approve, and once a control is enforced, turning it
    back down needs an approval. Confirm unconfirmed passkeys first (see
    [Trusted passkeys only](#trusted-passkeys-only)).
@@ -166,7 +166,7 @@ Each control has a mode:
   capability `security.enforce.<control>` in `GET /v1/meta`. Nothing
   changes this at runtime. A server that cannot enforce a control refuses
   `enforce` for it with `CONTROL_MODE_UNAVAILABLE`, and the dashboard
-  shows it as coming in a later release.
+  does not let you choose it.
 
 A control's state has a version that goes up by one with every change. A
 control nobody has changed is off at version 0.
@@ -202,66 +202,65 @@ Who may do what:
 ## The Security page
 
 Each organization has a **Security** page in the dashboard, next to
-Settings, at `/o/<organization>/security`. It is the place to decide
-which controls to turn on: try one in `report`, watch what it counts for
-a while, then decide. Every control is off until an admin changes it.
-`enforce` is offered for the controls this server can enforce and shown
-as coming in a later release for the others.
+Settings, at `/o/<organization>/security`. It has three parts, each shown to
+whoever may read it (see "Who sees what" below).
 
-At the top it shows the organization's [incident
-freeze](incident-freeze.md) (freeze it, or the freeze in force) and which
-controls are on. Then seven sections, each shown to whoever may read it
-(see "Who sees what" below):
+**Protections** are the four controls in plain words, with a choice each:
 
-- **Controls.** Each control with its mode, what `report` counts and what
-  `enforce` would change, and its counts of the last 30 days per
-  operation, reason and person or machine. The current hour is live; the
-  page refreshes it every minute. Admins change the mode here (and the
-  lifetimes of `credential-lifetime`); turning a control down or off asks
-  for your approval in a dialog (see [Approvals](#approvals)).
-- **Approval keys.** For each admin of the organization, how many of
-  their passkeys are trusted and how many unconfirmed, by name. Only a
-  trusted passkey can approve, so an admin without one cannot turn a
-  control down. Its owner confirms a passkey under **Account**,
-  **Security**; with no trusted passkey left, whoever runs the server can
-  send a link that enrolls one (`varlatch admin reenroll --identity
-  <id>`). No key material is ever shown.
-- **Machine credentials.** The credential review: machine credentials
-  never used, unused for 30 days, or without expiry, and the service
-  credentials that expire within 7 days or have expired. Revoke or replace
-  them in **Access**, **Machines**. Nothing is revoked automatically.
-- **Refused destinations.** The webhooks, connections and OIDC issuers
-  this installation's [outbound policy](outbound-policy.md) refuses, so
-  their deliveries and checks fail.
-- **Audit export.** The organization's [audit export](audit-export.md),
-  on a server that offers it (capability `audit.storage-export`).
-- **Tailnet Requirements.** How many there are, with a link to their
-  editor (**Access**, **Advanced**) and the mode of
-  `requirement-protection`, which protects them.
-- **Checklist.** A few things worth doing whatever the controls say, each
-  linked to its page in these docs: report mode (this page), trusted
-  passkeys ([Your passkeys](passkeys-and-sessions.md#your-passkeys)),
-  finding copies of secrets ([`varlatch scan
-  --find-files`](secret-scanning.md#finding-copies-of-secrets)), backups
-  the host cannot erase ([Object
-  Lock](../operations/backup.md#scoping-destination-credentials-per-provider)),
-  and the [threat model](../THREAT-MODEL.md).
+| On the page | Control |
+| --- | --- |
+| Ask for a passkey before admin changes | `admin-step-up` |
+| Ask for a passkey before network rules change | `requirement-protection` |
+| Only accept sign-ins with a PIN, fingerprint or face | `passkey-verification` |
+| Make machine tokens expire | `credential-lifetime` |
 
-Who sees what: every member sees the controls and their modes
-(`organization.read`). The counts, the approval keys, the refused
-destinations and the audit export need `organization.manage`, the credential review
+The choices are **Off** (`off`), **Only count** (`report`) and **On**
+(`enforce`, offered where this server can enforce it). Choosing another one
+says what it changes before you save it. Lifetimes are in days here; the CLI
+and the API take seconds, and a lifetime they set to something else is kept
+as it is until you change it. A protection that is on, or only counts, says
+how often it counted something in the last 30 days, with **Show what** for
+the operation, the reason and who. Turning one down or off asks for your
+approval in a dialog (see [Approvals](#approvals)).
+
+**Worth a look** has one line for each of these, with what is wrong or that
+nothing is:
+
+- **Who can approve.** Whether every admin has a trusted passkey, and for
+  each admin which passkeys are trusted. Its owner confirms a passkey under
+  **Account**, **Security**; with no trusted passkey left, whoever runs the
+  server can send a link that enrolls one (`varlatch admin reenroll
+  --identity <id>`). No key material is ever shown.
+- **Machine tokens** (the credential review): those that ended or end within
+  7 days, never end, were never used, or not for 30 days. End or replace them
+  in **Access**, **Machines**. Nothing is revoked automatically.
+- **Blocked addresses.** The webhooks, connections and OIDC issuers this
+  installation's [outbound policy](outbound-policy.md) refuses, so their
+  deliveries and checks wait.
+- **A copy of the audit log** outside this server (the [audit
+  export](audit-export.md)), on a server that offers it (capability
+  `audit.storage-export`).
+- **Network rules.** How many tailnet requirements there are, with a button
+  to their editor (**Access**, **Advanced**, **Network rules**).
+
+**In an emergency** has the organization's [incident
+freeze](incident-freeze.md). While it is frozen, that is at the top. **More
+you can do**, at the end, links to a few pages of these docs.
+
+Who sees what: every member sees the protections and whether they are on
+(`organization.read`). The counts, who can approve, the blocked
+addresses and the audit export need `organization.manage`, the credential review
 `identity.manage`, and the requirements `policy.read`; organization admins hold all of them, and a
 grant can give any of them to someone else. The page first asks the
 server which of these you hold (`GET
 /v1/organizations/{org}/me/permissions`) and shows exactly those parts;
-for the rest it names what they need. It never asks for what you cannot
+for the rest it names what is left out. It never asks for what you cannot
 read, so visiting it records no refusals in the audit log. If that first
 question fails, the page says so and shows nothing it would have to
 guess.
 
-The counts say when they were loaded. If loading them fails, the
-Controls section says so with a way to retry; if a refresh fails, the
-last counts stay, marked as not current. `passkey-verification` counts
+If loading the counts fails, the page says so with a way to try again; if a
+refresh fails, the last counts stay, marked as not current. `passkey-verification` counts
 only requests that were allowed and succeeded, and access counts are
 best-effort (see [What report mode counts](#what-report-mode-counts)), so
 its count, zero included, is a lower bound.

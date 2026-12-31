@@ -31,20 +31,21 @@ export function missingRequired(
 
 export type EnvHealth =
   | { state: "loading" }
-  /** The caller cannot read the contract or the environment's metadata: say nothing. */
-  | { state: "unknown" }
+  /** What is missing could not be read: not allowed, or (`failed`) it did not load. */
+  | { state: "unknown"; failed?: true }
   /** No active contract: nothing is required yet. */
   | { state: "no-contract" }
   | { state: "ok" }
   | { state: "missing"; items: string[] };
 
 export function environmentHealth(input: {
-  contract: "loading" | "none" | "unreadable" | ContractItemMeta[];
-  presence: "loading" | "unreadable" | ReadonlySet<string>;
+  contract: "loading" | "none" | "unreadable" | "failed" | ContractItemMeta[];
+  presence: "loading" | "unreadable" | "failed" | ReadonlySet<string>;
   env: Environment;
 }): EnvHealth {
   const { contract, presence, env } = input;
   if (contract === "unreadable" || presence === "unreadable") return { state: "unknown" };
+  if (contract === "failed" || presence === "failed") return { state: "unknown", failed: true };
   if (contract === "loading" || presence === "loading") return { state: "loading" };
   if (contract === "none") return { state: "no-contract" };
   const missing = missingRequired(contract, env, presence);

@@ -107,7 +107,7 @@ varlatch session renew --remote --server https://vault.example.com --cancel # ca
 ```
 
 Approve the request with your passkey, on its page or (from **0.72.0**) under
-Account, Your machines, which lists each machine by name. The machine installs
+Account, My computers, which lists each machine by name. The machine installs
 the renewed session the next time any command contacts the server, so you
 do not have to wait for the command: `varlatch run` also checks every
 minute while its command runs. `--json` prints one document with the
@@ -145,7 +145,7 @@ It never contacts a server.
 
 `varlatch session remote-renewal disable` stops new requests for this
 machine's session (while the stored session is still valid; for an expired
-session still in its 24-hour grace window, use **Turn off remote renewal** in
+session still in its 24-hour grace window, use **Stop it asking** in
 the dashboard's Sessions list) and closes a waiting one on the server. From
 **0.59.0**, the machine remembers it: `status --json` says `disabled`, and
 `remote-renewal enable` and a new `session renew --remote` request refuse with

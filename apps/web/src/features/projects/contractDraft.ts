@@ -95,6 +95,46 @@ export function requiredLabel(r: Requiredness): string {
   return r.selector.kind === "tier" ? `${r.selector.tier} only` : "selected environments";
 }
 
+/** The kinds of value in the words the editor uses. */
+export const TYPE_WORDS: Record<string, string> = {
+  string: "Text",
+  number: "Number",
+  integer: "Whole number",
+  boolean: "True or false",
+  url: "URL",
+  email: "Email address",
+  enum: "One of a list",
+};
+
+/** What a setting is, as a sentence: "Secret URL, always required". */
+export function settingSentence(item: ContractItem): string {
+  const values = (item.enumValues ?? []).filter(Boolean);
+  const kind =
+    item.type === "enum" && values.length > 0
+      ? values.length > 4
+        ? `one of ${values.length} values`
+        : values.length === 1
+          ? `only ${values[0]}`
+          : `${values.slice(0, -1).join(", ")} or ${values.at(-1)}`
+      : (TYPE_WORDS[item.type] ?? item.type);
+  // Allowed values are shown exactly as they are; other words follow the sentence.
+  const what = item.sensitive
+    ? `Secret ${item.type === "url" || (item.type === "enum" && values.length > 0) ? kind : kind.toLowerCase()}`
+    : item.type === "enum" && values.length > 4
+      ? `One of ${values.length} values`
+      : kind;
+  const { required } = item;
+  const when =
+    required.kind === "always"
+      ? "always required"
+      : required.kind === "never"
+        ? "optional"
+        : required.selector.kind === "tier"
+          ? `required in ${required.selector.tier}`
+          : "required in some environments";
+  return `${what}${item.type === "enum" && values.length > 1 ? "; " : ", "}${when}${item.defaultValue ? `, ${item.defaultValue} by default` : ""}`;
+}
+
 /** The requiredness for a select value; "environments" keeps the current selector. */
 export function requiredFromKey(key: string, current: Requiredness): Requiredness {
   if (key === "always") return { kind: "always" };
@@ -205,9 +245,9 @@ export function rotationProblem(item: ContractItem): string | null {
 
 /** An inline problem with a row, or null. `names` counts every live row's name. */
 export function rowProblem(item: ContractItem, names: Map<string, number>): string | null {
-  if (!item.name) return "Name the item";
+  if (!item.name) return "Give it a name";
   if (!ITEM_NAME.test(item.name)) return "Use capitals, digits and underscores, starting with a letter";
-  if ((names.get(item.name) ?? 0) > 1) return "Another item has this name";
+  if ((names.get(item.name) ?? 0) > 1) return "Another setting has this name";
   if (item.type === "enum") {
     const values = (item.enumValues ?? []).map((v) => v.trim()).filter(Boolean);
     if (values.length === 0) return "List the allowed values";

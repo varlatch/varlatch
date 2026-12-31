@@ -25,6 +25,9 @@ type Filters struct {
 	// ending in a dot ("value." for value.*).
 	EventType       string
 	EventTypePrefix bool
+	// EventTypes is several of them, any of which matches (capability
+	// audit.filters.types): exact types, and prefixes ending in a dot.
+	EventTypes      []string
 	ActorIdentityID string
 	// Actor "varlatch": Varlatch's own events, recorded with no actor, but
 	// not a failed authentication (authentication.*), which has no actor
@@ -39,6 +42,9 @@ type Filters struct {
 
 // FilterParams is AUDIT_FILTER_PARAMS.
 var FilterParams = []string{"decision", "eventType", "actorIdentityId", "actor", "projectId", "environmentId", "item", "since", "until"}
+
+// maxEventTypes is how many event types one filter may name.
+const maxEventTypes = 50
 
 var (
 	eventTypePattern  = regexp.MustCompile(`^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*$`)
@@ -108,16 +114,25 @@ func ParseFilters(values func(name string) []string) (Filters, error) {
 		f.Decision = v
 	}
 	if v, ok := one("eventType"); ok {
-		name, prefix := strings.CutSuffix(v, ".*")
-		// The patterns are ASCII: a string that matches has as many bytes as
-		// JavaScript counts characters.
-		if len(name) > 200 || !eventTypePattern.MatchString(name) {
-			return f, invalid("eventType must be an event type, such as value.written, or a prefix ending in .*, such as value.*")
+		all := strings.Split(v, ",")
+		if len(all) > maxEventTypes {
+			return f, invalid("eventType takes at most " + strconv.Itoa(maxEventTypes) + " event types")
 		}
-		if prefix {
-			f.EventType, f.EventTypePrefix = name+".", true
-		} else {
-			f.EventType = v
+		for _, typ := range all {
+			name, prefix := strings.CutSuffix(typ, ".*")
+			// The patterns are ASCII: a string that matches has as many bytes as
+			// JavaScript counts characters.
+			if len(name) > 200 || !eventTypePattern.MatchString(name) {
+				return f, invalid("eventType must be an event type, such as value.written, or a prefix ending in .*, such as value.*")
+			}
+			if prefix {
+				name += "."
+			}
+			if len(all) > 1 {
+				f.EventTypes = append(f.EventTypes, name)
+			} else {
+				f.EventType, f.EventTypePrefix = name, prefix
+			}
 		}
 	}
 	for _, p := range []struct {
@@ -193,6 +208,18 @@ func (f Filters) Conditions() ([]string, []any) {
 		} else {
 			add("event_type = ?", f.EventType)
 		}
+	}
+	if len(f.EventTypes) > 0 {
+		var ors []string
+		var names []any
+		for _, t := range f.EventTypes {
+			if strings.HasSuffix(t, ".") {
+				ors, names = append(ors, "substr(event_type, 1, ?) = ?"), append(names, len(t), t)
+			} else {
+				ors, names = append(ors, "event_type = ?"), append(names, t)
+			}
+		}
+		add("("+strings.Join(ors, " OR ")+")", names...)
 	}
 	if f.ActorIdentityID != "" {
 		add("actor_identity_id = ?", f.ActorIdentityID)

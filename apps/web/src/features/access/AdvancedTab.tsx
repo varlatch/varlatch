@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Filter, Lock, Monitor, MoreHorizontal, Plus, Sparkles, Tag, User, Wifi } from "lucide-react";
+import { Lock, Monitor, MoreHorizontal, Plus, Sparkles, Tag, User, Wifi } from "lucide-react";
 import type { Requirement, Tier } from "@varlatch/protocol";
 import { Destinations } from "./Destinations";
 import { useSession } from "../../lib/session";
@@ -9,8 +9,7 @@ import { countdown, timeAgo, useNow } from "../../lib/time";
 import {
   Badge,
   Button,
-  Callout,
-  EmptyState,
+    EmptyState,
   Menu,
   SectionCard,
   Select,
@@ -28,17 +27,13 @@ import { RequirementEditor } from "./RequirementEditor";
 import { approvalOutcomeMessage } from "../security-controls/approval";
 
 /**
- * Advanced: mechanisms that never grant. Network requirements narrow where
+ * Network rules, under Advanced: mechanisms that never grant. Network rules narrow where
  * secrets may be read from; agent capabilities are short-lived receipts a
  * broker issues for one run, shown here for oversight and revocation.
  */
 export function AdvancedTab({ org }: { org: string }) {
   return (
     <div className="space-y-6">
-      <Callout tone="info" icon={<Filter size={17} />}>
-        Nothing here grants access. These rules only narrow or observe it: grants stay the single source of
-        permission.
-      </Callout>
       <RequirementsSection org={org} />
       <CapabilitiesSection org={org} />
     </div>
@@ -68,7 +63,7 @@ function RequirementsSection({ org }: { org: string }) {
     mutationFn: (id: string) => api.deleteRequirement(org, id),
     onSuccess: invalidate,
     // With requirement-protection enforced, removing one needs an approval (ADR-0054).
-    onError: (err) => toast.error("Could not remove the requirement", { description: approvalOutcomeMessage(err) ?? errorMessage(err) }),
+    onError: (err) => toast.error("Could not remove the network rule", { description: approvalOutcomeMessage(err) ?? errorMessage(err) }),
   });
   const items = reqs.data?.items ?? [];
   const editingGone = editing !== null && reqs.data !== undefined && !items.some((r) => r.id === editing.id);
@@ -90,13 +85,13 @@ function RequirementsSection({ org }: { org: string }) {
     );
   return (
     <SectionCard
-      title="Network requirements"
-      description="Values a requirement covers, secrets and non-secret config alike, can only be read from verified devices on your tailnet. A device passes a requirement by matching any one of its devices, tags or users. When several requirements cover the same value, every one must pass. Restrictive only: a requirement can take access away, never add it."
+      title="Network rules"
+      description="From which devices on your tailnet values may be read. A rule never gives access, it only narrows it: when several cover the same value, every one has to be met."
       data-testid="requirements-section"
       actions={
         !adding && mayManagePolicy && (
           <Button size="sm" variant="secondary" icon={<Plus size={13} />} data-testid="add-requirement" onClick={() => setAdding(true)}>
-            Add requirement
+            Add a rule
           </Button>
         )
       }
@@ -105,17 +100,17 @@ function RequirementsSection({ org }: { org: string }) {
         <EmptyState
           data-testid="requirements-denied"
           icon={<Lock size={20} />}
-          title="You do not have access to see network requirements"
+          title="You do not have access to see network rules"
           description="Ask an admin of this organization if you need it."
           className="py-8"
         />
       ) : reqs.isError ? (
-        <LoadFailed data-testid="requirements-load-failed" what="Network requirements" compact onRetry={() => void reqs.refetch()} />
+        <LoadFailed data-testid="requirements-load-failed" what="Network rules" compact onRetry={() => void reqs.refetch()} />
       ) : items.length === 0 && !adding && reqs.isSuccess ? (
         <EmptyState
           icon={<Wifi size={20} />}
-          title="No network requirements"
-          description="Reading values is governed by grants alone. Add one to require, for example, that production values are only read from devices tagged tag:prod."
+          title="No network rules"
+          description="Whoever has access can read values from anywhere. A rule can say, for example, that production is only read from devices tagged tag:prod."
           className="py-8"
         />
       ) : null}
@@ -146,7 +141,7 @@ function RequirementsSection({ org }: { org: string }) {
                       Edit
                     </Button>
                     <Menu
-                      label="Requirement actions"
+                      label="Rule actions"
                       items={[
                         {
                           label: "Remove…",
@@ -154,10 +149,10 @@ function RequirementsSection({ org }: { org: string }) {
                           "data-testid": `delete-requirement-${req.id}`,
                           onSelect: async () => {
                             const ok = await confirm({
-                              title: "Remove this requirement?",
+                              title: "Remove this network rule?",
                               description:
-                                "This loosens access: the values it covers can then be read from anywhere a grant allows, unless another requirement still covers them. The change is audited.",
-                              confirmLabel: "Remove requirement",
+                                "This loosens access: the values it covers can then be read from anywhere a grant allows, unless another rule still covers them.",
+                              confirmLabel: "Remove rule",
                               tone: "danger",
                             });
                             if (ok) remove.mutate(req.id);

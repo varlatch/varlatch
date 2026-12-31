@@ -102,7 +102,7 @@ Both show two things apart:
   must pair again.
 
 Once the watcher is on, the dashboard shows the same, read-only, to
-Installation Admins under Installation, Watcher. Pairing is never done from the dashboard, so
+Installation Admins under Server, Watcher. Pairing is never done from the dashboard, so
 dashboard code cannot point the heartbeats elsewhere or turn them off.
 
 Doctor's watcher line is advisory: an unwatched server never fails

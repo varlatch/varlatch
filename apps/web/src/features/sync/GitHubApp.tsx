@@ -94,6 +94,8 @@ export function GitHubAppPanel({
   rotating,
   onRotate,
   onRotateDone,
+  adding = false,
+  onAddingDone = () => {},
 }: {
   org: string;
   connections: PlatformConnection[];
@@ -107,6 +109,9 @@ export function GitHubAppPanel({
   rotating: boolean;
   onRotate: () => void;
   onRotateDone: () => void;
+  /** Add connection chose the App: go on with its next step. */
+  adding?: boolean;
+  onAddingDone?: () => void;
 }) {
   const { api } = useSession();
   const qc = useQueryClient();
@@ -114,6 +119,15 @@ export function GitHubAppPanel({
   const toast = useToast();
   const app = useGitHubApp(org);
   const [dialog, setDialog] = useState<"register" | "import" | "connect" | null>(null);
+  // The next step: creating the App, or connecting an account it is installed on.
+  const nextStep = app.data === undefined ? null : app.data ? "connect" : "register";
+  useEffect(() => {
+    if (!adding) return;
+    if (app.isError) toast.error("Could not load the GitHub App", { description: "Try again, or add the connection with an access token." });
+    // Never over a failed read: the dialog would open by itself once it succeeds.
+    else if (nextStep) setDialog(nextStep);
+    if (nextStep || app.isError) onAddingDone();
+  }, [adding, nextStep, app.isError, onAddingDone, toast]);
   const appConnections = connections.filter((c) => c.credentialKind === "github-app");
   const appTargets = targets.filter((t) => appConnections.some((c) => c.id === t.connectionId));
   // The App's integrations are known only when both lists are.
@@ -146,7 +160,16 @@ export function GitHubAppPanel({
   if (app.isLoading) return <Skeleton className="mb-6 h-28 rounded-xl" />;
   if (app.error) {
     return (
-      <Callout tone="warn" className="mb-6" title="Could not load the GitHub App">
+      <Callout
+        tone="warn"
+        className="mb-6"
+        title="Could not load the GitHub App"
+        actions={
+          <Button size="sm" loading={app.isFetching} onClick={() => void app.refetch()} data-testid="github-app-reload">
+            Try again
+          </Button>
+        }
+      >
         {errorText(app.error)}
       </Callout>
     );
@@ -178,76 +201,9 @@ export function GitHubAppPanel({
     if (ok) remove.mutate(a.id);
   };
 
-  return (
-    <section className="mb-6 rounded-xl border border-bd bg-raised" data-testid="github-app-panel">
-      <div className="flex flex-wrap items-start gap-3.5 px-5 py-4">
-        <PlatformTile platform="github-actions" size="lg" />
-        <div className="min-w-[min(100%,16rem)] flex-1">
-          <h2 className="text-[15px] font-semibold text-fg">GitHub App</h2>
-          {current ? (
-            <p className="mt-0.5 text-[13px] text-muted" data-testid="github-app-summary">
-              <ExternalAnchor href={current.htmlUrl}>{current.slug}</ExternalAnchor> on{" "}
-              <span className="font-mono">{current.owner.login}</span>
-              {connectionsKnown && (
-                <>
-                  {" · "}
-                  {appConnections.length === 0
-                    ? "no installation connected yet"
-                    : `${appConnections.length} installation${appConnections.length === 1 ? "" : "s"} connected`}
-                </>
-              )}
-            </p>
-          ) : (
-            <p className="mt-0.5 max-w-2xl text-[13px] text-muted">
-              Push to GitHub through your own GitHub App instead of a personal access token. Varlatch issues a token for each push,
-              limited to one repository and valid for an hour, and nothing expires with a person.
-            </p>
-          )}
-        </div>
-        {current ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" icon={<Plus size={14} />} onClick={() => setDialog("connect")} data-testid="github-app-connect">
-              Connect an installation
-            </Button>
-            <Menu
-              data-testid="github-app-menu"
-              label="GitHub App actions"
-              buttonClassName="size-8 justify-center border border-bd"
-              items={[
-                { label: "Install on GitHub", icon: <ExternalLink size={14} />, onSelect: () => window.open(installUrl(current.slug), "_blank", "noreferrer") },
-                { label: "Rotate key", icon: <KeyRound size={14} />, "data-testid": "github-app-rotate", onSelect: onRotate },
-                {
-                  label: "Remove App",
-                  danger: true,
-                  separatorBefore: true,
-                  icon: <Trash2 size={14} />,
-                  "data-testid": "github-app-remove",
-                  onSelect: () => void askRemove(current),
-                },
-              ]}
-            >
-              <MoreHorizontal size={16} />
-            </Menu>
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="primary" onClick={() => setDialog("register")} data-testid="github-app-register">
-              Register an App
-            </Button>
-            <Button size="sm" onClick={() => setDialog("import")} data-testid="github-app-import">
-              Import an App
-            </Button>
-          </div>
-        )}
-      </div>
-      {current && connectionsKnown && appConnections.length === 0 && (
-        <p className="border-t border-bd px-5 py-3 text-[13px] text-muted">
-          <ExternalAnchor href={installUrl(current.slug)}>Install the App on GitHub</ExternalAnchor>, choosing the repositories
-          Varlatch should push to, then connect the installation here.
-        </p>
-      )}
-
-      {dialog === "register" && <RegisterAppDialog org={org} onClose={() => setDialog(null)} />}
+  const dialogs = (
+    <>
+      {dialog === "register" && <RegisterAppDialog org={org} onClose={() => setDialog(null)} onImport={() => setDialog("import")} />}
       {dialog === "import" && (
         <ImportAppDialog
           org={org}
@@ -287,6 +243,63 @@ export function GitHubAppPanel({
           onConflict={changed}
         />
       )}
+    </>
+  );
+  // Without an App there is nothing to manage: Add connection offers one.
+  if (!current) return dialogs;
+
+  return (
+    <section className="mb-6 rounded-xl border border-bd bg-raised" data-testid="github-app-panel">
+      <div className="flex flex-wrap items-start gap-3.5 px-5 py-4">
+        <PlatformTile platform="github-actions" size="lg" />
+        <div className="min-w-[min(100%,16rem)] flex-1">
+          <h2 className="text-[15px] font-semibold text-fg">GitHub App</h2>
+          <p className="mt-0.5 text-[13px] text-muted" data-testid="github-app-summary">
+            <ExternalAnchor href={current.htmlUrl}>{current.slug}</ExternalAnchor> on{" "}
+            <span className="font-mono">{current.owner.login}</span>
+            {connectionsKnown && (
+              <>
+                {" · "}
+                {appConnections.length === 0
+                  ? "not connected to an account yet"
+                  : `${appConnections.length} account${appConnections.length === 1 ? "" : "s"} connected`}
+              </>
+            )}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" icon={<Plus size={14} />} onClick={() => setDialog("connect")} data-testid="github-app-connect">
+            Connect an account
+          </Button>
+          <Menu
+            data-testid="github-app-menu"
+            label="GitHub App actions"
+            buttonClassName="size-8 justify-center border border-bd"
+            items={[
+              { label: "Install on GitHub", icon: <ExternalLink size={14} />, onSelect: () => window.open(installUrl(current.slug), "_blank", "noreferrer") },
+              { label: "Rotate key", icon: <KeyRound size={14} />, "data-testid": "github-app-rotate", onSelect: onRotate },
+              {
+                label: "Remove App",
+                danger: true,
+                separatorBefore: true,
+                icon: <Trash2 size={14} />,
+                "data-testid": "github-app-remove",
+                onSelect: () => void askRemove(current),
+              },
+            ]}
+          >
+            <MoreHorizontal size={16} />
+          </Menu>
+        </div>
+      </div>
+      {connectionsKnown && appConnections.length === 0 && (
+        <p className="border-t border-bd px-5 py-3 text-[13px] text-muted">
+          <ExternalAnchor href={installUrl(current.slug)}>Install the App on GitHub</ExternalAnchor>, choosing the repositories
+          Varlatch may send values to, then connect the account here.
+        </p>
+      )}
+
+      {dialogs}
     </section>
   );
 }
@@ -294,7 +307,7 @@ export function GitHubAppPanel({
 // ---------------------------------------------------------------------------
 // Registration: GitHub's manifest flow
 
-export function RegisterAppDialog({ org, onClose }: { org: string; onClose: () => void }) {
+export function RegisterAppDialog({ org, onClose, onImport }: { org: string; onClose: () => void; onImport?: () => void }) {
   const { api } = useSession();
   const [type, setType] = useState<GitHubAccount["type"]>("organization");
   const [login, setLogin] = useState("");
@@ -314,10 +327,15 @@ export function RegisterAppDialog({ org, onClose }: { org: string; onClose: () =
     <Dialog
       open
       onClose={onClose}
-      title="Register a GitHub App"
-      description="GitHub shows a form to create the App, filled in by Varlatch. Then it sends you back here."
+      title="Create a GitHub App"
+      description="GitHub shows a form that Varlatch filled in, and then sends you back here."
       footer={
         <>
+          {onImport && (
+            <Button variant="ghost" className="mr-auto" onClick={onImport} data-testid="github-app-import">
+              I already have an App
+            </Button>
+          )}
           <Button onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
@@ -351,7 +369,7 @@ export function RegisterAppDialog({ org, onClose }: { org: string; onClose: () =
         </Field>
         {type === "organization" && (
           <Callout tone="info" title="Only an owner can do this" data-testid="github-app-owner-note">
-            Registering an App on {account} needs an owner of it, or a member allowed to manage its GitHub Apps. If GitHub says you
+            Creating an App on {account} needs an owner of it, or a member allowed to manage its GitHub Apps. If GitHub says you
             don't have permission and offers to create the App for your own account, stop there: that App cannot work for {account}.
             Ask an owner to register it, or to register one and give you its App ID and key to import.
           </Callout>
@@ -483,6 +501,21 @@ export function GitHubAppCallbackPage() {
       Back to Connections
     </Link>
   );
+  /** The next step, as a button: the App does nothing until it is installed. */
+  const installNext = (slug: string) => (
+    <span className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+      <a
+        href={installUrl(slug)}
+        target="_blank"
+        rel="noreferrer"
+        data-testid="github-app-install"
+        className="inline-flex h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-fg hover:bg-accent-strong"
+      >
+        Install it on GitHub <ExternalLink size={15} />
+      </a>
+      {back}
+    </span>
+  );
   const recovery = (
     <span className="mt-1 block" data-testid="github-app-recovery">
       If GitHub created the App, it is still there. Delete it under the account's Settings, Developer settings, GitHub Apps (
@@ -553,10 +586,9 @@ export function GitHubAppCallbackPage() {
           another App during this attempt, you can delete that one on GitHub, not {app.slug}.
         </Callout>
       ) : (
-        <Callout tone="success" title="This registration already finished" actions={back} data-testid="github-app-callback" data-status={errorCode} data-app="present">
-          This organization's GitHub App is <span className="font-mono">{app.slug}</span>. If you have not yet,{" "}
-          <ExternalAnchor href={installUrl(app.slug)} testId="github-app-install">install it on GitHub</ExternalAnchor>, then connect the installation
-          from Connections.
+        <Callout tone="success" title="This registration already finished" data-testid="github-app-callback" data-status={errorCode} data-app="present">
+          This organization's GitHub App is <span className="font-mono">{app.slug}</span>. If you have not yet, install it on GitHub, then connect the account under Connections.
+          {installNext(app.slug)}
         </Callout>
       );
     } else {
@@ -583,13 +615,12 @@ export function GitHubAppCallbackPage() {
       body = (
         <Callout
           tone="success"
-          title={`GitHub App ${done.app.slug} registered`}
-          actions={back}
+          title={`GitHub App ${done.app.slug} is ready`}
           data-testid="github-app-callback"
           data-status="registered"
         >
-          Next, <ExternalAnchor href={installUrl(done.app.slug)} testId="github-app-install">install it on GitHub</ExternalAnchor>, choosing
-          the repositories Varlatch should push to. Then connect the installation from Connections.
+          Next, install it on GitHub and choose the repositories Varlatch may send values to. Then connect the account under Connections.
+          {installNext(done.app.slug)}
         </Callout>
       );
     } else if (done.outcome === "refused") {
@@ -778,7 +809,7 @@ export function ConnectInstallationDialog({
     <Dialog
       open
       onClose={onClose}
-      title="Connect an installation"
+      title="Connect an account"
       description={`Where ${app.slug} is installed on GitHub. A connection pushes only to the repositories the installation includes.`}
       footer={
         <>
@@ -796,13 +827,18 @@ export function ConnectInstallationDialog({
         {listing.error && <AccessCheckNotice pending={false} check={undefined} error={listing.error} />}
         {listing.data && listing.data.check.status !== "ok" && <AccessCheckNotice pending={false} check={listing.data.check} error={undefined} />}
         {!connectionsKnown && items.length > 0 && (
-          <Callout tone="warn" data-testid="github-app-installations-unchecked" title="Varlatch could not check which installations are connected">
+          <Callout tone="warn" data-testid="github-app-installations-unchecked" title="Varlatch could not check which accounts are connected">
             One of them may already have a connection here.
           </Callout>
         )}
         {listing.data?.check.status === "ok" && items.length === 0 && (
           <Callout tone="neutral" title="The App is not installed anywhere yet">
             <ExternalAnchor href={installUrl(app.slug)}>Install it on GitHub</ExternalAnchor>, then come back.
+          </Callout>
+        )}
+        {connectionsKnown && listing.data?.truncated === false && items.length > 0 && items.every((i) => connected.has(i.installationId)) && (
+          <Callout tone="neutral" title="Everything is connected already" data-testid="github-app-all-connected">
+            For an account this App is not installed on, choose Add connection, then an access token.
           </Callout>
         )}
         <div className="space-y-2" role="radiogroup" aria-label="Installation" data-testid="github-app-installations">
@@ -850,7 +886,7 @@ export function ConnectInstallationDialog({
           sends your change to an owner to approve, and the repository appears here once it is reachable.
         </p>
         {create.error && (
-          <Callout tone="danger" title="Could not connect the installation">
+          <Callout tone="danger" title="Could not connect the account">
             {errorText(create.error)}
           </Callout>
         )}

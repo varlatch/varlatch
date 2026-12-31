@@ -6,7 +6,7 @@ import { VarlatchApiError, type Approval, type ApprovalChange, type VarlatchClie
 import { useSession } from "../../lib/session";
 import { InScope, activeViewScope, type ViewScope } from "../../lib/orgView";
 import { countdown, formatDateTime, formatTime, useNow } from "../../lib/time";
-import { Badge, Button, Callout, cn } from "../../components/ui";
+import { Button, Callout, cn } from "../../components/ui";
 import { Dialog } from "../../components/Dialog";
 
 /**
@@ -81,7 +81,24 @@ const FIELD_LABELS: Record<string, string> = {
   selection: "Secrets chosen",
   requested: "Secrets requested",
   disclosed: "Secrets exported",
+  // Moving an app in: the server's own words for its rows, said plainer.
+  "left for Coolify to resolve": "Resolved by Coolify",
+  "runtime only": "Only while running",
+  "build only": "Only while building",
+  "stays in Coolify": "Stays in Coolify",
+  "standing Sync Target": "From then on",
+  "may reveal the moved Secrets": "Can see them",
+  "may use them in runs or through a broker": "Can use them",
+  "may manage its Sync Target": "Can change where they go",
 };
+
+/** Lists of names that say nothing when empty; every other "none" is shown, for it may matter (a credential that never expires). */
+const SILENT_WHEN_NONE = new Set(["left for Coolify to resolve", "runtime only", "build only", "platformExpands", "runtimeOnly", "buildOnly"]);
+
+/** A change that only says "there are none of these", which nobody has to read before approving. */
+export function saysNothing(change: ApprovalChange): boolean {
+  return !change.loosens && SILENT_WHEN_NONE.has(change.field) && change.from === null && (change.to === null || change.to === "" || change.to === "none");
+}
 
 /** 86400 -> "1 day", 5400 -> "90 minutes": a lifetime in seconds, in words. */
 export function durationWords(seconds: number): string {
@@ -96,11 +113,16 @@ export function durationWords(seconds: number): string {
 export function changeValue(field: string, value: string | null): string {
   if (value === null || value === "") return "none";
   if (/TtlSeconds$/.test(field) && /^\d+$/.test(value)) return durationWords(Number(value));
-  return value;
+  return VALUE_WORDS[value] ?? value;
 }
 
+/** The server's words for an integration a freeze stopped. */
+const VALUE_WORDS: Record<string, string> = { held: "stopped", "resumes pushing": "sends again" };
+
 export function fieldLabel(field: string): string {
-  return FIELD_LABELS[field] ?? field;
+  const moved = /^Secrets moved in \((\d+)\)$/.exec(field);
+  if (moved) return `Moves in (${moved[1]})`;
+  return FIELD_LABELS[field] ?? field.replace(/^Sync Target /, "Integration ");
 }
 
 /** What went wrong, for the person, from an approval route's error. */
@@ -213,20 +235,22 @@ function requesterText(approval: Approval): string {
 function ChangeRow({ change }: { change: ApprovalChange }) {
   return (
     <li
-      className={cn("flex flex-wrap items-baseline gap-x-2 gap-y-0.5", change.loosens && "text-warn")}
+      className={cn("grid gap-x-3 sm:grid-cols-[9rem_minmax(0,1fr)]", change.loosens && "text-warn")}
       data-testid="approval-change"
       data-loosens={change.loosens ? "true" : "false"}
     >
-      <span className="w-36 shrink-0 text-muted">{fieldLabel(change.field)}</span>
-      {/* pre-wrap: a name's spaces (quoted by the server) are shown as they are, never collapsed. */}
-      <span className="whitespace-pre-wrap break-words font-mono text-[12.5px]">
-        {changeValue(change.field, change.from)} {"→"} {changeValue(change.field, change.to)}
+      <span className={change.loosens ? undefined : "text-muted"}>
+        {fieldLabel(change.field)}
+        {change.loosens && <TriangleAlert size={12} className="ml-1.5 inline align-[-1px]" aria-hidden="true" />}
       </span>
-      {change.loosens && (
-        <Badge tone="warn" className="ml-1">
-          weakens
-        </Badge>
-      )}
+      {/* pre-wrap: a name's spaces (quoted by the server) are shown as they are, never collapsed. */}
+      <span className="min-w-0 whitespace-pre-wrap break-words font-mono text-[12.5px]">
+        {/* Something new has no "before" to compare with. An empty one does: it was set to nothing. */}
+        {change.from !== null && <>{changeValue(change.field, change.from)} {"→"} </>}
+        {/* Neither side: a change the server does not spell out, such as a replaced key. */}
+        {change.from === null && change.to === null ? "changed (not shown here)" : changeValue(change.field, change.to)}
+      </span>
+      {change.loosens && <span className="sr-only">(gives more access or weakens a protection)</span>}
     </li>
   );
 }
@@ -265,14 +289,14 @@ export function ApprovalSummary({ approval, now }: { approval: Approval; now: nu
         )}
       </dl>
       {approval.summary.changes.length > 0 && (
-        <ul className="mt-3 space-y-1 text-[13px]" data-testid="approval-changes">
-          {approval.summary.changes.map((c, i) => (
+        <ul className="mt-3 space-y-2 text-[13px] sm:space-y-1.5" data-testid="approval-changes">
+          {approval.summary.changes.filter((c) => !saysNothing(c)).map((c, i) => (
             <ChangeRow key={`${c.field}-${i}`} change={c} />
           ))}
         </ul>
       )}
       {approval.summary.changes.some((c) => c.loosens) && (
-        <p className="mt-3 text-[13px] text-muted">The highlighted parts weaken a protection. Approve only a change you made yourself.</p>
+        <p className="mt-3 text-[13px] text-muted">The parts with a triangle give more access or weaken a protection.</p>
       )}
     </div>
   );
@@ -506,7 +530,7 @@ export function ApprovalDialog({ approval, onDone }: { approval: Approval; onDon
     <Dialog
       open
       onClose={close}
-      size="sm"
+      size="md"
       data-testid="approval-dialog"
       icon={
         <span className="flex size-9 items-center justify-center rounded-full bg-warn/12 text-warn">
@@ -514,7 +538,7 @@ export function ApprovalDialog({ approval, onDone }: { approval: Approval; onDon
         </span>
       }
       title="Approve this change"
-      description="This change needs your approval with a trusted passkey. It is applied right after you approve."
+      description="It happens right after you approve."
     >
       <ApprovalSummary approval={current} now={now} />
       <ApprovalActions flow={flow} now={now} onApproved={() => finish(true)} onDenied={() => finish(false)} denyLabel="Cancel" />

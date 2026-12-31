@@ -16,6 +16,7 @@ const fake = vi.hoisted(() => ({
   api: {} as Record<string, ReturnType<typeof vi.fn>>,
   signOut: vi.fn(),
   toastError: vi.fn(),
+  confirm: vi.fn(),
 }));
 vi.hoisted(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -29,7 +30,7 @@ vi.hoisted(() => {
 vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api, signOut: fake.signOut }) }));
 vi.mock("../src/shell/Shell", () => ({ errorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)) }));
 vi.mock("../src/components/Toast", () => ({ useToast: () => ({ success: () => {}, error: fake.toastError }) }));
-vi.mock("../src/components/Dialog", () => ({ useConfirm: () => async () => true }));
+vi.mock("../src/components/Dialog", () => ({ useConfirm: () => fake.confirm }));
 
 import { SessionsPage } from "../src/features/account/SessionsPage";
 
@@ -55,6 +56,7 @@ beforeEach(() => {
   };
   fake.signOut = vi.fn(async () => undefined);
   fake.toastError = vi.fn();
+  fake.confirm = vi.fn(async () => true);
 });
 afterEach(async () => {
   if (root) await act(async () => root.unmount());
@@ -107,11 +109,28 @@ it("says so when the server does not sign this browser out", async () => {
   expect(fake.toastError).toHaveBeenCalledWith("Could not sign out", { description: "sign-out failed: 503" });
 });
 
-it("calls the other browser bearers credentials, not sessions: this browser's earlier ones are among them", async () => {
+it("asks before it signs other browsers out, and says that it does", async () => {
+  fake.confirm = vi.fn(async () => false);
+  await mount();
+  await click("end-browsers");
+  expect(fake.confirm.mock.calls[0]![0].description).toContain("signed out and need your passkey again");
+  expect(fake.api.revokeMyCredential).not.toHaveBeenCalled();
+});
+
+it("says that the list could not be read, not that you are signed in nowhere", async () => {
+  fake.api.listMyCredentials = vi.fn(async () => {
+    throw new Error("503");
+  });
+  await mount();
+  expect(root.root.findAll((n) => n.props["data-testid"] === "credentials-error").length).toBeGreaterThan(0);
+  expect(JSON.stringify(root.toJSON())).not.toContain("Nowhere");
+});
+
+it("says that this browser's own tabs are among the other browser sign-ins", async () => {
   await mount();
   const text = JSON.stringify(root.toJSON());
-  expect(text).toContain("Other browser credentials · ");
-  expect(text).toContain("this browser's earlier ones included");
-  expect(text).toContain("Ended browser credentials · ");
+  expect(text).toContain("Earlier tabs and other browsers · ");
+  expect(text).toContain("so this browser has several");
+  expect(text).toContain("Browser sign-ins that ended · ");
   expect(text).not.toContain("browser sessions · ");
 });

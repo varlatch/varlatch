@@ -288,7 +288,7 @@ func StageRelease(ctx context.Context, o StageOptions) (release.Manifest, error)
 				if cmp, ok := release.CompareVersions(o.RunningLauncher, *m.MinimumLauncher); !ok || cmp < 0 {
 					return release.Manifest{}, &FetchError{
 						Reason:  "minimum-launcher",
-						Message: fmt.Sprintf("release %s requires launcher %s or newer (running %s); update the image using the verified digest in varlatchd-image.txt or the Release tab", o.Version, *m.MinimumLauncher, o.RunningLauncher),
+						Message: fmt.Sprintf("release %s requires launcher %s or newer (running %s); update the image using the verified digest in varlatchd-image.txt or the Updates tab", o.Version, *m.MinimumLauncher, o.RunningLauncher),
 					}
 				}
 			}

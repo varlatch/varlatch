@@ -6407,7 +6407,9 @@ type IdentityOrgRole string
 
 // ImportAllowance An admin's allowance for a member to move one Coolify application into a new root environment of one Project, once, within 30 days. Never a value, a digest or a Requirement.
 type ImportAllowance struct {
-	ApplicationUuid string `json:"applicationUuid"`
+	// ApplicationName What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known.
+	ApplicationName *string `json:"applicationName,omitempty"`
+	ApplicationUuid string  `json:"applicationUuid"`
 
 	// Audience Who could reveal, use (in runs or through a broker) or sync (manage a Sync Target of) the moved Secrets, as the admin approved it. identities is absent for a reader who is not an Organization admin.
 	Audience struct {
@@ -7508,8 +7510,11 @@ type OrganizationDeletion struct {
 // OrganizationPermissions defines model for OrganizationPermissions.
 type OrganizationPermissions struct {
 	// Actions The organization-scoped actions the caller is allowed here.
-	Actions        []OrganizationPermissionsActions `json:"actions"`
-	OrganizationId string                           `json:"organizationId"`
+	Actions []OrganizationPermissionsActions `json:"actions"`
+
+	// ManageIntegrations Whether the role and organization-wide Grants allow managing integrations (config.sync.manage). Absent from older servers.
+	ManageIntegrations *bool  `json:"manageIntegrations,omitempty"`
+	OrganizationId     string `json:"organizationId"`
 
 	// Role The caller's role; null for a machine identity.
 	Role nullable.Nullable[OrganizationPermissionsRole] `json:"role"`
@@ -8349,12 +8354,15 @@ type SyncMove struct {
 	Adoptable int `json:"adoptable"`
 
 	// AllowanceId The import allowance a member planned the move through; null on an admin's move
-	AllowanceId     nullable.Nullable[string] `json:"allowanceId,omitempty"`
-	ApplicationUuid *string                   `json:"applicationUuid,omitempty"`
-	ConnectionId    *string                   `json:"connectionId,omitempty"`
-	CoolifyVersion  *string                   `json:"coolifyVersion,omitempty"`
-	CreatedAt       *time.Time                `json:"createdAt,omitempty"`
-	CreatedBy       *string                   `json:"createdBy,omitempty"`
+	AllowanceId nullable.Nullable[string] `json:"allowanceId,omitempty"`
+
+	// ApplicationName What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known.
+	ApplicationName *string    `json:"applicationName,omitempty"`
+	ApplicationUuid *string    `json:"applicationUuid,omitempty"`
+	ConnectionId    *string    `json:"connectionId,omitempty"`
+	CoolifyVersion  *string    `json:"coolifyVersion,omitempty"`
+	CreatedAt       *time.Time `json:"createdAt,omitempty"`
+	CreatedBy       *string    `json:"createdBy,omitempty"`
 
 	// EnvironmentId The environment the handover created; null before it
 	EnvironmentId   nullable.Nullable[string] `json:"environmentId,omitempty"`
@@ -8457,8 +8465,11 @@ type SyncTarget struct {
 	CreatedAt    time.Time `json:"createdAt"`
 
 	// Destination The canonical destination. A Coolify application Target may hold runtimeOnly and buildOnly (comma-separated env keys, as createSyncTarget describes them): a variable Varlatch creates, or creates again, is sent as runtime-only (is_buildtime false, is_runtime true) or build-only (the reverse); a name in neither gets Coolify's default for a new variable. An update of an existing variable sends no build-time or runtime flag unless buildTime is set, so the variable keeps its own. A Coolify instance that has only the older is_build_time flag is sent that flag alone (on an update, the one the variable has), and still makes a build-time variable available at runtime.
-	Destination    map[string]string         `json:"destination"`
-	DisabledReason nullable.Nullable[string] `json:"disabledReason"`
+	Destination map[string]string `json:"destination"`
+
+	// DestinationName What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known.
+	DestinationName *string                   `json:"destinationName,omitempty"`
+	DisabledReason  nullable.Nullable[string] `json:"disabledReason"`
 
 	// Drained True when no run of this Target can start another request to the destination (ADR-0050): every run has ended or passed its deadline. A request a run had already sent may still reach the platform. Requires capability `sync.pause-wait`; absent from older servers.
 	Drained       *bool                        `json:"drained,omitempty"`
@@ -9267,7 +9278,7 @@ type ListAuditEventsParams struct {
 	// Decision Only events with this decision (capability audit.filters).
 	Decision *ListAuditEventsParamsDecision `form:"decision,omitempty" json:"decision,omitempty"`
 
-	// EventType Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters).
+	// EventType Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters). With capability audit.filters.types, up to 50 of these separated by commas; an event matching any of them is included.
 	EventType *AuditEventType `form:"eventType,omitempty" json:"eventType,omitempty"`
 
 	// ActorIdentityId Only events whose actor is this identity ID (capability audit.filters).
@@ -9303,7 +9314,7 @@ type ExportAuditEventsParams struct {
 	// Decision Only events with this decision (capability audit.filters).
 	Decision *ExportAuditEventsParamsDecision `form:"decision,omitempty" json:"decision,omitempty"`
 
-	// EventType Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters).
+	// EventType Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters). With capability audit.filters.types, up to 50 of these separated by commas; an event matching any of them is included.
 	EventType *AuditEventType `form:"eventType,omitempty" json:"eventType,omitempty"`
 
 	// ActorIdentityId Only events whose actor is this identity ID (capability audit.filters).

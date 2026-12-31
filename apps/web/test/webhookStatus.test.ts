@@ -6,7 +6,7 @@ import { deliveryStatus } from "../src/features/audit/webhookStatus";
 describe("deliveryStatus", () => {
   it("says a refused delivery is this installation's refusal, with the wording, not a failing receiver", () => {
     const s = deliveryStatus({ failureCount: 4, lastStatus: "outbound_refused" });
-    expect(s).toMatchObject({ tone: "warn", label: "Refused by this installation" });
+    expect(s).toMatchObject({ tone: "warn", label: "Blocked by this server" });
     expect(s.refusal).toContain("outbound policy refuses this destination");
     expect(s.refusal).toContain("outbound_allow in varlatchd.conf");
     expect(s.refusal).not.toContain("VARLATCH_OUTBOUND_ALLOW");

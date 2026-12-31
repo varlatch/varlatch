@@ -273,7 +273,7 @@ describe("the tailnet browser endpoint, from the dashboard", () => {
     };
     expect(await render(true)).toEqual({
       status: "refused",
-      text: "Connected from this browser as laptop, but this device does not meet the requirements here (checked by Varlatch).",
+      text: "Connected from this browser as laptop, but this device does not meet the network rules here (checked by Varlatch).",
     });
     expect(await render(false)).toMatchObject({ status: "connected", text: expect.stringContaining("Reading values through the tailnet.") });
   });

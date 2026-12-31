@@ -94,8 +94,7 @@ describe("Outbound tab", () => {
   it("shows the allow list as parsed, says it is set on the host, and shows doctor's warnings", async () => {
     await show(OUTBOUND);
     const allow = one("outbound-allow");
-    expect(allow).toContain("Set on the host as outbound_allow in varlatchd.conf");
-    expect(allow).toContain("cannot be changed here");
+    expect(allow).toContain("Set on the server as outbound_allow in varlatchd.conf");
     expect(one("outbound-allow-entries")).toBe("sink.example:9999127.0.0.1/32");
     expect(one("outbound-warning")).toContain("127.0.0.1/32 opens a host-only range");
     // Read-only: nothing to edit; the only button copies the suggested line.
@@ -121,12 +120,12 @@ describe("Outbound tab", () => {
 
   it("says when nothing is set and nothing is refused", async () => {
     await show({ ...OUTBOUND, allow: [], warnings: [], refused: [], suggested: null, unresolved: 0 });
-    expect(one("outbound-allow-empty")).toContain("Not set");
+    expect(one("outbound-allow-empty")).toContain("to nothing on a private network");
     expect(all("outbound-warning")).toHaveLength(0);
-    expect(one("outbound-refused-none")).toBe("None. Every configured destination is allowed.");
+    expect(one("outbound-refused-none")).toBe("None. Every address someone set up is allowed.");
     expect(all("outbound-suggested")).toHaveLength(0);
     await show({ ...OUTBOUND, refused: [], suggested: null, checked: 0 });
-    expect(one("outbound-refused-none")).toContain("No Organization has configured");
+    expect(one("outbound-refused-none")).toContain("Nobody has set up a webhook");
   });
 
   it("never reads destinations it could not check as allowed", async () => {
@@ -163,7 +162,7 @@ describe("the Installation page's Outbound tab", () => {
 
   it("asks nothing when the admin-only backups read is refused, and says why", async () => {
     expect(await page(async () => Promise.reject(new Error("Installation Admin required")))).not.toHaveBeenCalled();
-    expect(one("outbound-error")).toContain("Installation Admin authority is required");
+    expect(one("outbound-error")).toContain("Only whoever administers this server can see this.");
   });
 
   it("asks once that read succeeded, and shows the policy", async () => {

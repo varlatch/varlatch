@@ -244,8 +244,8 @@ sudo rm -r /var/lib/varlatch/upgrades/<id>/original
 On a systemd host the dashboard never upgrades Varlatch itself, and neither
 `varlatchd` nor the browser looks for releases.
 `sudo varlatch upgrade --check` on the host does. It records what it found,
-and Installation Admins see it under **Installation settings**, then
-**Release**. On a host where you [allow it](#upgrading-from-the-web-app), the
+and Installation Admins see it under **Server**, then **Updates**
+(before **0.73.0**: **Installation settings**, then **Release**). On a host where you [allow it](#upgrading-from-the-web-app), the
 dashboard can ask the host to upgrade to the next release; the host decides
 and acts. In a container in `managed` mode, `varlatchd` looks once a day, and from
 **0.63.1** **Check now** on that tab makes it look at once.
@@ -261,14 +261,14 @@ error. A check that finds no newer release downloads nothing more. `--json`
 prints the result for a script.
 
 When the newest release skips some, the check verifies the releases in between
-the same way and records them in `release-path.json`. The Release tab then
+the same way and records them in `release-path.json`. The Updates tab then
 names the next release, and its commands are for that one: each release is
 checked only against the one before it. When one in between cannot be verified,
 the tab says to upgrade one release at a time and names none. After each
 upgrade the tab names the one after it from the same record. The pre-flight
 checklist and the **Upgrade** button are for the next release too.
 
-The Release tab shows how `varlatchd` runs (the systemd unit, or the
+The Updates tab shows how `varlatchd` runs (the systemd unit, or the
 container image), the [pre-flight checklist](#the-pre-flight-checklist),
 and the exact commands for this installation: on a systemd host
 `sudo varlatch upgrade <version>`; for the image, the verified digest, the
@@ -361,12 +361,12 @@ that runs `varlatch upgrade --check` in it):
 In a container running in [`managed` mode](#upgrading-a-container-managed-mode),
 `varlatchd` runs the daily release check automatically under the
 [outbound policy](../reference/outbound-policy.md), so no host cron job is
-needed. To look at once, press **Check now** under **Installation settings**,
-then **Release**.
+needed. To look at once, press **Check now** under **Server**, then
+**Updates**.
 
 ## The pre-flight checklist
 
-When a newer release is known, the Release tab checks, line by line, what
+When a newer release is known, the Updates tab checks, line by line, what
 stands between this installation and it. Each line passes, fails or is
 unknown, and each failure says what to do:
 
@@ -562,7 +562,7 @@ credential's check of the pre-upgrade archive, its result),
 
 ### Several releases with one approval
 
-When a host is several releases behind, **All together** in the Release tab
+When a host is several releases behind, **All together** in the Updates tab
 covers 2 to 10 releases with one passkey approval that names each: up to the
 first that needs a restore to go back from, or its own confirmation. `varlatchd`
 then writes one request after the other. The helper takes each as any other
@@ -629,7 +629,7 @@ The single-container image (`ghcr.io/varlatch/varlatchd`) runs a small PID 1
 `varlatchd`. In `managed` mode, the launcher keeps verified releases, its
 record, its security floor, and its pre-upgrade snapshots on a separate
 runtime volume (`/var/lib/varlatch-runtime`) that `varlatchd` cannot write to
-under Landlock. You can then upgrade from the Release tab or with
+under Landlock. You can then upgrade from the Updates tab or with
 `varlatch upgrade --remote` without editing image digests, touching the Docker
 socket, or running commands on the host for each release.
 
@@ -670,12 +670,12 @@ Inside the container, `/opt/varlatch/varlatchd` and `/opt/varlatch/varlatch`
 are shims to the launcher that verify and run the active release while taking
 the operation lock shared. The image's `HEALTHCHECK` runs
 `/opt/varlatch/launcher health`. The launcher itself comes from the image: an
-upgrade from the Release tab leaves it as it is, and only redeploying the
+upgrade from the Updates tab leaves it as it is, and only redeploying the
 container on a newer image replaces it.
 
 To check which mode a container runs:
 
-- **Dashboard:** open **Installation settings**, then **Release**. It shows
+- **Dashboard:** open **Server**, then **Updates**. It shows
   `Container, managed by the launcher.` or `Container, pinned image.`.
 - **API:** `GET /v1/installation/release` returns `launcherMode` (`"managed"`
   or `"pinned"`) and a `launcher` summary.
@@ -694,7 +694,7 @@ To check which mode a container runs:
   docker exec <container> varlatchd admin doctor
   ```
 
-### Upgrading from the Release tab or with `varlatch upgrade --remote`
+### Upgrading from the Updates tab or with `varlatch upgrade --remote`
 
 Before a managed upgrade can run:
 
@@ -717,7 +717,7 @@ Before a managed upgrade can run:
 - **Nothing in the way:** no restore hold, maintenance gate, open Root KEK
   rotation, or active launcher operation.
 
-**From the Release tab:** open **Installation settings**, then **Release**.
+**From the Updates tab:** open **Server**, then **Updates**.
 When pre-flight shows no failures, click
 **Upgrade to `<version>`**, confirm, and approve with a trusted passkey (user
 verification).
@@ -760,7 +760,7 @@ server restart until the new release opens. A request expires after 10 minutes
 if not claimed and can be cancelled until the launcher enters `stopping`. To
 allow prereleases, set `VARLATCH_RELEASES_PRERELEASE=1` on the container.
 
-**Phases you see** (in the Release tab, CLI output, and `launcher status`):
+**Phases you see** (in the Updates tab, CLI output, and `launcher status`):
 
 1. **Before stopping (still serving, cancellable):**
    - `claimed`: the launcher copies the staged files into the runtime volume
@@ -861,7 +861,7 @@ A destination file that is misplaced (on the data or runtime volume) or
 unreadable is a mistake to correct: it fails the backup line and is never
 waived.
 
-**From the Release tab:** click **Upgrade to `<version>`**. The dialog shows
+**From the Updates tab:** click **Upgrade to `<version>`**. The dialog shows
 the warning and asks you to type `no off-site copy` before the passkey step.
 The phrase is the same for every installation.
 
@@ -906,9 +906,9 @@ it can read the operation record.
 
 ### Several releases with one approval in a container
 
-**All together** in the Release tab, and `varlatch upgrade --remote --all`, use
+**All together** in the Updates tab, and `varlatch upgrade --remote --all`, use
 this. The CLI follows the upgrade to its end; stopping it with Ctrl-C does not
-stop the upgrade, which you cancel in the Release tab.
+stop the upgrade, which you cancel in the Updates tab.
 
 `POST /v1/installation/upgrade-plan` (capability `installation.upgrade-plan`)
 takes the container through several releases with one passkey approval. The
@@ -981,7 +981,7 @@ approval outside `varlatchd`'s reach for any irreversible upgrade:
    VARLATCH_RELEASES_ACCEPT=0.61.0
    ```
 
-2. Request the upgrade from the Release tab or with
+2. Request the upgrade from the Updates tab or with
    `varlatch upgrade --remote <version>` and complete the first passkey
    approval.
 3. The launcher verifies the release and runs the pre-flight backup while
@@ -994,7 +994,7 @@ approval outside `varlatchd`'s reach for any irreversible upgrade:
    > Going back means restoring the backup taken during this upgrade; every
    > change after it would be lost.
 
-   Approve in the Release tab (**Approve with a passkey and continue**) or via
+   Approve in the Updates tab (**Approve with a passkey and continue**) or via
    the second approval link printed by `varlatch upgrade --remote`.
 5. After the second approval, the launcher stops Varlatch, takes the verified
    offline snapshot, re-checks `VARLATCH_RELEASES_ACCEPT` and the kept snapshot
@@ -1043,7 +1043,7 @@ or when a gate blocks it (restore hold, maintenance gate, open Root KEK
 rotation, or live limited OIDC bindings when rolling back to a release before
 `0.51.0`).
 
-**How to read the refusal:** the CLI error, the Release tab callout, and
+**How to read the refusal:** the CLI error, the Updates tab callout, and
 `launcher status` name the pre-upgrade snapshot taken during the last upgrade:
 
 - the **snapshot archive id** (`snapshotArchiveId`),
@@ -1165,13 +1165,13 @@ A release's signed `release.json` (format 3) can declare two fields that the
 launcher enforces:
 
 - **`minimumLauncher`:** the oldest launcher version that can run the release.
-  If the container's launcher is older, the Release tab pre-flight fails with
+  If the container's launcher is older, the Updates tab pre-flight fails with
   an **Update the container image** notice showing the verified image reference
   and `VARLATCH_VARLATCHD_DIGEST`, and `varlatch upgrade --remote` refuses with
   the same message and digest hint. Deploy the newer container image by digest
   first to update `/opt/varlatch/launcher` (in `managed` mode, the container
   keeps serving the recorded `current` release on the new launcher), then run
-  the upgrade from the Release tab or with `varlatch upgrade --remote`.
+  the upgrade from the Updates tab or with `varlatch upgrade --remote`.
 - **`securityFloor`:** the lowest Varlatch release an installation that commits
   this release may ever run again. The launcher tracks a `floor` in
   `/var/lib/varlatch-runtime/record.json`, raised atomically at commit to the
@@ -1318,7 +1318,7 @@ Check that:
 - `varlatchd admin doctor` passes `launcher.mode`, `launcher.version`,
   `launcher.sandbox`, `launcher.runtime`, `launcher.releases`,
   `launcher.operation`, and `launcher.trust`.
-- In the dashboard, **Installation settings -> Release** shows
+- In the dashboard, **Server**, then **Updates** shows
   `Container, managed by the launcher.` and the `launcher` pre-flight check
   passes.
 

@@ -57,7 +57,7 @@ vi.mock("../src/components/Dialog", () => ({
     ) : null,
 }));
 
-import { SecurityControlsCard, changeInput, loosens, parseLifetimes, securityControlsKey } from "../src/features/security-controls/SecurityControlsCard";
+import { SecurityControlsCard, asDays, changeInput, loosens, parseLifetimes, protectionsSentence, securityControlsKey } from "../src/features/security-controls/SecurityControlsCard";
 import { ApprovalDialogProvider } from "../src/features/security-controls/approval";
 
 const control = (name: SecurityControl["control"], over: Partial<SecurityControl> = {}): SecurityControl => ({
@@ -145,11 +145,15 @@ describe("the classification the card shows", () => {
     expect(loosens(control("admin-step-up"), { mode: "report", config: null })).toBe(false);
   });
 
-  it("checks the lifetimes and sends only what changed with the version it read", () => {
-    expect(parseLifetimes("", "")).toEqual({ config: null });
-    expect(parseLifetimes("0", "10")).toEqual({ error: "The default lifetime must be more than 0 seconds." });
-    expect(parseLifetimes("20", "10")).toEqual({ error: "The default lifetime cannot be longer than the maximum." });
-    expect(parseLifetimes("1h", "10")).toHaveProperty("error");
+  it("takes days, keeps lifetimes left alone to the second, and sends only what changed with the version it read", () => {
+    const kept = { defaultTtlSeconds: 3600, maxTtlSeconds: 86400 };
+    expect(parseLifetimes("90", "365", null)).toEqual({ config: { defaultTtlSeconds: 90 * 86400, maxTtlSeconds: 365 * 86400 } });
+    // An hour, set with the CLI, shows as a fraction of a day and is not rounded away.
+    expect(parseLifetimes(asDays(3600), "1", kept)).toEqual({ config: kept });
+    expect(parseLifetimes("0", "10", null)).toHaveProperty("error");
+    expect(parseLifetimes("", "", null)).toHaveProperty("error");
+    expect(parseLifetimes("1.5", "10", null)).toHaveProperty("error");
+    expect(parseLifetimes("20", "10", null)).toEqual({ error: "The usual number of days can't be more than the most you allow." });
     expect(changeInput(LIFETIME, { mode: "report", config: LIFETIME.config })).toBeNull();
     expect(changeInput(LIFETIME, { mode: "off", config: LIFETIME.config })).toEqual({ expectedVersion: 2, mode: "off" });
     expect(changeInput(LIFETIME, { mode: "report", config: null })).toEqual({ expectedVersion: 2, config: null });
@@ -157,61 +161,70 @@ describe("the classification the card shows", () => {
 });
 
 describe("the Security controls section", () => {
-  it("lists every control with its mode, version and last change, and explains the modes", async () => {
+  it("lists every control in plain words, with who changed one that does something", async () => {
     await mount(<Controls />);
     for (const c of CONTROLS) expect(byTestId(`security-control-${c.control}`)).toHaveLength(1);
-    expect(text(one("security-control-mode-credential-lifetime"))).toContain("Report");
-    expect(text(one("security-control-lifetimes"))).toBe("Default 1 hour, at most 1 day.");
-    expect(text(one("security-control-credential-lifetime"))).toContain("Version 2, changed");
-    expect(text(one("security-control-credential-lifetime"))).toContain("by Ada");
-    expect(text(one("security-control-requirement-protection"))).toContain("Version 0, never changed");
-    const explainer = text(one("security-controls-explainer"));
-    expect(explainer).toContain("without refusing or changing anything");
-    expect(text(one("security-controls-enforce-note"))).toBe("Coming in a later release. Report shows today what it would do.");
-    expect(text(one("security-controls-section"))).toContain("needs your approval with a trusted passkey");
-    expect(text(one("security-control-report-text-admin-step-up"))).toContain("administrative change made without an approval");
+    expect(text(one("security-control-since-credential-lifetime"))).toMatch(/^1 hour unless someone picks another number, 1 day at most\. Changed .* by Ada\.$/);
+    expect(byTestId("security-control-since-admin-step-up")).toHaveLength(0);
+    expect(protectionsSentence(CONTROLS)).toBe("None is on, 1 only counts.");
+    expect(protectionsSentence(CONTROLS.map((c) => control(c.control)))).toBe("All four are off, which is how everyone starts.");
+    expect(protectionsSentence(CONTROLS.map((c, i) => ({ ...c, mode: i === 0 ? "enforce" : "off" })))).toBe("1 of 4 is on.");
   });
 
-  it("offers enforce as not available yet", async () => {
+  it("does not offer turning on what the server can't enforce", async () => {
     await mount(<Controls />);
     expect(one("security-control-select-admin-step-up-enforce").props.disabled).toBe(true);
     expect(one("security-control-select-admin-step-up-report").props.disabled).toBe(false);
   });
 
-  it("offers enforce for a control the server can enforce, says what it changes, and names it in the explainer", async () => {
+  it("says what turning one on changes, and does it with one button", async () => {
     fake.api.listSecurityControls = vi.fn(async () => ({
       items: CONTROLS.map((c) => ({ ...c, availableModes: c.control === "requirement-protection" ? ["off", "report", "enforce"] : ["off", "report"] })),
       availableModes: ["off", "report"],
     }));
     await mount(<Controls />);
-    expect(one("security-control-select-requirement-protection-enforce").props.disabled).toBe(false);
-    expect(one("security-control-select-admin-step-up-enforce").props.disabled).toBe(true);
-    expect(text(one("security-controls-enforce-note"))).toBe(
-      "The control applies. Offered for requirement protection; for the others, coming in a later release.",
-    );
     await click("security-control-select-requirement-protection-enforce");
-    expect(text(one("security-control-enforce-note-requirement-protection"))).toContain("editing or removing a Tailnet Requirement needs the approval");
-    expect(text(one("security-control-save-requirement-protection"))).toBe("Save");
+    expect(text(one("security-control-enforce-note-requirement-protection"))).toContain("Changing or removing a network rule asks the person for a trusted passkey");
+    expect(text(one("security-control-save-requirement-protection"))).toBe("Turn on");
     await click("security-control-save-requirement-protection");
     expect(fake.api.changeSecurityControl).toHaveBeenCalledWith("acme", "requirement-protection", { mode: "enforce", expectedVersion: 0 });
+  });
+
+  it("asks for the days when tokens are made to expire", async () => {
+    fake.api.listSecurityControls = vi.fn(async () => ({
+      items: [control("credential-lifetime", { availableModes: ["off", "report", "enforce"] })],
+      availableModes: ["off", "report"],
+    }));
+    await mount(<Controls />);
+    await click("security-control-select-credential-lifetime-enforce");
+    await type("security-control-default-ttl", "30");
+    await click("security-control-save-credential-lifetime");
+    expect(fake.api.changeSecurityControl).toHaveBeenCalledWith("acme", "credential-lifetime", {
+      mode: "enforce",
+      config: { defaultTtlSeconds: 30 * 86400, maxTtlSeconds: 365 * 86400 },
+      expectedVersion: 0,
+    });
   });
 
   it("saves a tightening at once, with the version it read", async () => {
     await mount(<Controls />);
     await click("security-control-select-admin-step-up-report");
-    expect(text(one("security-control-save-admin-step-up"))).toBe("Save");
+    expect(text(one("security-control-save-admin-step-up"))).toBe("Only count");
+    expect(text(one("security-control-count-note-admin-step-up"))).toContain("It stops nothing.");
     await click("security-control-save-admin-step-up");
     expect(fake.api.changeSecurityControl).toHaveBeenCalledWith("acme", "admin-step-up", { mode: "report", expectedVersion: 0 });
-    expect(fake.toasts).toEqual(["Admin step-up saved"]);
+    expect(fake.toasts).toEqual(["Protection saved"]);
   });
 
   it("marks a loosening as needing approval, and refuses lifetimes that do not fit", async () => {
     await mount(<Controls />);
-    await type("security-control-max-ttl", "172800");
-    expect(text(one("security-control-save-credential-lifetime"))).toBe("Approve and save");
-    await type("security-control-default-ttl", "999999");
-    expect(text(one("security-control-input-error"))).toContain("cannot be longer than the maximum");
-    expect(byTestId("security-control-save-credential-lifetime")).toHaveLength(0);
+    await click("security-control-days");
+    expect(byTestId("security-control-weaker-credential-lifetime")).toHaveLength(0);
+    await type("security-control-max-ttl", "2");
+    expect(text(one("security-control-weaker-credential-lifetime"))).toContain("asks for your passkey");
+    await type("security-control-default-ttl", "99");
+    expect(text(one("security-control-input-error"))).toContain("can't be more than the most you allow");
+    expect(one("security-control-save-credential-lifetime").props.disabled).toBe(true);
   });
 
   it("reloads after a version conflict and says so", async () => {
@@ -222,7 +235,7 @@ describe("the Security controls section", () => {
     const loads = (fake.api.listSecurityControls as ReturnType<typeof vi.fn>).mock.calls.length;
     await click("security-control-select-passkey-verification-report");
     await click("security-control-save-passkey-verification");
-    expect(fake.toasts).toEqual(["Passkey verification not saved"]);
+    expect(fake.toasts).toEqual(["Not saved"]);
     expect((fake.api.listSecurityControls as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(loads);
   });
 
@@ -233,7 +246,7 @@ describe("the Security controls section", () => {
     await mount(<Controls />);
     await click("security-control-select-admin-step-up-report");
     await click("security-control-save-admin-step-up");
-    expect(text(one("security-control-error-admin-step-up"))).toContain("Enforce is not available for this control on this server yet");
+    expect(text(one("security-control-error-admin-step-up"))).toContain("This server can't turn this on yet");
   });
 
   it("says what enforcing passkey-verification does and how to get back in, and explains a refusal of your own sign-in (ADR-0054 Decision 7)", async () => {
@@ -251,7 +264,7 @@ describe("the Security controls section", () => {
     await click("security-control-select-passkey-verification-enforce");
     const note = text(one("security-control-enforce-note-passkey-verification"));
     expect(note).toContain("admins included");
-    expect(note).toContain("Look at report first");
+    expect(note).toContain("Choose Only count first");
     expect(note).toContain("varlatch admin security reset");
     await click("security-control-save-passkey-verification");
     expect(fake.api.changeSecurityControl).toHaveBeenCalledWith("acme", "passkey-verification", { mode: "enforce", expectedVersion: 0 });
@@ -264,12 +277,11 @@ describe("the Security controls section", () => {
       availableModes: ["off", "report"],
     }));
     await mount(<Controls />);
-    expect(text(one("security-controls-enforce-note"))).toBe("The control applies.");
     await click("security-control-select-admin-step-up-enforce");
     const note = text(one("security-control-enforce-note-admin-step-up"));
-    expect(note).toContain("needs the approval of the person asking, with a trusted passkey");
-    expect(note).toContain("A machine credential is refused");
-    expect(note).toContain("look at report first");
+    expect(note).toContain("Each of these asks the person for a trusted passkey");
+    expect(note).toContain("A machine can't give a passkey");
+    expect(note).toContain("Choose Only count first");
     expect(note).toContain("varlatch admin security reset");
     await click("security-control-save-admin-step-up");
     expect(fake.api.changeSecurityControl).toHaveBeenCalledWith("acme", "admin-step-up", { mode: "enforce", expectedVersion: 0 });
@@ -280,7 +292,8 @@ describe("the Security controls section", () => {
     expect(byTestId("security-control-admin-step-up")).toHaveLength(1);
     expect(byTestId("security-control-select-admin-step-up")).toHaveLength(0);
     expect(byTestId("security-control-default-ttl")).toHaveLength(0);
-    expect(text(one("security-controls-member-note"))).toContain("An admin of this organization manages these controls");
+    expect(byTestId("security-control-days")).toHaveLength(0);
+    expect(text(one("security-control-mode-credential-lifetime"))).toBe("Only count");
   });
 });
 
@@ -332,7 +345,7 @@ describe("loosening through the dashboard", () => {
       </ApprovalDialogProvider>,
     );
     await click("security-control-select-credential-lifetime-off");
-    expect(text(one("security-control-save-credential-lifetime"))).toBe("Approve and save");
+    expect(text(one("security-control-save-credential-lifetime"))).toBe("Turn off");
     await act(async () => void one("security-control-save-credential-lifetime").props.onClick());
     await settle();
     expect(text(one("approval-dialog"))).toContain("Turn credential-lifetime off in Acme");
@@ -342,6 +355,6 @@ describe("loosening through the dashboard", () => {
     expect(patches.map((c) => c.approval)).toEqual([null, "apr_7"]);
     expect(patches[1]!.body).toEqual({ mode: "off", expectedVersion: 2 });
     expect(byTestId("approval-dialog")).toHaveLength(0);
-    expect(fake.toasts).toEqual(["Credential lifetime saved"]);
+    expect(fake.toasts).toEqual(["Protection saved"]);
   });
 });

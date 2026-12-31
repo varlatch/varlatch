@@ -509,6 +509,10 @@ func (s *Service) CreateAllowance(ctx context.Context, req Request, org authz.Or
 		if err != nil {
 			return err
 		}
+		name, err := destinationName(ctx, tx, org.ID, canonical)
+		if err != nil {
+			return err
+		}
 		digest := audience.Digest()
 		orgID := org.ID
 		b := auth.Binding{
@@ -520,7 +524,7 @@ func (s *Service) CreateAllowance(ctx context.Context, req Request, org authz.Or
 				{Key: "audienceDigest", Value: digest},
 			},
 			Query:   map[string]string{},
-			Summary: allowanceSummary(conn.Name, dest.Key, project.Name, in, audience),
+			Summary: allowanceSummary(conn.Name, dest.Key, name, project.Name, in, audience),
 		}
 		if !carries {
 			return &auth.ApprovalNeeded{Binding: b}
@@ -563,7 +567,7 @@ func (s *Service) CreateAllowance(ctx context.Context, req Request, org authz.Or
 		if err != nil {
 			return err
 		}
-		out, err = AllowanceJS(a, at, true)
+		out, err = AllowanceJS(a, name, at, true)
 		return err
 	})
 	if err != nil {
@@ -576,17 +580,17 @@ func (s *Service) CreateAllowance(ctx context.Context, req Request, org authz.Or
 // application, where it moves, the standing Sync Target the move leaves
 // pushing to the application, who could reveal, use or sync what it
 // moves, and that the allowance is one move within 30 days.
-func allowanceSummary(connection, app, project string, in AllowanceInput, a Audience) auth.ApprovalSummary {
+func allowanceSummary(connection, app, name, project string, in AllowanceInput, a Audience) auth.ApprovalSummary {
 	to := func(s string) *string { return &s }
 	who := func(pick func(audienceIdentity) string) *string { return audienceNames(a, pick) }
 	return auth.ApprovalSummary{
-		Title: "Allow moving Coolify application " + app + " into " + project + " once",
+		Title: "Allow moving Coolify application " + namedDestination(name, app) + " into " + project + " once",
 		Changes: []auth.ApprovalChange{
 			{Field: "connection", To: to(connection)},
-			{Field: "application", To: to(app)},
+			{Field: "application", To: to(namedDestination(name, app))},
 			{Field: "environment", To: to(in.EnvironmentName + " (" + in.EnvironmentTier + ", new)")},
-			{Field: "standing Sync Target", To: to("after the move, a Sync Target that stays and pushes this environment's values to " +
-				app + " through " + connection + ", writing over its variables, until someone removes it"), Loosens: true},
+			{Field: "standing Sync Target", To: to("after the move, an integration keeps sending this environment's values to " +
+				app + " through " + connection + ", writing over its variables, until someone stops it"), Loosens: true},
 			{Field: "may reveal the moved Secrets", To: who(func(i audienceIdentity) string { return i.Reveal }), Loosens: true},
 			{Field: "may use them in runs or through a broker", To: who(func(i audienceIdentity) string { return i.Use }), Loosens: true},
 			{Field: "may manage its Sync Target", To: who(func(i audienceIdentity) string { return i.Sync }), Loosens: true},
@@ -672,7 +676,11 @@ func (s *Service) RevokeAllowance(ctx context.Context, req Request, org authz.Or
 		}); err != nil {
 			return err
 		}
-		out, err = AllowanceJS(a, at, true)
+		name, err := destinationName(ctx, tx, org.ID, a.CanonicalDestination)
+		if err != nil {
+			return err
+		}
+		out, err = AllowanceJS(a, name, at, true)
 		return err
 	})
 	if err != nil {
@@ -697,9 +705,17 @@ func ListAllowances(ctx context.Context, db query.DBTX, organizationID, projectI
 	if err != nil {
 		return nil, err
 	}
+	canonical := make([]string, len(rows))
+	for i, a := range rows {
+		canonical[i] = a.CanonicalDestination
+	}
+	names, err := destinationNames(ctx, db, organizationID, canonical)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]any, 0, len(rows))
 	for _, a := range rows {
-		o, err := AllowanceJS(a, now, detail)
+		o, err := AllowanceJS(a, names[a.CanonicalDestination], now, detail)
 		if err != nil {
 			return nil, err
 		}
@@ -726,7 +742,7 @@ func AllowanceState(a query.SyncImportAllowance, now int64) string {
 // access mode's identities (id, kind, name, and whether a Tailnet
 // Requirement conditions it) for a reader with detail, and counts only
 // otherwise; never the Requirements or the digest.
-func AllowanceJS(a query.SyncImportAllowance, now int64, detail bool) (jsvalue.Object, error) {
+func AllowanceJS(a query.SyncImportAllowance, name string, now int64, detail bool) (jsvalue.Object, error) {
 	var audience Audience
 	if err := json.Unmarshal([]byte(a.Audience), &audience); err != nil {
 		return nil, err
@@ -767,7 +783,7 @@ func AllowanceJS(a query.SyncImportAllowance, now int64, detail bool) (jsvalue.O
 		}
 		view = append(view, jsvalue.Member{Key: "identities", Value: list})
 	}
-	return jsvalue.Object{
+	return withName(jsvalue.Object{
 		{Key: "id", Value: a.ID}, {Key: "state", Value: AllowanceState(a, now)},
 		{Key: "connectionId", Value: a.ConnectionID}, {Key: "applicationUuid", Value: a.AppUuid},
 		{Key: "projectId", Value: a.ProjectID}, {Key: "environmentName", Value: a.EnvironmentName},
@@ -777,5 +793,5 @@ func AllowanceJS(a query.SyncImportAllowance, now int64, detail bool) (jsvalue.O
 		{Key: "consumedByMove", Value: nullable(a.ConsumedByMove)}, {Key: "consumedAt", Value: nullableTime(a.ConsumedAt)},
 		{Key: "revokedAt", Value: nullableTime(a.RevokedAt)}, {Key: "revokedBy", Value: nullable(a.RevokedBy)},
 		{Key: "audience", Value: view},
-	}, nil
+	}, "applicationName", name), nil
 }

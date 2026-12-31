@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -103,15 +104,16 @@ describe("the Settings danger zone", () => {
     fake.confirm.mockResolvedValue(true);
     await act(async () => root.root.findByType("form").props.onSubmit({ preventDefault: () => {} }));
     await settle();
-    const asked = fake.confirm.mock.calls[0]![0] as { typeToConfirm: string; consequences: { text: string }[] };
+    const asked = fake.confirm.mock.calls[0]![0] as { typeToConfirm: string; consequences: { text: string }[]; body: React.ReactNode };
     expect(asked.typeToConfirm).toBe("acme");
     const said = asked.consequences.map((c) => c.text).join("\n");
     expect(said).toContain("and another admin's approval");
-    // Every limit of Decision 10.
-    for (const limit of ["free pages and write-ahead log", "snapshots of its volume", "in memory", "in flight", "restoring one brings it back", "pushed to platforms", "Installation tokens already issued"]) {
-      expect(said, limit).toContain(limit);
+    // Every limit of Decision 10, under "What this doesn't erase".
+    const notReached = renderToStaticMarkup(asked.body).replace(/&#x27;/g, "'");
+    for (const limit of ["free pages and write-ahead log", "snapshots of its volume", "in memory", "in flight", "restoring one brings it back", "sent to other platforms", "Tokens already issued", "--deleted-org org_1"]) {
+      expect(notReached, limit).toContain(limit);
     }
-    expect(said).not.toContain("PostgreSQL");
+    expect(notReached).not.toContain("PostgreSQL");
     expect(fake.api.scheduleOrganizationDeletion).toHaveBeenCalledWith("acme", { afterDays: 3 });
     expect(fake.toasts).toEqual(["Deletion scheduled"]);
   });
@@ -283,7 +285,7 @@ describe("the frozen banner", () => {
     await mount(<DeletionBanner org="acme" />);
     const banner = text(all("org-deletion-banner")[0]!);
     expect(banner).toContain("This organization is being deleted");
-    expect(banner).toContain("changes are refused; reads still work");
+    expect(banner).toContain("nobody can change anything. Reading still works");
     expect(all("org-deletion-review")[0]!.props.href).toBe("/o/acme/settings#settings-danger");
   });
 });

@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import type { Organization } from "@varlatch/protocol";
 import { useSession } from "../lib/session";
+import { PHONE, useMedia } from "../lib/useMedia";
 import { useMembershipWatcher } from "../lib/membership";
 import { useRoleView } from "./roleView";
 import { ViewApiContext, ViewScopeContext } from "../lib/orgView";
@@ -43,6 +44,7 @@ import { TAILNET_ONLY_GUIDANCE, isTailnetDenial } from "../lib/tailnet";
 import { NewerReleaseDot, RELEASE_TAB_PATH, UpdateAvailableLink, useAdminRelease } from "../features/installation/releaseNotice";
 import { DeletionBanner } from "../features/settings/OrganizationDeletion";
 import { RenewalBanner } from "../features/renewal/RenewalRequests";
+import { inMenu, useAccessView } from "../features/access/shared";
 import { FreezeGate } from "../features/security-controls/IncidentFreeze";
 import { isNotFound } from "./notFound";
 
@@ -79,18 +81,6 @@ const NAV = [
 ] as const;
 
 const NARROW = "(max-width: 1023px)";
-const PHONE = "(max-width: 639px)";
-
-function useMedia(query: string): boolean {
-  const [narrow, setNarrow] = useState(() => matchMedia(query).matches);
-  useEffect(() => {
-    const mq = matchMedia(query);
-    const on = () => setNarrow(mq.matches);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, [query]);
-  return narrow;
-}
 
 export function Shell() {
   useMembershipWatcher();
@@ -104,6 +94,8 @@ export function Shell() {
   const navigate = useNavigate();
   const location = useLocation();
   const notFound = isNotFound(useMatches());
+  const sees = useAccessView(org);
+  const nav = NAV.filter((n) => inMenu(n.to, sees));
   const narrow = useMedia(NARROW);
   // A phone has no room for the sidebar: a bar on top opens it over the page.
   const phone = useMedia(PHONE);
@@ -130,7 +122,7 @@ export function Shell() {
   useHotkeys(
     {
       "?": () => setShortcutsOpen(true),
-      ...Object.fromEntries(NAV.map((n) => [`g ${n.key}`, () => org && navigate(`/o/${org}/${n.to}`)])),
+      ...Object.fromEntries(nav.map((n) => [`g ${n.key}`, () => org && navigate(`/o/${org}/${n.to}`)])),
       "g m": () => navigate("/account"),
     },
     true,
@@ -247,7 +239,7 @@ export function Shell() {
 
         <nav className={cn("flex-1 space-y-0.5 overflow-y-auto pt-4", collapsed ? "px-2" : "px-3")} aria-label="Main">
           {org &&
-            NAV.map(({ to, label, icon: Icon }) => (
+            nav.map(({ to, label, icon: Icon }) => (
               <NavLink
                 key={to}
                 to={`/o/${org}/${to}`}
@@ -401,7 +393,7 @@ function OrgSwitcher({ org, collapsed }: { org: string | undefined; collapsed: b
           ...(admin
             ? [
                 {
-                  label: "Installation settings",
+                  label: "Server",
                   icon: <Server size={15} />,
                   hint: newerRelease ? <NewerReleaseDot /> : undefined,
                   onSelect: () => navigate(newerRelease ? RELEASE_TAB_PATH : "/installation/settings"),

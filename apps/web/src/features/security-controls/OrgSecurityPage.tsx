@@ -1,33 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import React, { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import React from "react";
+import { useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Archive, ArrowUpRight, Ban, BookOpen, Fingerprint, KeyRound, ListChecks, RefreshCw, ShieldCheck, ShieldOff, TriangleAlert, Wifi } from "lucide-react";
-import type { OrganizationPermissions, SecurityControl } from "@varlatch/sdk";
+import { ArrowUpRight, RefreshCw, ShieldOff, TriangleAlert } from "lucide-react";
+import type { OrganizationPermissions } from "@varlatch/sdk";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
-import { Badge, Button, Callout, EmptyState, SectionCard, Skeleton, cn } from "../../components/ui";
+import { Button, Callout, EmptyState, Fold, SectionCard, Skeleton } from "../../components/ui";
 import { PageHeader } from "../../components/PageHeader";
 import { errorMessage } from "../../shell/Shell";
 import { useCapability, useOrgName } from "../projects/hooks";
-import { CONTROL_TEXT, SecurityControlsCard, controlReportKey, securityControlsKey } from "./SecurityControlsCard";
-import { ApprovalKeysCard, approvalKeysKey } from "./ApprovalKeysCard";
-import { CredentialsCard, credentialReviewKey } from "./CredentialsCard";
-import { RefusedDestinationsCard } from "./RefusedDestinationsCard";
+import { SecurityControlsCard, controlReportKey, protectionsSentence, securityControlsKey } from "./SecurityControlsCard";
+import { ApprovalKeysCard, approvalKeysKey, approvalKeysTitle } from "./ApprovalKeysCard";
+import { CredentialsCard, credentialReviewKey, credentialsTitle } from "./CredentialsCard";
+import { RefusedDestinationsCard, refusedTitle } from "./RefusedDestinationsCard";
 import { myPermissionsKey, orgProjectPermissionsKey, refusedDestinationsKey } from "./keys";
-import { CHECKLIST, SECURITY_PAGE_DOCS } from "./checklist";
-import { IncidentFreezeCard } from "./IncidentFreeze";
+import { CHECKLIST } from "./checklist";
+import { Group, LookRow } from "./Group";
+import { IncidentFreezeCard, useIncidentFreeze } from "./IncidentFreeze";
 import { AuditExportCard, auditExportKey } from "./AuditExportCard";
 
 /**
- * The Organization's Security page (ADR-0054 Decision 11), next to
- * Settings: the controls with what each counts and would change, their
- * counts, the admins' approval keys, the credential review with expiry
- * warnings, the destinations this installation's outbound policy refuses
- * (ADR-0057 Decision 8), the audit export (ADR-0056 Decision 11), the
- * Tailnet Requirements, and a short checklist. It is where an
- * admin decides which controls to turn on. (The account's own passkeys live
- * on /account/security.)
+ * The Organization's Security page (ADR-0054 Decision 11): the protections
+ * with a choice each, what is worth a look (admins who cannot approve, the
+ * credential review, blocked addresses (ADR-0057 Decision 8), the audit
+ * export (ADR-0056 Decision 11), network rules), and the freeze for an
+ * emergency. (The account's own passkeys live on /account/security.)
  *
  * Every member reads the controls (organization.read). The other parts
  * need what their endpoints need: the counts, the approval keys and the
@@ -39,33 +37,13 @@ import { AuditExportCard, auditExportKey } from "./AuditExportCard";
  * that lookup fails, the page says so instead of guessing.
  */
 
-/** The permission each section needs; null for every member. */
-const NEEDS = {
-  controls: null,
-  "approval-keys": "organization.manage",
-  credentials: "identity.manage",
-  "refused-destinations": "organization.manage",
-  "audit-export": "organization.manage",
-  requirements: "policy.read",
-  checklist: null,
-} as const;
-
-const SECTIONS = [
-  { id: "controls", label: "Controls", icon: ShieldCheck },
-  { id: "approval-keys", label: "Approval keys", icon: Fingerprint },
-  { id: "credentials", label: "Machine credentials", icon: KeyRound },
-  { id: "refused-destinations", label: "Refused destinations", icon: Ban },
-  { id: "audit-export", label: "Audit export", icon: Archive },
-  { id: "requirements", label: "Tailnet Requirements", icon: Wifi },
-  { id: "checklist", label: "Checklist", icon: ListChecks },
-] as const;
-
 export { myPermissionsKey };
 
 export function OrgSecurityPage() {
   const { org } = useParams() as { org: string };
   const { api } = useSession();
-  const orgName = useOrgName(org);
+  const orgName = useOrgName(org) ?? org;
+  const navigate = useNavigate();
   const supported = useCapability("security.controls");
   const hasReport = useCapability("security.report");
   const hasKeys = useCapability("security.approval-keys");
@@ -105,43 +83,23 @@ export function OrgSecurityPage() {
 
   // The whole page waits for the controls and the caller's permissions, so sections never pop in.
   const settled = !controls.isLoading && !permissions.isLoading;
-  const allowed: Record<(typeof SECTIONS)[number]["id"], boolean> = {
-    controls: true,
-    "approval-keys": canManage && hasKeys,
-    credentials: canReview && hasReview,
-    "refused-destinations": canManage && hasRefused,
-    "audit-export": canManage && hasAuditExport,
-    requirements: canPolicy,
-    checklist: true,
-  };
-  const sections = SECTIONS.filter((s) => allowed[s.id]);
+  const items = controls.data?.items ?? [];
   // What the caller's access leaves out, said once instead of as errors.
-  const hidden: string[] = [];
-  if (!canManage && hasReport) hidden.push("what each control counted (needs organization.manage)");
-  if (!canManage && hasKeys) hidden.push(`the admins' approval keys (needs ${NEEDS["approval-keys"]})`);
-  if (!canReview && hasReview) hidden.push(`machine credentials to review (needs ${NEEDS.credentials})`);
-  if (!canManage && hasRefused) hidden.push(`destinations this installation refuses (needs ${NEEDS["refused-destinations"]})`);
-  if (!canPolicy) hidden.push(`Tailnet Requirements (needs ${NEEDS.requirements})`);
-  const [active, setActive] = useState<string>("controls");
-  useEffect(() => {
-    if (typeof IntersectionObserver === "undefined") return;
-    const els = sections.map((s) => document.getElementById(`security-${s.id}`)).filter(Boolean) as HTMLElement[];
-    const io = new IntersectionObserver(
-      (entries) => {
-        const top = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
-        if (top) setActive(top.target.id.replace("security-", ""));
-      },
-      { rootMargin: "-20% 0px -60% 0px" },
-    );
-    els.forEach((el) => io.observe(el));
-    return () => io.disconnect();
-  }, [settled, sections.length, keys.data, review.data, refused.data, auditExport.data, requirements.data]);
+  const hidden = [
+    !canManage && hasReport && "what each protection counted",
+    !canManage && hasKeys && "which admins can approve",
+    !canReview && hasReview && "machine tokens to look at",
+    !canManage && hasRefused && "blocked addresses",
+    !canManage && hasAuditExport && "the copy of the audit log",
+    !canPolicy && "network rules",
+  ].filter((h): h is string => Boolean(h));
+  const frozen = Boolean(useIncidentFreeze(org).data?.freeze);
 
   const header = (
     <PageHeader
       breadcrumbs={[{ label: orgName, to: `/o/${org}/projects` }, { label: "Security" }]}
       title="Security"
-      subtitle="Optional protections for this organization, and what to check. Every control is off unless an admin turns it on."
+      subtitle={`Extra protection for ${orgName}.${items.length > 0 && !controls.error ? ` ${protectionsSentence(items)}` : ""}`}
     />
   );
 
@@ -149,10 +107,10 @@ export function OrgSecurityPage() {
     return (
       <>
         {header}
-        <SectionCard title="Security controls" data-testid="security-unsupported">
+        <SectionCard title="Protections" data-testid="security-unsupported">
           <EmptyState
             icon={<ShieldOff size={20} />}
-            title="This server has no security controls yet"
+            title="This server has no protections to choose yet"
             description="They arrive with a newer Varlatch release. Whoever runs this server can upgrade it."
           />
         </SectionCard>
@@ -163,59 +121,34 @@ export function OrgSecurityPage() {
   return (
     <>
       {header}
-      <div className="grid gap-8 lg:grid-cols-[200px_1fr]">
-        <nav className="hidden lg:block" aria-label="Security sections">
-          <ul className="sticky top-6 space-y-0.5">
-            {sections.map(({ id, label, icon: Icon }) => (
-              <li key={id}>
-                <a
-                  href={`#security-${id}`}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    document.getElementById(`security-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-                    setActive(id);
-                  }}
-                  className={cn(
-                    "relative flex h-9 items-center gap-2.5 rounded-lg px-3 text-[14px] font-medium transition-colors",
-                    active === id ? "bg-accent-dim text-fg" : "text-muted hover:bg-hover hover:text-fg",
-                  )}
-                >
-                  {active === id && <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-r bg-accent" aria-hidden="true" />}
-                  <Icon size={16} className={active === id ? "text-accent" : undefined} />
-                  {label}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </nav>
-        <div className="min-w-0 space-y-6" data-testid="security-page" data-manage={canManage ? "true" : "false"}>
-          {!settled ? (
-            <PageSkeleton />
-          ) : permissions.error ? (
-            <Callout
-              tone="danger"
-              icon={<TriangleAlert size={16} />}
-              role="alert"
-              data-testid="security-permissions-error"
-              title="Could not find out what you may see here"
-              actions={
-                <Button size="sm" icon={<RefreshCw size={13} />} loading={permissions.isFetching} onClick={() => void permissions.refetch()} data-testid="security-permissions-retry">
-                  Retry
-                </Button>
-              }
-            >
-              {errorMessage(permissions.error)} Nothing is shown until this works, so that no part looks missing when it is not.
-            </Callout>
-          ) : controls.error ? (
-            <SectionCard title="Controls" data-testid="security-controls-error">
-              <p className="px-5 py-4 text-[13px] text-deny" role="alert">
-                {errorMessage(controls.error)}
-              </p>
-            </SectionCard>
-          ) : (
-            <>
-              <IncidentFreezeCard org={org} admin={canManage} />
-              <Overview items={controls.data?.items ?? []} />
+      <div className="max-w-4xl space-y-8" data-testid="security-page" data-manage={canManage ? "true" : "false"}>
+        {!settled ? (
+          <PageSkeleton />
+        ) : permissions.error ? (
+          <Callout
+            tone="danger"
+            icon={<TriangleAlert size={16} />}
+            role="alert"
+            data-testid="security-permissions-error"
+            title="Could not find out what you may see here"
+            actions={
+              <Button size="sm" icon={<RefreshCw size={13} />} loading={permissions.isFetching} onClick={() => void permissions.refetch()} data-testid="security-permissions-retry">
+                Try again
+              </Button>
+            }
+          >
+            {errorMessage(permissions.error)} Nothing is shown until this works, so that no part looks missing when it is not.
+          </Callout>
+        ) : (
+          <>
+            {frozen && <IncidentFreezeCard org={org} orgName={orgName} admin={canManage} />}
+            {controls.error ? (
+              <Group title="Protections" data-testid="security-controls-error">
+                <p className="px-5 py-4 text-[13px] text-deny" role="alert">
+                  {errorMessage(controls.error)}
+                </p>
+              </Group>
+            ) : (
               <SecurityControlsCard
                 org={org}
                 admin={canManage}
@@ -233,191 +166,163 @@ export function OrgSecurityPage() {
                     : null
                 }
               />
-              <Part query={keys} enabled={allowed["approval-keys"]} title="Approval keys" id="approval-keys">
-                {(data) => <ApprovalKeysCard keys={data} />}
-              </Part>
-              <Part query={review} enabled={allowed.credentials} title="Machine credentials" id="credentials">
-                {(data) => <CredentialsCard org={org} review={data} />}
-              </Part>
-              <Part query={refused} enabled={allowed["refused-destinations"]} title="Refused destinations" id="refused-destinations">
-                {(data) => <RefusedDestinationsCard refused={data} />}
-              </Part>
-              <Part query={auditExport} enabled={allowed["audit-export"]} title="Audit export" id="audit-export">
-                {(data) => <AuditExportCard org={org} status={data} />}
-              </Part>
-              <Part query={requirements} enabled={allowed.requirements} title="Tailnet Requirements" id="requirements">
-                {(data) => (
-                  <RequirementsCard
+            )}
+            {(canManage || canReview || canPolicy) && (
+              <Group id="security-look" title="Worth a look" data-testid="security-look">
+                <Part query={keys} enabled={canManage && hasKeys} what="which admins can approve" id="approval-keys">
+                  {(data) => (
+                    <LookRow
+                      id="approval-keys"
+                      state={data.summary.withoutTrustedKey > 0 ? "look" : "fine"}
+                      title={approvalKeysTitle(data)}
+                      line={data.summary.withoutTrustedKey > 0 ? "Turning a protection off, and lifting a freeze, need a passkey that is confirmed." : undefined}
+                    >
+                      <ApprovalKeysCard keys={data} />
+                    </LookRow>
+                  )}
+                </Part>
+                <Part query={review} enabled={canReview && hasReview} what="machine tokens" id="credentials">
+                  {(data) => {
+                    const title = credentialsTitle(data);
+                    return title ? (
+                      <LookRow id="credentials" state="look" title={title} action="Review">
+                        <CredentialsCard org={org} review={data} />
+                      </LookRow>
+                    ) : (
+                      <LookRow
+                        id="credentials"
+                        state="fine"
+                        title={data.summary.reviewed === 0 ? "No machine has a token" : `Every machine token was used in the last ${data.idleDays} days and has an end date`}
+                      />
+                    );
+                  }}
+                </Part>
+                <Part query={refused} enabled={canManage && hasRefused} what="blocked addresses" id="refused-destinations">
+                  {(data) => {
+                    const { title, fine } = refusedTitle(data);
+                    return (
+                      <LookRow id="refused-destinations" state={fine ? "fine" : "look"} title={title} line={fine ? undefined : "What goes there waits. Whoever runs this server decides."}>
+                        {fine ? undefined : <RefusedDestinationsCard refused={data} />}
+                      </LookRow>
+                    );
+                  }}
+                </Part>
+                {canManage && hasAuditExport && auditExport.data ? (
+                  // It has forms: a refresh that fails must not close one someone is filling in.
+                  <AuditExportCard
                     org={org}
-                    count={data.items.length}
-                    protection={controls.data?.items.find((c) => c.control === "requirement-protection")?.mode ?? "off"}
+                    status={auditExport.data}
+                    problem={auditExport.error ? <Failed query={auditExport} what="the copy of the audit log" id="audit-export" /> : null}
                   />
+                ) : (
+                  <Part query={auditExport} enabled={canManage && hasAuditExport} what="the copy of the audit log" id="audit-export">
+                    {() => null}
+                  </Part>
                 )}
-              </Part>
-              {hidden.length > 0 && (
-                <p className="rounded-xl border border-bd bg-raised px-5 py-4 text-[13px] text-muted" data-testid="security-member-note">
-                  An admin of this organization manages its security. Not shown, because your access does not include it:{" "}
-                  {hidden.join("; ")}.
-                </p>
-              )}
-              <ChecklistCard />
-            </>
-          )}
-        </div>
+                <Part query={requirements} enabled={canPolicy} what="network rules" id="requirements">
+                  {(data) => (
+                    <LookRow
+                      id="requirements"
+                      state="none"
+                      title={
+                        data.items.length === 0
+                          ? "Values can be read from any network"
+                          : `${data.items.length === 1 ? "One network rule limits" : `${data.items.length} network rules limit`} where values can be read`
+                      }
+                      action={data.items.length === 0 ? "Add a rule" : "Open"}
+                      onAction={() => navigate(`/o/${org}/access?tab=advanced`)}
+                    />
+                  )}
+                </Part>
+              </Group>
+            )}
+            {hidden.length > 0 && (
+              <p className="text-[13px] text-muted" data-testid="security-member-note">
+                An admin looks after this. Not shown, because your access does not include it: {hidden.join(", ")}.
+              </p>
+            )}
+            {!frozen && <IncidentFreezeCard org={org} orgName={orgName} admin={canManage} />}
+            <ReadMore />
+          </>
+        )}
       </div>
     </>
   );
 }
 
-/** One line on top: which controls are on, if any. */
-function Overview({ items }: { items: SecurityControl[] }) {
-  const on = items.filter((c) => c.mode !== "off");
-  return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-bd bg-raised px-5 py-3.5 text-[13px]" data-testid="security-overview">
-      {on.length === 0 ? (
-        <>
-          <ShieldOff size={16} className="text-muted" aria-hidden="true" />
-          <span>Every control is off, as it is by default. Nothing is counted, refused or changed.</span>
-        </>
-      ) : (
-        <>
-          <ShieldCheck size={16} className="text-accent" aria-hidden="true" />
-          <span>Turned on:</span>
-          {on.map((c) => (
-            <Badge key={c.control} tone="accent">
-              {CONTROL_TEXT[c.control].label}: {c.mode}
-            </Badge>
-          ))}
-        </>
-      )}
-    </div>
-  );
-}
-
 /**
- * An admin section: hidden when the server cannot give it or the person
- * may not read it (a refusal), a skeleton while it loads, an error in place
- * otherwise.
+ * One row's data: nothing when the server cannot give it or refuses it to
+ * this person, a placeholder while it loads, and what could not be checked.
+ * A refresh that fails says so too: an old "fine" is no answer.
  */
 function Part<T>({
   query,
   enabled,
-  title,
+  what,
   id,
   children,
 }: {
-  query: { data: T | undefined; error: unknown; isLoading: boolean };
+  query: { data: T | undefined; error: unknown; isLoading: boolean; isFetching: boolean; refetch: () => unknown };
   enabled: boolean;
-  title: string;
+  what: string;
   id: string;
   children: (data: T) => React.ReactNode;
 }) {
   if (!enabled) return null;
+  if (query.error) return <Failed query={query} what={what} id={id} />;
   if (query.data !== undefined) return <>{children(query.data)}</>;
-  if (query.error) {
-    const status = (query.error as { status?: number }).status;
-    if (status === 403 || status === 404) return null;
-    return (
-      <SectionCard id={`security-${id}`} title={title} className="scroll-mt-6">
-        <p className="px-5 py-4 text-[13px] text-deny" role="alert" data-testid={`security-${id}-error`}>
-          {errorMessage(query.error)}
-        </p>
-      </SectionCard>
-    );
-  }
-  return <CardSkeleton title={title} id={id} />;
-}
-
-function RequirementsCard({ org, count, protection }: { org: string; count: number; protection: SecurityControl["mode"] }) {
-  const editor = `/o/${org}/access?tab=advanced`;
   return (
-    <SectionCard
-      id="security-requirements"
-      title="Tailnet Requirements"
-      description="Requirements narrow where values can be read: only from devices on your tailnet that match. They never grant access."
-      className="scroll-mt-6"
-      data-testid="security-requirements"
-      actions={
-        <Link to={editor} className="inline-flex h-7 items-center rounded-md border border-bd px-2.5 text-xs font-medium text-fg hover:bg-hover" data-testid="security-requirements-link">
-          Access, Advanced
-        </Link>
-      }
-    >
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-4 text-[13px]">
-        <span data-testid="security-requirements-count" data-count={count}>
-          {count === 0 ? "No Tailnet Requirements yet." : `${count} Tailnet Requirement${count === 1 ? "" : "s"}.`}
-        </span>
-        <span className="flex items-center gap-2 text-muted">
-          Requirement protection
-          <Badge tone={protection === "off" ? "neutral" : "accent"}>{protection}</Badge>
-        </span>
-      </div>
-      <p className="border-t border-bd px-5 py-2.5 text-xs text-muted">
-        {count === 0
-          ? "Reading values is governed by grants alone. Add one in Access, Advanced, for example so that production values are only read from devices tagged tag:prod."
-          : protection === "enforce"
-            ? "Requirement protection is enforced: editing or removing one needs the approval of the person asking, with a trusted passkey."
-            : "Requirement protection counts each edit or revocation without an approval; with enforce, changing one would need an approval with a trusted passkey."}
-      </p>
-    </SectionCard>
+    <div className="border-b border-bd px-5 py-4 last:border-b-0" data-testid={`security-${id}-loading`}>
+      <Skeleton className="h-4 w-1/2" />
+    </div>
   );
 }
 
-function ChecklistCard() {
+function Failed({ query, what, id }: { query: { error: unknown; isFetching: boolean; refetch: () => unknown }; what: string; id: string }) {
+  const status = (query.error as { status?: number }).status;
+  if (status === 403 || status === 404) return null;
   return (
-    <SectionCard
-      id="security-checklist"
-      title="Checklist"
-      description="A few things worth doing, whatever the controls say. Each links to its page in the docs."
-      className="scroll-mt-6"
-      data-testid="security-checklist"
-      actions={
-        <a
-          href={SECURITY_PAGE_DOCS}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex h-7 items-center gap-1 rounded-md border border-bd px-2.5 text-xs font-medium text-fg hover:bg-hover"
-        >
-          <BookOpen size={13} aria-hidden="true" />
-          About this page
-        </a>
+    <LookRow
+      id={id}
+      state="look"
+      title={`Could not check ${what}`}
+      line={
+        <span role="alert" data-testid={`security-${id}-error`}>
+          {errorMessage(query.error)}
+        </span>
       }
-    >
-      <ul>
+      action={query.isFetching ? "Trying…" : "Try again"}
+      onAction={() => void query.refetch()}
+    />
+  );
+}
+
+function ReadMore() {
+  return (
+    <Fold title="More you can do" data-testid="security-checklist">
+      <ul className="space-y-3">
         {CHECKLIST.map((item) => (
-          <li key={item.id} className="border-b border-bd last:border-b-0" data-testid={`security-checklist-${item.id}`}>
-            <a href={item.url} target="_blank" rel="noreferrer" className="group flex items-start justify-between gap-4 px-5 py-3 hover:bg-hover">
-              <span className="min-w-0">
-                <span className="block text-[14px] font-medium group-hover:text-accent">{item.title}</span>
-                <span className="block text-[13px] text-muted">{item.why}</span>
+          <li key={item.id} data-testid={`security-checklist-${item.id}`}>
+            <a href={item.url} target="_blank" rel="noreferrer" className="group block">
+              <span className="block text-[14px] font-medium group-hover:text-accent">
+                {item.title} <ArrowUpRight size={13} className="inline text-muted" aria-hidden="true" />
               </span>
-              <ArrowUpRight size={14} className="mt-1 shrink-0 text-muted group-hover:text-accent" aria-hidden="true" />
+              <span className="block text-[13px] text-muted">{item.why}</span>
             </a>
           </li>
         ))}
       </ul>
-    </SectionCard>
-  );
-}
-
-function CardSkeleton({ title, id }: { title: string; id?: string }) {
-  return (
-    <SectionCard id={id ? `security-${id}` : undefined} title={title} className="scroll-mt-6" data-testid={id ? `security-${id}-loading` : undefined}>
-      <div className="space-y-2.5 px-5 py-4">
-        <Skeleton className="h-4 w-2/3" />
-        <Skeleton className="h-4 w-1/2" />
-        <Skeleton className="h-4 w-3/5" />
-      </div>
-    </SectionCard>
+    </Fold>
   );
 }
 
 function PageSkeleton() {
   return (
-    <div className="space-y-6" data-testid="security-loading">
-      <Skeleton className="h-12 w-full rounded-xl" />
-      <CardSkeleton title="Controls" />
-      <CardSkeleton title="Approval keys" />
+    <div className="space-y-3 rounded-xl border border-bd bg-raised px-5 py-4" data-testid="security-loading">
+      <Skeleton className="h-5 w-2/3" />
+      <Skeleton className="h-5 w-1/2" />
+      <Skeleton className="h-5 w-3/5" />
+      <Skeleton className="h-5 w-1/2" />
     </div>
   );
 }

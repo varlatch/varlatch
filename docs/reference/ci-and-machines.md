@@ -1,8 +1,10 @@
 # CI and other machines
 
-Machines never use a person's passkey. Create a machine identity in the
-dashboard, under Access, then Machines, and grant it the environments it
-needs: like a person, it starts with no access.
+Machines never use a person's passkey. Create a machine in the dashboard,
+under Access, then Machines. The form asks what it is, what it may read and
+when its token stops working (90 days, unless you choose otherwise). A
+machine starts with no access: it reads only what you give it. **End access**
+retires it: its tokens stop working for good.
 
 ## CI that issues OIDC tokens
 

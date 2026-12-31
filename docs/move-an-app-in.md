@@ -110,15 +110,15 @@ Coolify, with its reason:
 | --- | --- |
 | Invalid name | Not a name Varlatch can hold as an item. |
 | Set by Coolify | A `SERVICE_` or `COOLIFY_` name. |
-| Empty | Empty in Coolify: there is nothing to take over. |
-| Null | Coolify holds no value for it. |
-| Withheld from the token | Coolify did not show its value to the connection's token: see [Before you start](#before-you-start). |
+| Empty | Empty in Coolify: there is nothing to move. |
+| No value | Coolify holds no value for it. |
+| Hidden from Varlatch | Coolify did not show its value to the connection's token: see [Before you start](#before-you-start). |
 | Locked | Locked in Coolify (shown once), so its value cannot be read back. |
-| Non-sensitive in the contract | The contract marks it non-sensitive; a move takes over Secrets only. |
-| Another form | Stored in a form the integration would rewrite (for example literal without multiline), or neither build-time nor runtime. |
-| Value rule | Its value breaks a rule of the Coolify integration, so the integration could not write it as it is. |
-| Invalid value | Not text Varlatch can store (not UTF-8, or too long). |
-| Would not round-trip | Written back from Varlatch, it would not be exactly the same value. |
+| Not a secret in the contract | The contract marks it non-sensitive; a move takes over Secrets only. |
+| Stored in a special form | Stored in a form the integration would rewrite (for example literal without multiline), or neither build-time nor runtime. |
+| Cannot be written back | Its value breaks a rule of the Coolify integration, so the integration could not write it as it is. |
+| Not text | Not text Varlatch can store (not UTF-8, or too long). |
+| Would not stay the same | Written back from Varlatch, it would not be exactly the same value. |
 | Over the resolve limit | More than 100 default-form names; this one is over the limit. |
 | Over the item limit | More than 500 variables; this one is over the limit. |
 
@@ -130,8 +130,8 @@ first. So does an answer from Coolify that cannot be read exactly.
 
 As an organization admin:
 
-1. Open the project, then its **Integrations** tab. Under **Move an app
-   in**, press **Move an app in…**.
+1. Open the project, then its **Integrations** tab. Under **Already
+   running an app on Coolify?**, press **Move an app in…**.
 2. Pick the **Coolify connection** and the **Application** (from the
    list the connection's token can see, or paste its UUID from the
    application's address in Coolify).
@@ -141,20 +141,20 @@ As an organization admin:
    project's grants.
 4. Press **Plan the move**.
 
-As a member, find the open allowance under **Import allowances** on the
+As a member, find the open allowance under **Who may move an app in** on the
 same tab and press **Plan this move**. Everything else comes from the
 allowance. Planning does not use the allowance up.
 
 Varlatch reads the application once, with GET requests only, and opens
-the plan on its own page. It shows what Coolify gave, for example "22
-adoptable, 1 empty, 2 locked (shown once), 8 withheld from this token",
-then the variables it can take over (with each one's exposure, and
-whether Coolify resolves it) and the ones it leaves, grouped by reason.
+the plan on its own page. It says what will happen, for example "22
+settings move in, 11 stay in Coolify", then lists the variables that move
+in (with each one's exposure, and whether Coolify resolves it) and the
+ones that stay, grouped by reason.
 It never shows a value. Nothing else is created, and Coolify is
 unchanged.
 
 If no variable qualifies, no plan is kept and the dialog says "Nothing in
-this application can be moved in". When most variables show as withheld,
+this application can be moved in". When Coolify hides most values from Varlatch,
 give the token Read sensitive in Coolify, replace the connection's
 credential, and plan again. If Coolify cannot be read, the dialog says
 which request stopped and why: the token rejected or missing a
@@ -170,20 +170,21 @@ left, and cannot hand the move over.
 
 ## Review and hand over
 
-Only the person who planned a move can hand it over. Under **Review and
-hand over**, the plan's page shows:
+Only the person who planned a move can hand it over. Below the plan, its
+page shows:
 
-- the names Coolify resolves, and those Coolify gives at runtime only or
-  at build time only;
-- **Who could reach the moved Secrets**. For a member's move, this is the
+- **After the move**: what the integration will do
+  ([below](#after-the-handover));
+- **Who can reach these values here**. For a member's move, this is the
   audience the admin approved with the allowance. For an admin's move,
   the approval lists them, by name and access mode, as the project's
   grants stand when you hand the move over: who could see them, who
   could use them in runs or through a broker, and who could manage their
   integration;
-- **What the integration may do afterwards** ([below](#after-the-handover)).
+- **How Coolify uses them** (folded): the names Coolify resolves, and
+  those Coolify gives at runtime only or at build time only.
 
-Press **Approve and hand over**. The approval names the Secrets moved in,
+Press **Move it in**. The approval names the Secrets moved in,
 the integration the move leaves pushing to the application, and who could
 see, use or manage them. You see it before your passkey is asked for,
 and can still cancel. It also covers the organization's security control
@@ -203,8 +204,8 @@ is not used and stays valid until it expires, so you can try again once
 the cause is fixed. Examples: the organization is frozen, a permission
 was taken away, the allowance was revoked, expired or used, more people
 could reach the values than the admin approved, Coolify could not be
-read, or an environment with the move's name now exists (then discard
-the move and plan again with another name).
+read, or an environment with the move's name now exists (then throw the
+plan away and plan again with another name).
 
 **No longer valid.** Something the approval covers changed since the plan
 or the approval, and Varlatch found it during or after the read. Nothing
@@ -225,7 +226,7 @@ API answers `MOVE_CHANGED` with `details.reason`:
 | The project's contract changed. | `contract-changed` | The active contract revision changed, so which names count as Secrets may differ. |
 | The application's variables in Coolify changed. | `rows-changed` | What the move takes over: a moved variable's value, settings or comment, the variable deleted and created again, or which production variables qualify. An edit to a variable the move leaves, that still leaves it, or to a preview-deployment variable that stays one, changes nothing; turning a preview variable into a qualifying production variable closes the move. |
 
-**Handed over.** In one write, Varlatch:
+**Moved in.** In one write, Varlatch:
 
 1. creates the new root environment with the move's name and tier;
 2. writes each variable it took over into it as a Secret;
@@ -344,7 +345,7 @@ Nothing is sent to Coolify.
 ## Discard a move
 
 A move that was not handed over (planned, or no longer valid) can be
-discarded with **Discard…**. Its staged values are dropped and it can no
+discarded with **Throw this plan away…**. Its staged values are dropped and it can no
 longer be handed over. No environment was created, and Coolify is not
 changed. It needs the permissions its plan needed; a move planned through
 an allowance is discarded by the member who planned it, or by an
@@ -369,7 +370,7 @@ only one that nobody used or revoked is recorded, as
 The sweep never touches what a handover created. After 30 days the
 environment, its Secrets and the integration stay, and the move can no
 longer be undone. To stop the sync then, revoke the integration
-(**Revoke integration** on its card); Coolify keeps its variables. Delete
+(**Stop sending** on its card); Coolify keeps its variables. Delete
 the environment only if you mean to delete it and everything in it:
 ordinary removal still refuses while a derived environment exists or the
 active contract names this environment, but it makes none of the move's
@@ -378,7 +379,7 @@ capabilities and forgets the tokens of its OAuth connections.
 
 A project's moves are listed on its Integrations tab, under **Moves**,
 newest first, with their state: Planned, Moved in, No longer valid,
-Undone or Discarded. An admin sees the moves of the tiers they may plan
+Undone or Thrown away. An admin sees the moves of the tiers they may plan
 on; a member the moves they planned through an allowance.
 
 ## Let a member move an app in
@@ -388,9 +389,9 @@ A Coolify connection reaches every application of its Coolify team. So
 admin approves each move with an **import allowance**, one application
 into one new environment, once.
 
-**Create one.** On the project's Integrations tab press **Allow a
-member…**, or on the **Connections** page open a Coolify connection's
-import allowances and press **Allow a member to move an app in…**. Pick
+**Create one.** On the project's Integrations tab press **Let
+someone else do this…**, or on the **Connections** page press **View** at the
+foot of a Coolify connection's card, then **Let someone else move an app in…**. Pick
 the connection, the application, and the new environment's name and tier
 (the tier is the admin's choice, not the member's), then **Approve and
 create**. Only an organization admin can create one, whatever another
@@ -408,14 +409,14 @@ security control set to a looser mode), the move is refused and needs a
 new allowance. A narrower list is accepted.
 
 **Use it.** A member who holds "Move apps in" on the project sees the
-project's allowances under **Import allowances**, with counts of who could
+project's allowances under **Who may move an app in**, with counts of who could
 reach the values, and presses **Plan this move** on an open one. Planning
 does not use it up; the handover does. An allowance moves one application
 once.
 
 **Expiry and revoking.** An allowance expires 30 days after it is created
 and is never extended: create a new one, which shows and binds the
-audience as it is then. An admin revokes an unused one with **Revoke**
+audience as it is then. An admin revokes an unused one with **Take back**
 (it needs `config.sync.manage` on the organization, asks for no approval,
 and works while the organization is frozen). A move planned with it can
 no longer be handed over; the member can discard it.

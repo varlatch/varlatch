@@ -127,18 +127,18 @@ function AllowanceRow({
     mutationFn: () => api.revokeImportAllowance(org, project?.slug ?? a.projectId, a.id),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: moveKeys.all(org) });
-      toast.success("Import allowance revoked", { description: `${project?.slug ?? "the project"} / ${a.environmentName}` });
+      toast.success("Allowance taken back", { description: `${project?.slug ?? "the project"} / ${a.environmentName}` });
     },
     onError: (err) => {
       void qc.invalidateQueries({ queryKey: moveKeys.all(org) });
-      toast.error("Could not revoke the import allowance", { description: errorMessage(err) });
+      toast.error("Could not take the allowance back", { description: errorMessage(err) });
     },
   });
   const askRevoke = async () => {
     const ok = await confirm({
-      title: "Revoke this import allowance?",
+      title: "Take this allowance back?",
       tone: "danger",
-      confirmLabel: "Revoke",
+      confirmLabel: "Take it back",
       description: "Nobody can plan this move with it any more. A move needs a new allowance afterwards.",
     });
     if (ok) revoke.mutate();
@@ -174,7 +174,7 @@ function AllowanceRow({
         )}
         {open && canRevoke && (
           <Button size="sm" variant="danger" icon={<Undo2 size={13} />} data-testid={`revoke-allowance-${a.id}`} loading={revoke.isPending} onClick={() => void askRevoke()}>
-            Revoke
+            Take back
           </Button>
         )}
       </div>

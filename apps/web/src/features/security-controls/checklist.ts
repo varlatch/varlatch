@@ -9,9 +9,6 @@
 
 export const DOCS = "https://docs.varlatch.com";
 
-/** The docs section about this page. */
-export const SECURITY_PAGE_DOCS = `${DOCS}/reference/security-controls/#the-security-page`;
-
 export interface ChecklistItem {
   id: string;
   title: string;
@@ -22,14 +19,14 @@ export interface ChecklistItem {
 export const CHECKLIST: readonly ChecklistItem[] = [
   {
     id: "report-mode",
-    title: "Try each control in report mode",
-    why: "Report refuses nothing; its counts show what enforce would stop before you decide.",
+    title: "Only count first",
+    why: "It stops nothing, and shows what a protection would stop before you turn it on.",
     url: `${DOCS}/reference/security-controls/`,
   },
   {
     id: "trusted-passkeys",
-    title: "Give every admin a trusted passkey",
-    why: "Only a trusted passkey can approve turning a control down or off.",
+    title: "Give every admin a passkey that can approve",
+    why: "Turning a protection off, or lifting a freeze, needs one.",
     url: `${DOCS}/getting-started/#your-passkeys`,
   },
   {
@@ -40,8 +37,8 @@ export const CHECKLIST: readonly ChecklistItem[] = [
   },
   {
     id: "backup-object-lock",
-    title: "Keep backups where the host cannot erase them",
-    why: "With Object Lock on the bucket, a compromised host cannot delete or overwrite archives.",
+    title: "Keep backups where the server can't erase them",
+    why: "With Object Lock on the bucket, someone who takes over the server can't delete or overwrite backups.",
     url: `${DOCS}/operations/backup/#scoping-destination-credentials-per-provider`,
   },
   {

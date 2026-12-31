@@ -16,18 +16,16 @@ import { usePendingRenewals } from "../renewal/RenewalRequests";
 export function AccountLayout() {
   const { api, identityId } = useSession();
   const { pathname } = useLocation();
-  const section = pathname.endsWith("/security") ? "Security" : pathname.endsWith("/sessions") ? "Sessions" : pathname.endsWith("/machines") ? "Your machines" : "Profile";
+  const section = pathname.endsWith("/security") ? "Security" : pathname.endsWith("/sessions") ? "Sessions" : pathname.endsWith("/machines") ? "My computers" : "Profile";
   const org = useCurrentOrg();
   const orgName = useOrgName(org);
   useMeRealtime(["credential"], [["me-credentials"]]);
   const waiting = usePendingRenewals().data?.items.length ?? 0;
   const profile = useQuery({ queryKey: ["me-profile"], queryFn: () => api.getMyProfile(), retry: false });
-  const creds = useQuery({ queryKey: ["me-credentials"], queryFn: () => api.listMyCredentials() });
   const identities = useIdentities(org);
   const me = identities.data?.items.find((i) => i.id === identityId);
   const name = profile.data?.name ?? me?.name ?? "Your account";
   const email = displayEmail(profile.data?.email);
-  const active = (creds.data?.items ?? []).filter((c) => !c.revokedAt && !c.remoteRenewal?.supersededAt && (!c.expiresAt || new Date(c.expiresAt).getTime() > Date.now())).length;
 
   return (
     <>
@@ -48,7 +46,7 @@ export function AccountLayout() {
                     </span>
                   </>
                 )}
-                {profile.isError && <Badge>machine identity</Badge>}
+                {profile.isError && <Badge>machine</Badge>}
               </span>
             </span>
           </span>
@@ -63,7 +61,7 @@ export function AccountLayout() {
                 ? [
                     {
                       key: "machines",
-                      label: "Your machines",
+                      label: "My computers",
                       to: "/account/machines",
                       ...(waiting > 0 ? { count: waiting } : {}),
                       "data-testid": "account-tab-machines",
@@ -74,7 +72,6 @@ export function AccountLayout() {
                 key: "sessions",
                 label: "Sessions",
                 to: "/account/sessions",
-                ...(creds.data ? { count: active } : {}),
                 "data-testid": "account-tab-sessions",
               },
             ]}

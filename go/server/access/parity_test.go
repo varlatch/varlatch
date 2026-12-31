@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -214,6 +215,29 @@ func TestTypeScriptFixture(t *testing.T) {
 	}, f)
 }
 
+// asRecorded leaves out of the caller's own permissions what they did not
+// tell yet when the fixture was recorded.
+func asRecorded(h http.Handler) http.Handler {
+	since := regexp.MustCompile(`,"manageIntegrations":(true|false)`)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/me/permissions") || strings.Contains(r.URL.Path, "/projects/") {
+			h.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		body := since.ReplaceAll(rec.Body.Bytes(), nil)
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		if w.Header().Get("Content-Length") != "" {
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		}
+		w.WriteHeader(rec.Code)
+		_, _ = w.Write(body)
+	})
+}
+
 // The requirements fixture's operations give the TypeScript server's
 // answers (step 4.4c): Tailnet Requirements listed, created (every zod
 // issue of the body, the selector check, U+0000 and lone surrogates),
@@ -226,7 +250,7 @@ func TestRequirementsFixture(t *testing.T) {
 		t.Fatalf("%d requests: the fixture is incomplete", len(fx.f.Requests))
 	}
 	paritytest.Replay(t, paritytest.Target{
-		Handler: fx.h, Store: fx.store, Settled: fx.vs.Settled, Path: fillPath(t, fx.f), Now: fx.now,
+		Handler: asRecorded(fx.h), Store: fx.store, Settled: fx.vs.Settled, Path: fillPath(t, fx.f), Now: fx.now,
 		Check: func(t testing.TB, req *http.Request, body []byte, rec *httptest.ResponseRecorder) {
 			openapicheck.Recorder{T: t}.Exchange(req, body, rec)
 		},

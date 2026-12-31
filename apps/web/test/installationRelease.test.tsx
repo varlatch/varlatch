@@ -86,6 +86,7 @@ const preflighted = (over: { deployment?: "systemd" | "image"; previous?: string
 describe("releaseSummary", () => {
   it("says not checked, or unreadable, without a successful check", () => {
     expect(releaseSummary(none, NOW)).toMatchObject({ tone: "muted", headline: "Not checked" });
+    expect(releaseSummary({ ...none, lastAttempt: { checkedAt: ago(DAY), repo: "varlatch/varlatch", failed: "unreachable" } }, NOW).detail).toBe("No check has succeeded yet.");
     expect(releaseSummary({ ...none, unreadable: true }, NOW)).toMatchObject({ tone: "muted", headline: "The check record is unreadable" });
   });
 
@@ -163,11 +164,11 @@ const one = (id: string) => {
   if (found.length !== 1) throw new Error(`${found.length} elements with data-testid ${id}`);
   return text(found[0]!);
 };
-async function show(r: InstallationRelease) {
+async function show(r: InstallationRelease, canUpgrade = false) {
   await act(async () => {
     root = create(
       <MemoryRouter>
-        <ReleaseReport release={r} now={NOW} />
+        <ReleaseReport release={r} now={NOW} canUpgrade={canUpgrade} />
       </MemoryRouter>,
     );
   });
@@ -226,6 +227,16 @@ describe("Release tab", () => {
     expect(one("release-upgrade-command")).toBe("sudo varlatch upgrade 0.19.0");
     const buttons = root!.root.findAll((n) => n.type === "button" && text(n).includes("Upgrade to"));
     expect(buttons).toHaveLength(0);
+  });
+
+  it("folds the commands away only when there is a button", async () => {
+    const ready = [...preflighted().preflight!, { id: "helper", status: "pass", detail: "It answers.", remedy: null }] as NonNullable<InstallationRelease["preflight"]>;
+    const guideOpen = () => root!.root.findAll((n) => n.props["data-testid"] === "release-guide" && n.props.startOpen !== undefined)[0]!.props.startOpen as boolean;
+    await show(preflighted({ lines: ready }), true);
+    expect(guideOpen()).toBe(false);
+    await act(async () => root!.unmount());
+    await show(preflighted({ lines: ready.map((l) => (l.id === "disk" ? { ...l, status: "fail" as const } : l)) }), true);
+    expect(guideOpen()).toBe(true);
   });
 
   it("tells a jump to go one release at a time", async () => {
@@ -354,7 +365,7 @@ describe("the Installation page's Release tab", () => {
 
   it("asks nothing when that read is refused, and says why", async () => {
     expect(await page(async () => Promise.reject(new Error("Installation Admin required")))).not.toHaveBeenCalled();
-    expect(one("release-error")).toContain("Installation Admin authority is required");
+    expect(one("release-error")).toContain("Only whoever administers this server can see its updates.");
   });
 
   it("asks once that read succeeded, and shows the release", async () => {

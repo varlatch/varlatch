@@ -94,7 +94,7 @@ export function WatcherTab({ admin, checking }: { admin: boolean; checking: bool
   if (!admin) {
     return (
       <Callout tone="danger" icon={<TriangleAlert size={17} />} title="The watcher's state is unavailable" data-testid="watcher-error">
-        Installation Admin authority is required to see this installation's watcher.
+        Only whoever administers this server can see this.
       </Callout>
     );
   }
@@ -117,8 +117,8 @@ export function WatcherReport({ watcher: st }: { watcher: InstallationWatcher })
   return (
     <div className="space-y-6">
       <SectionCard
-        title="Coverage"
-        description="Whether the watcher service would notice this server going quiet. Pairing, unpairing and the watcher's settings are set on the host; they cannot be changed here."
+        title="Is this server watched?"
+        description="The watcher is a service somewhere else that warns you when this server goes quiet. It is set up on the server itself, not here."
         data-testid="watcher-coverage"
       >
         <div className="space-y-2 px-5 py-4 text-[14px]">
@@ -137,7 +137,7 @@ export function WatcherReport({ watcher: st }: { watcher: InstallationWatcher })
       </SectionCard>
       {st.enabled && (
         <div className="grid gap-6 lg:grid-cols-2">
-          <SectionCard title="This host" description="What varlatchd saw and sent." data-testid="watcher-host">
+          <SectionCard title="What this server sent" data-testid="watcher-host">
             <dl className="grid gap-x-8 gap-y-3 px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]">
               <dt className="text-muted">Watcher service</dt>
               <dd className="font-mono text-[13px]">{st.endpoint}</dd>
@@ -159,7 +159,7 @@ export function WatcherReport({ watcher: st }: { watcher: InstallationWatcher })
               )}
             </dl>
           </SectionCard>
-          <SectionCard title="The watcher service said" description="In its last accepted answer." data-testid="watcher-service">
+          <SectionCard title="What the watcher answered" description="The last answer that was accepted." data-testid="watcher-service">
             <dl className="grid gap-x-8 gap-y-3 px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]">
               <dt className="text-muted">Monitoring</dt>
               <dd data-testid="watcher-service-said">{serviceSaid(st)}</dd>

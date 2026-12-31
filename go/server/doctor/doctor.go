@@ -396,8 +396,8 @@ func latestRelease(in Inputs, launcherSt *launcherchan.Status) Check {
 	upgradeBy := "Upgrade with sudo varlatch upgrade"
 	if keyenv.InImage() {
 		if launcherSt != nil && launcherSt.Mode == "managed" {
-			c.Remedy = "varlatchd checks for a newer release daily in managed mode; use Check now in the web app (Installation settings, Release) or run varlatch upgrade --check in the container to check now"
-			upgradeBy = "Upgrade from the web app (Installation settings, Release) or with varlatch upgrade --remote"
+			c.Remedy = "varlatchd checks for a newer release daily in managed mode; use Check now in the web app (Server, Updates) or run varlatch upgrade --check in the container to check now"
+			upgradeBy = "Upgrade from the web app (Server, Updates) or with varlatch upgrade --remote"
 		} else {
 			c.Remedy = "Run varlatch upgrade --check in the container, and schedule it on the host"
 			upgradeBy = "Deploy the new release's image, by its digest"

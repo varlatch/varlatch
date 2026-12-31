@@ -80,7 +80,7 @@ const text = (node: ReactTestInstance | string): string =>
 describe("the shell of a frozen Organization", () => {
   it("shows the not-found page under the banner", async () => {
     await open("/o/acme/nope");
-    expect(text(all("incident-freeze-banner")[0]!)).toContain("This organization is frozen for an incident");
+    expect(text(all("incident-freeze-banner")[0]!)).toContain("This organization is frozen");
     expect(text(all("not-found")[0]!)).toContain("Page not found");
     // Its navigation too.
     expect(root.root.findAllByType("nav")).toHaveLength(1);

@@ -369,7 +369,7 @@ func checkMinimumLauncher(minLauncher, currentLauncher string) error {
 	}
 	cmp, ok := release.CompareVersions(currentLauncher, minLauncher)
 	if !ok || cmp < 0 {
-		return fmt.Errorf("%w: release requires launcher %s or newer (running %s); update the image using the verified digest in varlatchd-image.txt or the Release tab", errMinimumLauncher, minLauncher, currentLauncher)
+		return fmt.Errorf("%w: release requires launcher %s or newer (running %s); update the image using the verified digest in varlatchd-image.txt or the Updates tab", errMinimumLauncher, minLauncher, currentLauncher)
 	}
 	return nil
 }

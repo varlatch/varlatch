@@ -611,7 +611,7 @@ func evaluateStart(paths Paths, confPath string, dataDir *dataDirHandle, log *sl
 				d.refusal = &launcherchan.RefusalStatus{
 					Code:   "minimum-launcher",
 					Reason: err.Error(),
-					Remedy: "Update the image to a release whose launcher satisfies minimumLauncher using the verified digest in varlatchd-image.txt or the Release tab.",
+					Remedy: "Update the image to a release whose launcher satisfies minimumLauncher using the verified digest in varlatchd-image.txt or the Updates tab.",
 				}
 				return d
 			}
@@ -732,7 +732,7 @@ func evaluateStart(paths Paths, confPath string, dataDir *dataDirHandle, log *sl
 			d.refusal = &launcherchan.RefusalStatus{
 				Code:   "minimum-launcher",
 				Reason: err.Error(),
-				Remedy: "Update the image to a release whose launcher satisfies minimumLauncher using the verified digest in varlatchd-image.txt or the Release tab.",
+				Remedy: "Update the image to a release whose launcher satisfies minimumLauncher using the verified digest in varlatchd-image.txt or the Updates tab.",
 			}
 			return d
 		}
@@ -1158,7 +1158,7 @@ func runServe(paths Paths, args []string, stdout, stderr io.Writer) int {
 					dec.recordSummary.Reason = verr.Error()
 					if errors.Is(verr, errMinimumLauncher) {
 						return refusePinnedStart("minimum-launcher", verr.Error(),
-							"Update the image to a release whose launcher satisfies minimumLauncher using the verified digest in varlatchd-image.txt or the Release tab.")
+							"Update the image to a release whose launcher satisfies minimumLauncher using the verified digest in varlatchd-image.txt or the Updates tab.")
 					}
 					return refusePinnedStart("record-unverified", "recorded current release failed verification: "+verr.Error(),
 						"Inspect /var/lib/varlatch-runtime or re-adopt with a clean runtime volume.")

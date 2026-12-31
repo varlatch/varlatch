@@ -120,6 +120,7 @@ if (kit.group("audit")) {
   await page.waitForSelector('[data-audit-row]', { timeout: 20000 });
   const totalRows = await page.locator("[data-audit-row]").count();
   check("p4.authoritative-audit-history-renders", "authoritative audit history renders", totalRows > 5, `${totalRows} rows`);
+  await page.click('[data-testid="audit-more-filters"]');
   await page.fill('[data-testid="audit-filter"]', "identity.created");
   const narrowed = await page.locator("[data-audit-row]").count();
   check("p4.text-filter-narrows-timeline", "text filter narrows the timeline", narrowed > 0 && narrowed < totalRows, `${narrowed} rows`);
@@ -136,32 +137,37 @@ if (kit.group("audit")) {
     !(await page.textContent('[data-testid="audit-feed"]')).match(/idn_[a-z0-9]{6,}/),
   );
   await page.fill('[data-testid="audit-filter"]', "");
-  // The decision facet queries the server when it supports audit filters (and
-  // filters the loaded pages otherwise): wait for the rows to settle.
-  await page.selectOption('[data-testid="audit-decision"]', "info");
-  const onlyInfo = await page
+  // Changes queries the server when it takes several event types (and filters
+  // the loaded pages otherwise): wait for the rows to settle. The enrollment
+  // above signed in, which changes nothing.
+  await page.click('[data-testid="audit-kind-changes"]');
+  const onlyChanges = await page
     .waitForFunction(
       () => {
-        const rows = [...document.querySelectorAll("[data-audit-row]")];
-        return rows.length > 0 && rows.every((r) => r.querySelector("[data-decision]")?.getAttribute("data-decision") === "info");
+        const types = [...document.querySelectorAll("[data-audit-row]")].map((r) => r.getAttribute("data-audit-row"));
+        return types.includes("identity.created") && !types.some((t) => /^(authentication|authorization|secret)\./.test(t));
       },
       null,
       { timeout: 10000 },
     )
     .then(() => true, () => false);
-  const infoRows = await page.locator("[data-audit-row]").count();
-  check("p4.decision-filter-applies", "decision filter applies", onlyInfo && infoRows > 0, `${infoRows} rows`);
-  await page.selectOption('[data-testid="audit-decision"]', "");
+  const changeRows = await page.locator("[data-audit-row]").count();
+  check("p4.decision-filter-applies", "the Changes choice shows what changed and nothing else", onlyChanges && changeRows > 0, `${changeRows} rows`);
+  await page.click('[data-testid="audit-kind-all"]');
 }
 
 // 1b. Audit webhooks: register (secret shown once), list, revoke.
-// Operation group webhooks; the section lives on the audit page.
+// Operation group webhooks; the section lives in Settings.
 if (kit.group("webhooks")) {
-  if (!page.url().endsWith("/o/acme/audit")) await page.goto(`${base}/o/acme/audit`);
+  await page.goto(`${base}/o/acme/settings`);
+  await page.click('[data-testid="add-webhook"]', { timeout: 20000 });
   const whUrl = "https://ops.example.invalid/varlatch-audit";
   await page.fill('[data-testid="webhook-url"]', whUrl);
+  // Unticks what it starts with, and names its own.
+  await page.click('[data-testid="webhook-group-refused"]');
+  await page.click('[data-testid="webhook-other"] summary');
   await page.fill('[data-testid="webhook-event-types"]', "value.disclosed, authentication.failed");
-  await page.click('[data-testid="create-webhook"]');
+  await page.click('[data-testid="save-webhook"]');
   await page.waitForSelector('[data-testid="webhook-secret"]', { timeout: 10000 });
   const whSecret = (await page.textContent('[data-testid="webhook-secret-value"]')).trim();
   check("p4.webhook-signing-secret-shown-once", "webhook signing secret shown once", whSecret.length >= 32, `${whSecret.length} chars`);
@@ -178,14 +184,14 @@ if (kit.group("webhooks")) {
   // signing secret and delivery cursor are preserved (no new secret shown).
   const whUrl2 = "https://ops.example.invalid/varlatch-audit-v2";
   await page.locator(`[data-webhook="${whUrl}"] [data-testid^="edit-webhook-"]`).click();
-  await page.waitForSelector('[data-testid^="webhook-editor-"]', { timeout: 10000 });
-  await page.locator('[data-testid^="webhook-editor-"] input').nth(0).fill(whUrl2);
-  await page.locator('[data-testid^="webhook-editor-"] input').nth(1).fill(""); // clear -> all events
-  await page.locator('[data-testid^="save-webhook-"]').click();
+  await page.waitForSelector('[data-testid="webhook-dialog"]', { timeout: 10000 });
+  await page.fill('[data-testid="webhook-url"]', whUrl2);
+  await page.click('[data-testid="webhook-all"]');
+  await page.click('[data-testid="save-webhook"]');
   await page.waitForSelector(`[data-webhook="${whUrl2}"]`, { timeout: 10000 });
   check(
     "p4.webhook-edited-place-new-url-filter", "webhook edited in place: new URL, filter cleared to all events",
-    (await page.textContent(`[data-webhook="${whUrl2}"]`)).includes("all events"),
+    (await page.textContent(`[data-webhook="${whUrl2}"]`)).includes("Everything in the audit log"),
   );
   check(
     "p4.no-new-signing-secret-shown-edit", "no new signing secret shown on edit",
@@ -279,6 +285,7 @@ const publishDraft = async () => {
   await page.check('[data-testid="contract-publish-ack"]');
   await page.click('[data-testid="contract-publish-confirm"]');
 };
+await page.click('[data-testid="contract-add"]');
 await page.fill('[data-testid="contract-item-name"]', "FEATURE_FLAG");
 await page.selectOption('[data-testid="contract-item-required"]', "never");
 await page.click('[data-testid="contract-add-item"]');
@@ -296,6 +303,7 @@ check(
   "p4.edit-keeps-semantics-version", "an edit keeps the semantics version",
   (await page.getAttribute('[data-testid="semantics-version"]', "data-version")) === "1",
 );
+await page.click('[data-testid="contract-add"]');
 const integerOption = '[data-testid="contract-item-type"] option[value="integer"]';
 check("p4.integer-not-offered-version-1", "integer is not offered at version 1", await page.locator(integerOption).isDisabled());
 check(
@@ -346,9 +354,10 @@ check(
     managedFinal.semanticsVersion === newestVersion,
 );
 
-// 3c. Inline edit: a non-security change (description) publishes without the
+// 3c. An edit counts as it is typed: a non-security change (description) publishes without the
 // acknowledgement and marks the row edited until then.
-await page.fill('[aria-label="Description of WORKERS"]', "Background worker processes");
+await page.click('[data-testid="edit-item-WORKERS"]');
+await page.fill('[data-testid="row-description-WORKERS"]', "Background worker processes");
 check(
   "p4.edited-row-marked-draft", "an edited row is marked in the draft",
   (await page.getAttribute('[data-contract-item="WORKERS"]', "data-row-state")) === "edited",
@@ -446,7 +455,7 @@ check("p4.disposable-credential-identified", "disposable credential identified",
 await page.waitForSelector(`[data-credential="${disposable.id}"]`, { timeout: 10000 });
 check(
   "p4.disposable-credential-listed-active", "disposable credential listed as active",
-  !(await page.textContent(`[data-credential="${disposable.id}"]`)).includes("revoked"),
+  !(await page.textContent(`[data-credential="${disposable.id}"]`)).includes("signed out"),
 );
 const revokeRes = await fetch(`${base}/v1/me/credentials/${disposable.id}`, {
   method: "DELETE",
@@ -454,7 +463,7 @@ const revokeRes = await fetch(`${base}/v1/me/credentials/${disposable.id}`, {
 });
 check("p4.credential-revoked-via-api", "credential revoked via the API", revokeRes.status === 204, `status ${revokeRes.status}`);
 await page.waitForFunction(
-  (id) => document.querySelector(`[data-credential="${id}"]`)?.textContent.includes("revoked"),
+  (id) => document.querySelector(`[data-credential="${id}"]`)?.textContent.includes("signed out"),
   disposable.id,
   { timeout: 20000 },
 );

@@ -7,8 +7,67 @@ fixes.
 
 ## Unreleased
 
+### Upgrading
+
+- **Database schema version 23, rollback-safe** (compatible from 18). It adds a
+  table for the names of Coolify applications and services.
+
+### Added
+
+- **Change what an integration sends.** **Edit** on an integration's card picks
+  other values without making it anew.
+- **Add integration on the project's Integrations tab**, for any of its
+  environments. Integrations that need someone are listed first there.
+- **Names of Coolify applications, in the API and in approvals.** Varlatch keeps what Coolify calls an
+  application or service when it reads it through one of your connections, and
+  gives the name beside the UUID: `destinationName` on an integration,
+  `applicationName` on a move and an import allowance. No extra request is made
+  for it, and an integration that has not been read since the upgrade has no name
+  yet.
+- **The audit log's `eventType` filter takes several**, separated by commas, up to
+  50 event types and prefixes (capability `audit.filters.types`).
+
 ### Changed
 
+- **The audit log shows what you ask for**: everything, secrets shown, changes, or
+  what was refused. The same thing again and again is one line that says how
+  often. Finding a word, a person or a time is under **More filters**.
+- **Installation settings is now called Server.** Its Backups tab starts with
+  whether you have a backup and the one command that makes one, then keeping your
+  two keys elsewhere and testing a backup. Release is called **Updates**,
+  Outbound **Network** and Remote renewal **Phone approvals**. Links to the old
+  tabs still work.
+- **Account: My computers** is what was Your machines. Signing a computer or
+  another browser out now asks first, and says what stops.
+- **Settings** no longer repeats Security, Backups and Appearance. Deleting an
+  organization says what happens in three sentences, with what isn't erased under
+  **What this doesn't erase**.
+- **Webhooks moved to Settings**, for people who may manage the organization. You
+  tick what to be told about instead of typing the names of events.
+- **The Security page is four protections in plain words**, off, on or only
+  counting, each saying what it changes before you save it. Below them is a line
+  for each thing worth a look: admins who can't approve, machine tokens that never
+  end, blocked addresses, a copy of the audit log. How long machine tokens last is
+  in days. The CLI and the API keep their names and seconds.
+- **Freezing an organization** is one button, with what it stops in four
+  sentences before you confirm. Every other page of a frozen organization says so.
+- **Access says in a sentence what each person and machine can do**, what they
+  got through a group included. Roles, groups, exact grants and network rules are
+  together under **Advanced**. Links to the old tabs still work.
+- **A new machine is made in one go**: what it is, what it may read, and when its
+  token stops working, in days. That is after 90 days unless you choose otherwise;
+  it used to be never. An organization's own default and maximum still win.
+- **End access**, on a machine's row, is what used to be "Retire" in its menu.
+- **Giving access asks where.** It used to start at the whole organization.
+- The menu leaves out Access, Audit and Connections for people who could only read
+  there that they have no access.
+- A **network requirement** is now called a **network rule** in the dashboard.
+- `GET /v1/organizations/{organization}/me/permissions` also says whether you may
+  manage integrations (`manageIntegrations`).
+- **The contract editor** shows each setting as a sentence, such as "Secret URL,
+  always required", and asks four questions about the one you open. Defaults and
+  how to replace a value are under "More". It works on a phone, and leaving with
+  changes you have not published asks first; they used to be dropped.
 - **Show, not Reveal.** The dashboard's buttons, menus and activity log now say
   "show" and "viewed" where they said "reveal". The permission is still
   `secret.reveal`, and each time is still recorded.
@@ -16,6 +75,33 @@ fixes.
   pressing Enter by accident no longer confirms it.
 - A default from the contract also shows for optional items, which it already
   applied to.
+- **Projects** says in a sentence what each project is missing, with a button that
+  takes you there, and puts those projects first. From 13 projects on the list is
+  alphabetical and has a filter instead.
+- **A project's Values** says how many values are missing and where, with a button
+  that opens the first one. Environment names show in full, with their state below
+  them, and an empty cell says "Not needed", "Not set" or the default that applies
+  instead of a dash. On a phone it shows one environment at a time.
+- **An environment's page** starts with fields for its missing values, says which
+  secrets you are waiting for from someone else, and has a switch to the project's
+  other shared environments. Show, Change and Add are visible buttons; they used to appear
+  only under the pointer.
+- **A new integration starts with nothing picked.** You choose the values it
+  sends, or **Everything, now and later**. Before, everything was the default.
+- Integrations speak plainer: **Stop sending** instead of Revoke, **Some values
+  not sent** instead of Values held, **Try again** when a push failed. A Coolify
+  application is picked by name; its UUID and the build options fold away.
+- **Moving a Coolify app in reads as one sentence**: how many settings move in
+  and how many stay, then what happens after. The button is **Move it in**, and
+  a plan you do not want is thrown away.
+- **An approval shows only what matters.** Empty lists are left out, something
+  new shows its value alone, and a triangle marks what gives more access.
+- **Add connection** asks how to reach GitHub: with a GitHub App (suggested) or
+  with an access token. The page shows an App only when there is one.
+- A connection whose integration fails links to what is wrong. OAuth connections
+  fold their technical details away once connected.
+- **Approving a move into Varlatch, or an integration's new destination,** shows the
+  application's name before its UUID. The approval of a move also says that an integration keeps sending the values until someone stops it.
 
 ### Fixed
 

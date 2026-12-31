@@ -254,7 +254,7 @@ func offeredTogether(r upgradecheck.Report, versions []string) ([]release.PathSt
 			return steps, nil
 		}
 	}
-	return nil, stateChanged("not-offered", "These releases are not offered together now: look at the Release tab again")
+	return nil, stateChanged("not-offered", "These releases are not offered together now: look at the Updates tab again")
 }
 
 // approvedPlan is what the approval's audit event says of a plan.
