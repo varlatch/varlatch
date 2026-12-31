@@ -94,7 +94,10 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 26
+          # Contract Semantics are defined by ada 4.0.0, as Node.js carries it
+          # up to 26.15.0 and go/lib/whatwg ports it. 26.15.1 has ada 4.1.1,
+          # which refuses hosts such as 1.<Hebrew letter>. Move all of them together.
+          node-version: "26.15.0"
           cache: pnpm
 
       - name: Install (frozen lockfile)
@@ -221,7 +224,8 @@ jobs:
           version: 12.29.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 26
+          # The version of the test job, for the same reason.
+          node-version: "26.15.0"
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Build the Python accessor and its dependencies
