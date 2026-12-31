@@ -860,7 +860,7 @@ function MissingNotice({
     <Callout
       tone="danger"
       data-testid="missing-notice"
-      className="items-center px-5 py-4 max-sm:flex-col max-sm:items-stretch"
+      className="items-center px-5 py-4"
       title={<span className="text-[15px] font-semibold">{one ? "1 value is missing" : `${gaps.length} values are missing`}</span>}
       actions={
         onFill && (
