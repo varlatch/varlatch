@@ -12,6 +12,7 @@ import { useToast } from "../../components/Toast";
 import { PageHeader, Tabs } from "../../components/PageHeader";
 import { FullPageLoading } from "../../shell/AuthScreens";
 import { errorMessage } from "../../shell/Shell";
+import { PROJECT_TABS, linkTabs } from "../../shell/pages";
 import { useKnownList } from "../access/shared";
 import { projectPermissionsKey } from "../security-controls/keys";
 import { useFrozen } from "../security-controls/IncidentFreeze";
@@ -154,18 +155,7 @@ export function ProjectLayout() {
         tabs={
           <Tabs
             aria-label="Project sections"
-            items={[
-              { key: "values", label: "Values", to: base, end: true, "data-testid": "project-tab-values" },
-              { key: "contract", label: "Contract", to: `${base}/contract`, "data-testid": "project-tab-contract" },
-              {
-                key: "integrations",
-                label: "Integrations",
-                to: `${base}/integrations`,
-                ...(targetCount > 0 ? { count: targetCount } : {}),
-                "data-testid": "project-tab-integrations",
-              },
-              { key: "activity", label: "Activity", to: `${base}/activity`, "data-testid": "project-tab-activity" },
-            ]}
+            items={linkTabs(PROJECT_TABS, base, { integrations: targetCount })}
           />
         }
       />

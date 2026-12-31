@@ -13,6 +13,7 @@ import { useToast } from "../../components/Toast";
 import { PageHeader, Tabs } from "../../components/PageHeader";
 import { FullPageLoading } from "../../shell/AuthScreens";
 import { errorMessage } from "../../shell/Shell";
+import { ENVIRONMENT_TABS, linkTabs } from "../../shell/pages";
 import { useKnownList } from "../access/shared";
 import { useDismissSignal } from "../../lib/dismissSignal";
 import { projectPermissionsKey } from "../security-controls/keys";
@@ -326,17 +327,7 @@ export function EnvironmentLayout() {
         tabs={
           <Tabs
             aria-label="Environment sections"
-            items={[
-              { key: "values", label: "Values", to: base, end: true, "data-testid": "env-tab-values" },
-              {
-                key: "integrations",
-                label: "Integrations",
-                to: `${base}/integrations`,
-                ...(targetCount > 0 ? { count: targetCount } : {}),
-                "data-testid": "integrations-link",
-              },
-              { key: "activity", label: "Activity", to: `${base}/activity`, "data-testid": "env-tab-activity" },
-            ]}
+            items={linkTabs(ENVIRONMENT_TABS, base, { integrations: targetCount })}
           />
         }
       />

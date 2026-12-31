@@ -2,6 +2,7 @@
 import { Dialog } from "../components/Dialog";
 import { Kbd } from "../components/ui";
 import { modKey } from "../lib/hotkeys";
+import { ACCOUNT_PAGE, ORG_PAGES } from "./pages";
 
 const GROUPS: { title: string; items: [keys: string[], label: string][] }[] = [
   {
@@ -15,15 +16,7 @@ const GROUPS: { title: string; items: [keys: string[], label: string][] }[] = [
   },
   {
     title: "Go to",
-    items: [
-      [["G", "P"], "Projects"],
-      [["G", "A"], "Access"],
-      [["G", "C"], "Connections"],
-      [["G", "L"], "Audit log"],
-      [["G", "K"], "Security"],
-      [["G", "S"], "Settings"],
-      [["G", "M"], "My account"],
-    ],
+    items: [...ORG_PAGES, ACCOUNT_PAGE].map((p) => [["G", p.hotkey.toUpperCase()], p.label]),
   },
   {
     title: "Lists",
