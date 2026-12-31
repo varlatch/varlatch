@@ -20,11 +20,11 @@
  * - node-idna.json: a hash of Node's answers for ten labels around every
  *   code point, per block of 256, which whatwg's tests recompute in Go.
  *
- * The services/varlatchd vector test runs the check, so a Node.js release
- * whose host parser answers differently fails CI until this is rerun. The
- * Node.js version in both files records where they were generated; the
- * check compares Node's answers and ada's version, not the Node.js patch
- * release (CI installs the latest Node.js 26, whose ada may be the same).
+ * Run it on a Node.js with ada 4.0.0 only (26.15.0 has it), the version
+ * idna.go is ported from. Later ones answer differently, and a released
+ * Contract Semantics version never changes its results (go/README.md).
+ * The check compares Node's answers and ada's version, not the Node.js
+ * patch release. CI doesn't run it.
  */
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
