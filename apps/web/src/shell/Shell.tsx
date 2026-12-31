@@ -6,21 +6,15 @@ import {
   Building2,
   Check,
   ChevronsUpDown,
-  FolderClosed,
   LogOut,
   Menu as MenuIcon,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
-  Plug,
   Plus,
-  ScrollText,
   Search,
   Server,
-  Settings,
-  ShieldCheck,
   Sun,
-  Users,
 } from "lucide-react";
 import type { Organization } from "@varlatch/protocol";
 import { useSession } from "../lib/session";
@@ -47,6 +41,7 @@ import { RenewalBanner } from "../features/renewal/RenewalRequests";
 import { inMenu, useAccessView } from "../features/access/shared";
 import { FreezeGate } from "../features/security-controls/IncidentFreeze";
 import { isNotFound } from "./notFound";
+import { ACCOUNT_PAGE, ORG_PAGES } from "./pages";
 
 const LAST_ORG_KEY = "varlatch:last-org";
 const SIDEBAR_KEY = "varlatch:sidebar";
@@ -71,15 +66,6 @@ export function lastOrg(): string | null {
   return localStorage.getItem(LAST_ORG_KEY);
 }
 
-const NAV = [
-  { to: "projects", label: "Projects", icon: FolderClosed, key: "p" },
-  { to: "access", label: "Access", icon: Users, key: "a" },
-  { to: "connections", label: "Connections", icon: Plug, key: "c" },
-  { to: "audit", label: "Audit", icon: ScrollText, key: "l" },
-  { to: "security", label: "Security", icon: ShieldCheck, key: "k" },
-  { to: "settings", label: "Settings", icon: Settings, key: "s" },
-] as const;
-
 const NARROW = "(max-width: 1023px)";
 
 export function Shell() {
@@ -95,7 +81,7 @@ export function Shell() {
   const location = useLocation();
   const notFound = isNotFound(useMatches());
   const sees = useAccessView(org);
-  const nav = NAV.filter((n) => inMenu(n.to, sees));
+  const nav = ORG_PAGES.filter((n) => inMenu(n.key, sees));
   const narrow = useMedia(NARROW);
   // A phone has no room for the sidebar: a bar on top opens it over the page.
   const phone = useMedia(PHONE);
@@ -122,8 +108,8 @@ export function Shell() {
   useHotkeys(
     {
       "?": () => setShortcutsOpen(true),
-      ...Object.fromEntries(nav.map((n) => [`g ${n.key}`, () => org && navigate(`/o/${org}/${n.to}`)])),
-      "g m": () => navigate("/account"),
+      ...Object.fromEntries(nav.map((n) => [`g ${n.hotkey}`, () => org && navigate(`/o/${org}/${n.key}`)])),
+      [`g ${ACCOUNT_PAGE.hotkey}`]: () => navigate(ACCOUNT_PAGE.to),
     },
     true,
   );
@@ -239,10 +225,10 @@ export function Shell() {
 
         <nav className={cn("flex-1 space-y-0.5 overflow-y-auto pt-4", collapsed ? "px-2" : "px-3")} aria-label="Main">
           {org &&
-            nav.map(({ to, label, icon: Icon }) => (
+            nav.map(({ key, label: name, menuLabel: label = name, icon: Icon }) => (
               <NavLink
-                key={to}
-                to={`/o/${org}/${to}`}
+                key={key}
+                to={`/o/${org}/${key}`}
                 title={collapsed ? label : undefined}
                 className={({ isActive }) =>
                   cn(

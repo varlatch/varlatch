@@ -14,7 +14,7 @@ import { WatcherTab, useWatcherShown } from "./WatcherTab";
 import { RemoteRenewalTab } from "./RemoteRenewalTab";
 import { remoteRenewalAvailable } from "../renewal/renewal";
 import { NewerReleaseDot, useInstallationRelease } from "./releaseNotice";
-import { SERVER_TABS, SERVER_TAB_TEXT, type ServerTab } from "./tabs";
+import { SERVER_TABS, shownTabs } from "../../shell/pages";
 
 /**
  * The Server page, for Installation Admins: backups, Tailscale,
@@ -30,7 +30,9 @@ export function InstallationPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const raw = searchParams.get("tab");
   const renewal = remoteRenewalAvailable();
-  const tab: ServerTab = (SERVER_TABS as readonly string[]).includes(raw ?? "") && (raw !== "renewal" || renewal) ? (raw as ServerTab) : "backups";
+  // The watcher's address works before its tab is there: it says why.
+  const open = shownTabs(SERVER_TABS, { renewal, watcher: true }).find((t) => t.key === raw) ?? SERVER_TABS[0];
+  const tab = open.key;
   const backups = useInstallationBackups();
   // Asked only once the admin-only backups read succeeded (ADR-0049).
   const admin = Boolean(backups.data);
@@ -41,31 +43,27 @@ export function InstallationPage() {
   if (tab === "backups" && backups.isLoading) return <FullPageLoading />;
   const header = (
     <PageHeader
-      breadcrumbs={[{ label: "Server" }, { label: SERVER_TAB_TEXT[tab].label }]}
+      breadcrumbs={[{ label: "Server" }, { label: open.label }]}
       title="Server"
-      subtitle={SERVER_TAB_TEXT[tab].subtitle}
+      subtitle={open.subtitle}
       tabs={
         <Tabs
           aria-label="Server sections"
           active={tab}
           onSelect={(key) => setSearchParams({ tab: key }, { replace: true })}
-          items={[
-            { key: "backups", label: SERVER_TAB_TEXT.backups.label, "data-testid": "installation-tab-backups" },
-            { key: "tailnet", label: SERVER_TAB_TEXT.tailnet.label, "data-testid": "installation-tab-tailnet" },
-            {
-              key: "release",
-              label: (
+          items={shownTabs(SERVER_TABS, { renewal, watcher: watcherTab }).map((t) => ({
+            key: t.key,
+            label:
+              t.key === "release" ? (
                 <span className="inline-flex items-center gap-1.5">
-                  {SERVER_TAB_TEXT.release.label}
+                  {t.label}
                   {release.data?.newer && <NewerReleaseDot />}
                 </span>
+              ) : (
+                t.label
               ),
-              "data-testid": "installation-tab-release",
-            },
-            { key: "outbound", label: SERVER_TAB_TEXT.outbound.label, "data-testid": "installation-tab-outbound" },
-            ...(watcherTab ? [{ key: "watcher", label: SERVER_TAB_TEXT.watcher.label, "data-testid": "installation-tab-watcher" }] : []),
-            ...(renewal ? [{ key: "renewal", label: SERVER_TAB_TEXT.renewal.label, "data-testid": "installation-tab-renewal" }] : []),
-          ]}
+            "data-testid": t.testId,
+          }))}
         />
       }
     />

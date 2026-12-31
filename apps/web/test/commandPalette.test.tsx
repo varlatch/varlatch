@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import { readdirSync, readFileSync } from "node:fs";
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { MemoryRouter, type RouteObject } from "react-router-dom";
@@ -45,6 +46,7 @@ vi.mock("../src/features/projects/hooks", async (original) => ({
 import { routes } from "../src/app";
 import { CommandPalette } from "../src/components/CommandPalette";
 import { Shell } from "../src/shell/Shell";
+import { ACCESS_TABS, ACCOUNT_TABS, ENVIRONMENT_TABS, PROJECT_TABS, SERVER_TABS } from "../src/shell/pages";
 import { myPermissionsKey } from "../src/features/security-controls/keys";
 import { createTestQueryClient, flush } from "./harness";
 
@@ -104,6 +106,8 @@ afterEach(async () => {
   await act(async () => root?.unmount());
 });
 
+const ALL_TABS = [...ACCOUNT_TABS, ...ACCESS_TABS, ...SERVER_TABS, ...PROJECT_TABS, ...ENVIRONMENT_TABS];
+
 describe("the command palette's pages", () => {
   it("finds My computers", async () => {
     await openPalette("/o/acme/projects");
@@ -147,8 +151,6 @@ describe("the command palette's pages", () => {
   it("offers every page in the shell", async () => {
     // Not places to go to by name: a planned move, and where GitHub sends the browser back.
     const elsewhere = ["/o/acme/p/api/moves/:move", "/o/acme/connections/github-app"];
-    // Listed as projects and environments, not pages.
-    const landings = ["/o/acme/p/api", "/o/acme/p/api/e/dev"];
     const found: string[] = [];
     const walk = (list: RouteObject[], base: string, inShell: boolean) => {
       for (const r of list) {
@@ -167,13 +169,24 @@ describe("the command palette's pages", () => {
     const offered = new Set<string>();
     const open = (to: string) => void offered.add(to.split("?")[0]!);
     (window as unknown as { open: unknown }).open = open;
-    // A page added to the routes needs an entry in the palette, and its name here.
-    for (const text of ["", "profile", "security", "computers", "sessions", "contract", "integrations", "activity"]) {
+    for (const text of ["", ...ALL_TABS.map((t) => t.label)]) {
       await search(text);
       for (const n of root.root.findAll((x) => typeof x.type === "string" && String(x.props["data-palette-entry"]).startsWith("page:"))) {
         await act(async () => n.props.onClick({ ctrlKey: true }));
       }
     }
-    expect(found.filter((p) => !elsewhere.includes(p) && !landings.includes(p) && !offered.has(p))).toEqual([]);
+    expect(found.filter((p) => !elsewhere.includes(p) && !offered.has(p))).toEqual([]);
+  });
+
+  it("knows every tab bar", () => {
+    // Not pages: the same one-time command for a shell, GitHub Actions and Docker.
+    const elsewhere = ["features/access/MachinesTab.tsx"];
+    const src = new URL("../src/", import.meta.url);
+    const own = (readdirSync(src, { recursive: true }) as string[]).filter((file) => {
+      if (!file.endsWith(".tsx")) return false;
+      const text = readFileSync(new URL(file, src), "utf8");
+      return text.includes("<Tabs") && !text.includes("shell/pages");
+    });
+    expect(own).toEqual(elsewhere);
   });
 });

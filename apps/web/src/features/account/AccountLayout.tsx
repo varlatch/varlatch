@@ -7,6 +7,7 @@ import { useMeRealtime } from "../../lib/realtime";
 import { Avatar, Badge } from "../../components/ui";
 import { PageHeader, Tabs } from "../../components/PageHeader";
 import { useCurrentOrg } from "../../shell/Shell";
+import { ACCOUNT_TABS, linkTabs, shownTabs } from "../../shell/pages";
 import { useOrgName } from "../projects/hooks";
 import { useIdentities } from "../access/shared";
 import { remoteRenewalAvailable } from "../renewal/renewal";
@@ -16,7 +17,7 @@ import { usePendingRenewals } from "../renewal/RenewalRequests";
 export function AccountLayout() {
   const { api, identityId } = useSession();
   const { pathname } = useLocation();
-  const section = pathname.endsWith("/security") ? "Security" : pathname.endsWith("/sessions") ? "Sessions" : pathname.endsWith("/machines") ? "My computers" : "Profile";
+  const section = (ACCOUNT_TABS.find((t) => t.path && pathname.endsWith(t.path)) ?? ACCOUNT_TABS[0]).label;
   const org = useCurrentOrg();
   const orgName = useOrgName(org);
   useMeRealtime(["credential"], [["me-credentials"]]);
@@ -54,27 +55,7 @@ export function AccountLayout() {
         tabs={
           <Tabs
             aria-label="Account sections"
-            items={[
-              { key: "profile", label: "Profile", to: "/account", end: true, "data-testid": "account-tab-profile" },
-              { key: "security", label: "Security", to: "/account/security", "data-testid": "account-tab-security" },
-              ...(remoteRenewalAvailable()
-                ? [
-                    {
-                      key: "machines",
-                      label: "My computers",
-                      to: "/account/machines",
-                      ...(waiting > 0 ? { count: waiting } : {}),
-                      "data-testid": "account-tab-machines",
-                    },
-                  ]
-                : []),
-              {
-                key: "sessions",
-                label: "Sessions",
-                to: "/account/sessions",
-                "data-testid": "account-tab-sessions",
-              },
-            ]}
+            items={linkTabs(shownTabs(ACCOUNT_TABS, { renewal: remoteRenewalAvailable() }), "/account", { machines: waiting })}
           />
         }
       />
