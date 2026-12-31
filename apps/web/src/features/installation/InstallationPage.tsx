@@ -14,6 +14,7 @@ import { WatcherTab, useWatcherShown } from "./WatcherTab";
 import { RemoteRenewalTab } from "./RemoteRenewalTab";
 import { remoteRenewalAvailable } from "../renewal/renewal";
 import { NewerReleaseDot, useInstallationRelease } from "./releaseNotice";
+import { SERVER_TABS, SERVER_TAB_TEXT, type ServerTab } from "./tabs";
 
 /**
  * The Server page, for Installation Admins: backups, Tailscale,
@@ -25,22 +26,11 @@ import { NewerReleaseDot, useInstallationRelease } from "./releaseNotice";
  * links can deep-link.
  */
 
-const TABS = ["backups", "tailnet", "release", "outbound", "watcher", "renewal"] as const;
-type TabKey = (typeof TABS)[number];
-const TAB_TEXT: Record<TabKey, { label: string; subtitle: string }> = {
-  backups: { label: "Backups", subtitle: "Could you get everything back if this server were lost?" },
-  tailnet: { label: "Tailnet", subtitle: "How this server is reached over Tailscale." },
-  release: { label: "Updates", subtitle: "Which version runs here, and whether there is a newer one." },
-  outbound: { label: "Network", subtitle: "Which private addresses this server may connect to." },
-  watcher: { label: "Watcher", subtitle: "Would anyone notice if this server went quiet?" },
-  renewal: { label: "Phone approvals", subtitle: "Whether people may give a computer more time from their phone." },
-};
-
 export function InstallationPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const raw = searchParams.get("tab");
   const renewal = remoteRenewalAvailable();
-  const tab: TabKey = (TABS as readonly string[]).includes(raw ?? "") && (raw !== "renewal" || renewal) ? (raw as TabKey) : "backups";
+  const tab: ServerTab = (SERVER_TABS as readonly string[]).includes(raw ?? "") && (raw !== "renewal" || renewal) ? (raw as ServerTab) : "backups";
   const backups = useInstallationBackups();
   // Asked only once the admin-only backups read succeeded (ADR-0049).
   const admin = Boolean(backups.data);
@@ -51,30 +41,30 @@ export function InstallationPage() {
   if (tab === "backups" && backups.isLoading) return <FullPageLoading />;
   const header = (
     <PageHeader
-      breadcrumbs={[{ label: "Server" }, { label: TAB_TEXT[tab].label }]}
+      breadcrumbs={[{ label: "Server" }, { label: SERVER_TAB_TEXT[tab].label }]}
       title="Server"
-      subtitle={TAB_TEXT[tab].subtitle}
+      subtitle={SERVER_TAB_TEXT[tab].subtitle}
       tabs={
         <Tabs
           aria-label="Server sections"
           active={tab}
           onSelect={(key) => setSearchParams({ tab: key }, { replace: true })}
           items={[
-            { key: "backups", label: TAB_TEXT.backups.label, "data-testid": "installation-tab-backups" },
-            { key: "tailnet", label: TAB_TEXT.tailnet.label, "data-testid": "installation-tab-tailnet" },
+            { key: "backups", label: SERVER_TAB_TEXT.backups.label, "data-testid": "installation-tab-backups" },
+            { key: "tailnet", label: SERVER_TAB_TEXT.tailnet.label, "data-testid": "installation-tab-tailnet" },
             {
               key: "release",
               label: (
                 <span className="inline-flex items-center gap-1.5">
-                  {TAB_TEXT.release.label}
+                  {SERVER_TAB_TEXT.release.label}
                   {release.data?.newer && <NewerReleaseDot />}
                 </span>
               ),
               "data-testid": "installation-tab-release",
             },
-            { key: "outbound", label: TAB_TEXT.outbound.label, "data-testid": "installation-tab-outbound" },
-            ...(watcherTab ? [{ key: "watcher", label: TAB_TEXT.watcher.label, "data-testid": "installation-tab-watcher" }] : []),
-            ...(renewal ? [{ key: "renewal", label: TAB_TEXT.renewal.label, "data-testid": "installation-tab-renewal" }] : []),
+            { key: "outbound", label: SERVER_TAB_TEXT.outbound.label, "data-testid": "installation-tab-outbound" },
+            ...(watcherTab ? [{ key: "watcher", label: SERVER_TAB_TEXT.watcher.label, "data-testid": "installation-tab-watcher" }] : []),
+            ...(renewal ? [{ key: "renewal", label: SERVER_TAB_TEXT.renewal.label, "data-testid": "installation-tab-renewal" }] : []),
           ]}
         />
       }

@@ -12,6 +12,7 @@ import { GrantsTab } from "./GrantsTab";
 import { AdvancedTab } from "./AdvancedTab";
 import { myPermissionsKey, orgProjectPermissionsKey } from "../security-controls/keys";
 import { useAccessView } from "./shared";
+import { ACCESS_ADVANCED } from "./tabs";
 
 /**
  * Access: who is here and what each can do (People, Machines), and the
@@ -20,12 +21,8 @@ import { useAccessView } from "./shared";
  * permissions open; the others would only say that they are closed.
  */
 
-const ADVANCED = [
-  { key: "grants", label: "Who may do what", "data-testid": "access-tab-grants" },
-  { key: "roles", label: "Roles and teams", "data-testid": "access-tab-roles" },
-  { key: "advanced", label: "Network rules", "data-testid": "access-tab-rules" },
-] as const;
-type AdvancedKey = (typeof ADVANCED)[number]["key"];
+const ADVANCED_TEST_IDS = { grants: "access-tab-grants", roles: "access-tab-roles", advanced: "access-tab-rules" } as const;
+type AdvancedKey = (typeof ACCESS_ADVANCED)[number]["key"];
 type TabKey = "members" | "machines" | AdvancedKey;
 
 export function AccessPage() {
@@ -33,7 +30,7 @@ export function AccessPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const orgName = useOrgName(org);
   const sees = useAccessView(org);
-  const advanced = ADVANCED.find((a) => a.key === searchParams.get("tab"))?.key;
+  const advanced = ACCESS_ADVANCED.find((a) => a.key === searchParams.get("tab"))?.key;
   const asked: TabKey = advanced ?? (searchParams.get("tab") === "machines" ? "machines" : "members");
   const tab: TabKey = advanced ? (sees.policy ? asked : "members") : asked === "machines" && !sees.identities ? "members" : asked;
   useOrgRealtime(
@@ -94,7 +91,7 @@ export function AccessPage() {
               className="mb-5 max-sm:flex max-sm:flex-col max-sm:items-stretch"
               value={tab}
               onChange={select}
-              options={ADVANCED.map(({ key, ...rest }) => ({ value: key, ...rest }))}
+              options={ACCESS_ADVANCED.map(({ key, label }) => ({ value: key, label, "data-testid": ADVANCED_TEST_IDS[key] }))}
             />
             {tab === "grants" && <GrantsTab org={org} />}
             {tab === "roles" && <RolesTab org={org} />}
