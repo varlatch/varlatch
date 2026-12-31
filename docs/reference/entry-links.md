@@ -25,7 +25,9 @@ nothing about it lets whoever made it read, reveal or overwrite anything.
 - The item is a **Secret**: one the Contract marks sensitive. A maker without
   `config.value.write` asks for what the Contract names, when the project has
   one: an item nobody expects would reach every process that gets the
-  environment, under a name such as `NODE_OPTIONS`.
+  environment, under a name such as `NODE_OPTIONS`. A link that is
+  [`asEnterer`](#with-the-right-of-whoever-enters-it) can be for any name: then
+  whoever enters the value has to know what it's for.
 - It takes a value, or, with `accepts: otpauth`, the seed of
   [one-time codes](one-time-codes.md). **An [OAuth connection](oauth-connections.md)
   is not entered**: connecting one decides whose account is used, so a person
@@ -57,7 +59,7 @@ link stays, for somebody who may.
 Only an app that was [connected](connect-an-app.md) with an approval that says it may
 ask for changes can make such a link, while `connect_apps` names it: 403
 `PERMISSION_DENIED`, reason `not-a-connected-app`, otherwise. `entry-link.create`
-alone, granted by hand or before, only asks for what is missing, as it always did.
+alone, granted by hand or before, still only asks for what is missing, as it always did.
 Such a link is never open to anyone: they have to sign in.
 
 Use the field only when `/v1/meta` lists `values.entry-links-for-apps`: an older

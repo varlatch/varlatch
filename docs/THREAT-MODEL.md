@@ -511,9 +511,12 @@ no other Secret out with it. The limits:
   what the Contract names), with words of its choice, and send them to people. It reads nothing that is entered. It can get a person to
   put a value where it does not belong, for what else may read that item; it
   learns whether a name has a value there; and it can make 100 links at a time.
-  An app whose approval on `/connect` said so can also ask who may write values to replace
-  one, in a window that shows the app's words as a label: it can get them to
-  spoil a value.
+  An app whose approval on `/connect` said so can also ask who may write
+  values to replace one, or to set a name that the Contract doesn't have, in a
+  window that shows the app's words as a label. When such an app is
+  compromised, it can get them to spoil a value, or to fill in a name such as
+  `NODE_OPTIONS`, which reaches every process that gets the environment and can
+  change what code it runs. They see the name, and it takes their own right.
   Its words can mislead, but hold no link, address or markup, and the page
   says whose they are. Removing the grant ends all its links, and so does
   revoking the credential they were made with.
