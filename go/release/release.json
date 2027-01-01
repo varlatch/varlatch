@@ -3,8 +3,8 @@
   "compatibleFrom": 18,
   "rollbackSafe": true,
   "previous": {
-    "version": "0.75.0",
-    "schemaVersion": 25
+    "version": "0.76.0",
+    "schemaVersion": 26
   },
   "reversibleTo": null,
   "endsRollbackWindow": true
