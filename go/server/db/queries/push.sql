@@ -30,6 +30,16 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 UPDATE push_subscriptions SET auth_session_id = sqlc.arg(auth_session_id)
 WHERE endpoint_hash = sqlc.arg(endpoint_hash) AND identity_id = sqlc.arg(identity_id);
 
+-- name: NamePushSubscription :exec
+-- What the device says it is replaces the name made from its User-Agent, never
+-- one its person chose.
+UPDATE push_subscriptions SET name = sqlc.arg(name)
+WHERE endpoint_hash = sqlc.arg(endpoint_hash) AND identity_id = sqlc.arg(identity_id)
+  AND (name IS NULL OR name = sqlc.arg(label));
+
+-- name: RenamePushSubscription :execrows
+UPDATE push_subscriptions SET name = sqlc.arg(name) WHERE id = sqlc.arg(id) AND identity_id = sqlc.arg(identity_id);
+
 -- name: RecordPushResult :exec
 UPDATE push_subscriptions SET last_sent_at = sqlc.arg(now), last_result = sqlc.arg(result) WHERE id = sqlc.arg(id);
 

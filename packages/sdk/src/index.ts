@@ -2481,14 +2481,19 @@ export class VarlatchClient {
     return this.request("POST", "/v1/me/push/options", subscription);
   }
 
-  /** Notify this browser, with an assertion over the challenge started for it. */
-  addMyPushSubscription(subscription: PushSubscriptionInput, assertion: unknown): Promise<PushState> {
-    return this.request("POST", "/v1/me/push", { ...subscription, assertion });
+  /** Notify this browser, with an assertion over the challenge started for it. model is the device's ("Pixel 9a"), when known. */
+  addMyPushSubscription(subscription: PushSubscriptionInput, assertion: unknown, model?: string): Promise<PushState> {
+    return this.request("POST", "/v1/me/push", { ...subscription, assertion, model });
   }
 
   /** This browser signed in again with its subscription. kept is false when the server has none for it. */
-  keepMyPushSubscription(endpoint: string): Promise<{ kept: boolean }> {
-    return this.request("PUT", "/v1/me/push/session", { endpoint });
+  keepMyPushSubscription(endpoint: string, model?: string): Promise<{ kept: boolean }> {
+    return this.request("PUT", "/v1/me/push/session", { endpoint, model });
+  }
+
+  /** Rename one of the browsers the caller's messages go to. */
+  renameMyPushSubscription(id: string, name: string): Promise<void> {
+    return this.request("PATCH", `/v1/me/push/${encodeURIComponent(id)}`, { name });
   }
 
   /** Stop notifying one of the caller's browsers; no passkey. */

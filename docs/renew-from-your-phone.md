@@ -193,9 +193,12 @@ approve from the message itself.
 - **Signing out ends it.** Signing in again after your sign-in merely ran out does
   not: your phone is still told.
 - **Turn it off** in the same place, for the phone in your hand or for another
-  device in the list. You can have up to 10 devices. Two with the same name, such as
-  **Chrome on Linux**? From **0.76.3**, each has **Send a test**: the message shows up on
-  the device it is, and one where notifications were turned off leaves the list.
+  device in the list: from **0.76.4**, in its **⋮** menu. You can have up to 10 devices.
+- **Each device has a name.** From **0.76.4**, an Android phone is listed by its model,
+  such as **Pixel 9a**, when its browser tells it. Others show their browser, such as
+  **Safari on iPhone**. Choose **Rename** in the **⋮** menu to give one your own name.
+- **Not sure which one it is?** From **0.76.3**, each has **Send a test**: the message
+  shows up on the device it is, and one where notifications were turned off leaves the list.
 
 [Phone notifications](reference/phone-notifications.md) has what is sent, through
 whom, and what your server needs.

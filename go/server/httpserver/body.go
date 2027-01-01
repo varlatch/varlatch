@@ -107,9 +107,14 @@ var bodySchemas = map[string][]bodyField{
 		{name: "p256dh", kind: kindString, required: true, min: 1, max: 128},
 		{name: "auth", kind: kindString, required: true, min: 1, max: 64},
 		{name: "assertion", kind: kindRecord, required: true},
+		{name: "model", kind: kindString, min: 1, max: 64},
 	},
 	"PUT /v1/me/push/session": {
 		{name: "endpoint", kind: kindString, required: true, min: 1, max: 2048},
+		{name: "model", kind: kindString, min: 1, max: 64},
+	},
+	"PATCH /v1/me/push/{subscription}": {
+		{name: "name", kind: kindString, required: true, min: 1, max: 64},
 	},
 }
 

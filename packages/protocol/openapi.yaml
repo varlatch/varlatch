@@ -4817,6 +4817,11 @@ paths:
                   type: object
                   additionalProperties: true
                   description: WebAuthn authentication response (AuthenticationResponseJSON).
+                model:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  description: The device's model when the browser gives it ("Pixel 9a"), used as the name. Otherwise the name comes from the User-Agent.
       responses:
         "200":
           description: The caller's phone notifications
@@ -4886,6 +4891,11 @@ paths:
                 endpoint:
                   type: string
                   description: The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters.
+                model:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  description: The device's model when the browser gives it. It replaces a name made from the User-Agent, never one the caller chose.
       responses:
         "200":
           description: Whether the caller has this subscription
@@ -4900,6 +4910,33 @@ paths:
         default: { $ref: "#/components/responses/Error" }
 
   /me/push/{subscription}:
+    patch:
+      tags: [identities]
+      operationId: renameMyPushSubscription
+      summary: >
+        Rename one of the browsers the caller's renewal requests are announced
+        to (capability account.push). White space is collapsed and invisible
+        characters are dropped; two may have the same name. One that is gone,
+        or another person's, is RESOURCE_NOT_FOUND. identity.push_renamed is
+        recorded. Requires a human's dashboard session bearer.
+      parameters:
+        - name: subscription
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        "204": { description: Renamed }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
     delete:
       tags: [identities]
       operationId: removeMyPushSubscription
@@ -11423,7 +11460,7 @@ components:
         id: { type: string }
         name:
           type: [string, "null"]
-          description: What the browser said it is when it was chosen, such as "Chrome on Android".
+          description: The name the caller gave it, else what the browser says it is, such as "Pixel 9a" or "Chrome on Android".
         current:
           type: boolean
           description: Chosen in, or kept by, the session that asks.

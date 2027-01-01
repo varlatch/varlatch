@@ -159,6 +159,31 @@ func (q *Queries) MovePushSubscription(ctx context.Context, arg MovePushSubscrip
 	return result.RowsAffected()
 }
 
+const namePushSubscription = `-- name: NamePushSubscription :exec
+UPDATE push_subscriptions SET name = ?1
+WHERE endpoint_hash = ?2 AND identity_id = ?3
+  AND (name IS NULL OR name = ?4)
+`
+
+type NamePushSubscriptionParams struct {
+	Name         sql.NullString
+	EndpointHash string
+	IdentityID   string
+	Label        sql.NullString
+}
+
+// What the device says it is replaces the name made from its User-Agent, never
+// one its person chose.
+func (q *Queries) NamePushSubscription(ctx context.Context, arg NamePushSubscriptionParams) error {
+	_, err := q.db.ExecContext(ctx, namePushSubscription,
+		arg.Name,
+		arg.EndpointHash,
+		arg.IdentityID,
+		arg.Label,
+	)
+	return err
+}
+
 const pushKey = `-- name: PushKey :one
 
 SELECT id, public_key, private_envelope, root_kek_version, created_at FROM push_keys WHERE id = 1
@@ -275,6 +300,24 @@ type RecordPushResultParams struct {
 func (q *Queries) RecordPushResult(ctx context.Context, arg RecordPushResultParams) error {
 	_, err := q.db.ExecContext(ctx, recordPushResult, arg.Now, arg.Result, arg.ID)
 	return err
+}
+
+const renamePushSubscription = `-- name: RenamePushSubscription :execrows
+UPDATE push_subscriptions SET name = ?1 WHERE id = ?2 AND identity_id = ?3
+`
+
+type RenamePushSubscriptionParams struct {
+	Name       sql.NullString
+	ID         string
+	IdentityID string
+}
+
+func (q *Queries) RenamePushSubscription(ctx context.Context, arg RenamePushSubscriptionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, renamePushSubscription, arg.Name, arg.ID, arg.IdentityID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updatePushKeyWrapped = `-- name: UpdatePushKeyWrapped :exec

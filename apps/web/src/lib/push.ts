@@ -29,6 +29,24 @@ export function deviceWord(): "phone" | "tablet" | "computer" {
   return /iPhone|iPod|Android|Mobile/.test(ua) ? "phone" : "computer";
 }
 
+/**
+ * What this phone or tablet is called by its maker ("Pixel 9a"), when its
+ * browser says so and it is a name people know: some give only a code
+ * ("SM-S921B"). Undefined for computers, which never say.
+ */
+export async function deviceModel(): Promise<string | undefined> {
+  type ClientHints = { getHighEntropyValues(hints: string[]): Promise<{ model?: string }> };
+  const hints = (navigator as Navigator & { userAgentData?: ClientHints }).userAgentData;
+  if (!hints || deviceWord() === "computer") return undefined;
+  try {
+    const model = (await hints.getHighEntropyValues(["model"])).model?.trim() ?? "";
+    if (/^SM-/.test(model)) return `Samsung ${deviceWord()}`;
+    return /[a-z]{3}/.test(model) ? model.slice(0, 64) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function localSubscription(): Promise<PushSubscription | null> {
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null;
   const registration = await navigator.serviceWorker.getRegistration("/");

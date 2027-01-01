@@ -27,8 +27,30 @@ vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api, ident
 vi.mock("@simplewebauthn/browser", () => ({ startAuthentication: fake.startAuthentication }));
 vi.mock("../src/shell/Shell", () => ({ errorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)) }));
 vi.mock("../src/components/Toast", () => ({ useToast: () => fake.toast }));
+vi.mock("../src/components/Dialog", () => ({
+  Dialog: ({ children, footer, title, "data-testid": id }: { children: React.ReactNode; footer: React.ReactNode; title: string; "data-testid"?: string }) => (
+    <div data-testid={id}>
+      {title}
+      {children}
+      {footer}
+    </div>
+  ),
+}));
+vi.mock("../src/components/ui", async (original) => ({
+  ...(await original<object>()),
+  Menu: ({ items }: { items: { label: string; onSelect: () => void; "data-testid": string }[] }) => (
+    <>
+      {items.map((i) => (
+        <button key={i["data-testid"]} data-testid={i["data-testid"]} onClick={i.onSelect}>
+          {i.label}
+        </button>
+      ))}
+    </>
+  ),
+}));
 vi.mock("../src/features/projects/hooks", () => ({ useCapability: () => fake.capability }));
 
+import { deviceModel } from "../src/lib/push";
 import { PhoneNotificationsCard } from "../src/features/renewal/PhoneNotificationsCard";
 import { PushKeeper } from "../src/features/renewal/PushKeeper";
 
@@ -45,9 +67,9 @@ const browser = (id: string, over: Partial<PushBrowser> = {}): PushBrowser => ({
 const state = (...subscriptions: PushBrowser[]): PushState => ({ publicKey: "KEY", subscriptions });
 
 /** A browser with web push, or one without. */
-function device(userAgent: string, push = true) {
+function device(userAgent: string, push = true, model?: string) {
   const registration = { pushManager: { getSubscription: async () => fake.subscription, subscribe } };
-  vi.stubGlobal("navigator", { userAgent, maxTouchPoints: 5, ...(push && { serviceWorker: { register: vi.fn(), ready: Promise.resolve(registration), getRegistration: async () => registration } }) });
+  vi.stubGlobal("navigator", { userAgent, maxTouchPoints: 5, ...(model !== undefined && { userAgentData: { getHighEntropyValues: async () => ({ model }) } }), ...(push && { serviceWorker: { register: vi.fn(), ready: Promise.resolve(registration), getRegistration: async () => registration } }) });
   const Notification = { requestPermission: vi.fn(async () => fake.permission) };
   vi.stubGlobal("Notification", Notification);
   vi.stubGlobal("window", push ? { PushManager: class {}, Notification } : {});
@@ -94,20 +116,54 @@ beforeEach(() => {
     }),
     testMyPushSubscription: vi.fn(async () => ({ result: "delivered" })),
     removeMyPushSubscription: vi.fn(async () => undefined),
+    renameMyPushSubscription: vi.fn(async () => undefined),
     keepMyPushSubscription: vi.fn(async () => ({ kept: true })),
   };
 });
 
 it("turns on with one button: the browser's question, then the passkey", async () => {
+  device(ANDROID, true, "Pixel 9a");
   await mount(<PhoneNotificationsCard />);
   expect(text(one("push-allow"))).toBe("Allow notifications");
   await click("push-allow");
   expect(subscribe).toHaveBeenCalledWith({ userVisibleOnly: true, applicationServerKey: "KEY" });
   const sub = { endpoint: ENDPOINT, p256dh: "P", auth: "A" };
   expect(fake.api.startMyPushSubscription).toHaveBeenCalledWith(sub);
-  expect(fake.api.addMyPushSubscription).toHaveBeenCalledWith(sub, { id: "cred" });
+  expect(fake.api.addMyPushSubscription).toHaveBeenCalledWith(sub, { id: "cred" }, "Pixel 9a");
   expect(text(one("push-on"))).toBe("On for this phone, for all your computers.");
   expect(all("push-allow")).toHaveLength(0);
+});
+
+it.each([
+  [ANDROID, "Pixel 9a", "Pixel 9a"],
+  [ANDROID, "SM-S921B", "Samsung phone"],
+  [ANDROID.replace(" Mobile", ""), "SM-X710", "Samsung tablet"],
+  // A code is no clearer than "Chrome on Android".
+  [ANDROID, "CPH2609", undefined],
+  [ANDROID, "", undefined],
+  [ANDROID, undefined, undefined],
+  ["Mozilla/5.0 (X11; Linux x86_64) Chrome/143.0.0.0 Safari/537.36", "Some Model", undefined],
+])("names a device by its model when that is a name: %s %s", async (userAgent, model, name) => {
+  device(userAgent, true, model);
+  expect(await deviceModel()).toBe(name);
+});
+
+it("renames a device in the list, and says why a name is refused", async () => {
+  fake.subscription = subscribed();
+  fake.api.getMyPush = vi.fn(async () => state(browser("psh_1", { current: true, name: "Pixel 9a" }), browser("psh_2", { name: "Chrome on Linux" })));
+  await mount(<PhoneNotificationsCard />);
+  expect(text(one("push-list"))).toMatch(/Pixel 9aThis phone.*Chrome on Linux/);
+  await click("push-rename-psh_2");
+  const type = (value: string) => act(async () => one("rename-input").props.onChange({ target: { value } }));
+  await type("Work PC");
+  fake.api.renameMyPushSubscription!.mockRejectedValueOnce(new VarlatchApiError(400, { code: "VALIDATION_FAILED" as never, message: "name: must be 1 to 64 visible characters", requestId: "r" }));
+  await click("rename-save");
+  expect(text(one("rename-device"))).toContain("Use 1 to 64 visible characters.");
+  const reads = fake.api.getMyPush.mock.calls.length;
+  await click("rename-save");
+  expect(fake.api.renameMyPushSubscription).toHaveBeenLastCalledWith("psh_2", "Work PC");
+  expect(all("rename-device")).toHaveLength(0);
+  expect(fake.api.getMyPush.mock.calls.length).toBeGreaterThan(reads);
 });
 
 it("says what to do when notifications are blocked, and when the passkey is not given", async () => {
@@ -209,7 +265,7 @@ it("keeps this browser's subscription with the session, and drops one the server
   expect(fake.api.keepMyPushSubscription).not.toHaveBeenCalled();
   fake.subscription = subscribed();
   await mount(<PushKeeper />);
-  expect(fake.api.keepMyPushSubscription).toHaveBeenCalledWith(ENDPOINT);
+  expect(fake.api.keepMyPushSubscription).toHaveBeenCalledWith(ENDPOINT, undefined);
   expect(unsubscribe).not.toHaveBeenCalled();
   fake.api.keepMyPushSubscription = vi.fn(async () => Promise.reject(new Error("offline")));
   await mount(<PushKeeper />);

@@ -5,6 +5,18 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## 0.76.4 (2027-01-01)
+
+The devices that get a message have clear names. Only the server needs the update. No
+database change: going back to 0.76.3, 0.76.2, 0.76.1 or 0.76.0 stays possible.
+
+### Changed
+
+- **Your phone is listed as "Pixel 9a", not "Chrome on Android".** Under **Messages go
+  to**, an Android phone or tablet has the name of its model, when its browser tells it. One you
+  turned on earlier gets it the next time you open Varlatch there.
+- **You can rename each device** in its **⋮** menu, where **Turn off** is now too.
+
 ## 0.76.3 (2027-01-01)
 
 **My computers** says which devices get a message when a computer asks. Only the server

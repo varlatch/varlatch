@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/varlatch/varlatch/go/lib/envelope"
 	"github.com/varlatch/varlatch/go/lib/storage"
@@ -43,10 +44,11 @@ import (
 //     it was chosen in when that is signed out (auth.deleteSession), not when it only
 //     expires.
 
-// The audit events of phone notifications. Neither holds the address.
+// The audit events of phone notifications. None holds the address.
 const (
 	EventSubscribed   = "identity.push_subscribed"
 	EventUnsubscribed = "identity.push_unsubscribed"
+	EventRenamed      = "identity.push_renamed"
 )
 
 const (
@@ -272,10 +274,16 @@ func (p *Push) Start(ctx context.Context, identityID, sessionID string, sub webp
 	return p.Auth.StartPushSubscription(ctx, identityID, sessionID, value)
 }
 
+// BrowserName is what a browser says it is: its device's model ("Pixel 9a")
+// when it gave one, and the label of its User-Agent ("Chrome on Android").
+type BrowserName struct{ Model, Label string }
+
+func (n BrowserName) model() string { return auth.CleanMachineName(n.Model) }
+
 // Subscribe chooses the browser with the passkey Start asked for, named
-// after its User-Agent. A browser another person had chosen is theirs no
+// after what it says it is. A browser another person had chosen is theirs no
 // longer.
-func (p *Push) Subscribe(ctx context.Context, identityID, sessionID string, sub webpush.Subscription, name *string, assertion json.RawMessage, requestID string) error {
+func (p *Push) Subscribe(ctx context.Context, identityID, sessionID string, sub webpush.Subscription, name BrowserName, assertion json.RawMessage, requestID string) error {
 	sub, value, err := p.check(ctx, sub)
 	if err != nil {
 		return err
@@ -316,9 +324,9 @@ func (p *Push) Subscribe(ctx context.Context, identityID, sessionID string, sub 
 		if err != nil {
 			return err
 		}
-		var label sql.NullString
-		if name != nil && *name != "" {
-			label = sql.NullString{String: *name, Valid: true}
+		label := sql.NullString{String: name.model(), Valid: true}
+		if label.String == "" {
+			label = sql.NullString{String: name.Label, Valid: name.Label != ""}
 		}
 		if err := q.InsertPushSubscription(ctx, query.InsertPushSubscriptionParams{
 			ID: id, IdentityID: identityID, AuthSessionID: sessionID, EndpointHash: hash, SubscriptionEnvelope: sealed,
@@ -348,8 +356,9 @@ func liveSession(ctx context.Context, q *query.Queries, identityID, sessionID st
 
 // Keep moves this browser's subscription to the session it signed in with
 // now, so that signing out ends it. false when the server has none for it
-// and this person: the browser may drop its own.
-func (p *Push) Keep(ctx context.Context, identityID, sessionID, endpoint string) (bool, error) {
+// and this person: the browser may drop its own. One chosen before it gave
+// its model gets that name now.
+func (p *Push) Keep(ctx context.Context, identityID, sessionID, endpoint string, name BrowserName) (bool, error) {
 	c, err := Parse(endpoint)
 	if err != nil {
 		return false, refusePush(ReasonInvalid)
@@ -362,10 +371,46 @@ func (p *Push) Keep(ctx context.Context, identityID, sessionID, endpoint string)
 		}
 		n, err := q.MovePushSubscription(ctx, query.MovePushSubscriptionParams{AuthSessionID: sessionID, EndpointHash: endpointHash(c.URL), IdentityID: identityID})
 		kept = n > 0
-		return err
+		if err != nil || !kept || name.model() == "" {
+			return err
+		}
+		return q.NamePushSubscription(ctx, query.NamePushSubscriptionParams{Name: sql.NullString{String: name.model(), Valid: true},
+			EndpointHash: endpointHash(c.URL), IdentityID: identityID, Label: sql.NullString{String: name.Label, Valid: true}})
 	})
 	return kept, err
 }
+
+// Rename gives one of the person's browsers the name they chose.
+func (p *Push) Rename(ctx context.Context, identityID, id, name, requestID string) error {
+	name = auth.CleanMachineName(name)
+	if n := utf8.RuneCountInString(name); n < 1 || n > auth.MachineNameMax {
+		return domainerr.New("VALIDATION_FAILED", "name: must be 1 to 64 visible characters")
+	}
+	return p.Auth.Store().Write(ctx, func(tx *storage.Tx) error {
+		q := query.New(tx)
+		row, err := findBrowser(ctx, q, identityID, id)
+		if err != nil {
+			return err
+		}
+		if row == nil {
+			return errNoBrowser
+		}
+		if row.Name.String == name {
+			return nil
+		}
+		if _, err := q.RenamePushSubscription(ctx, query.RenamePushSubscriptionParams{Name: sql.NullString{String: name, Valid: true}, ID: id, IdentityID: identityID}); err != nil {
+			return err
+		}
+		_, err = audit.Record(ctx, tx, audit.Event{
+			Type: EventRenamed, Decision: audit.Info, ActorIdentityID: &identityID, RequestID: &requestID,
+			Resource: jsvalue.Object{{Key: "identityId", Value: identityID}, {Key: "subscriptionId", Value: id}},
+			Metadata: jsvalue.Object{{Key: "previousName", Value: hostOrNull(row.Name.String)}, {Key: "name", Value: name}},
+		})
+		return err
+	})
+}
+
+var errNoBrowser = domainerr.New("RESOURCE_NOT_FOUND", "This device no longer gets notifications")
 
 // Remove forgets one of the person's browsers; one that is not theirs, or
 // gone, is not an error.
@@ -421,7 +466,7 @@ func (p *Push) Test(ctx context.Context, identityID, id string) (string, error) 
 		return "", err
 	}
 	if row == nil {
-		return "", domainerr.New("RESOURCE_NOT_FOUND", "This device no longer gets notifications")
+		return "", errNoBrowser
 	}
 	if err := p.countTest(identityID); err != nil {
 		return "", err

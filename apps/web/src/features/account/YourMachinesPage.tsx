@@ -9,11 +9,12 @@ import { useSession } from "../../lib/session";
 import { displayEmail } from "../../lib/identity";
 import { useMeRealtime } from "../../lib/realtime";
 import { countdown, formatDateTime, formatMoment, timeAgo, useNow } from "../../lib/time";
-import { Badge, Button, Callout, Checkbox, EmptyState, Field, Input, Menu, SectionCard, Skeleton, StatusDot, cn } from "../../components/ui";
+import { Badge, Button, Callout, Checkbox, EmptyState, Menu, SectionCard, Skeleton, StatusDot, cn } from "../../components/ui";
 import { CopyButton } from "../../components/CodeBlock";
 import { Dialog, useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { errorMessage, useCurrentOrg } from "../../shell/Shell";
+import { RenameDialog } from "./RenameDialog";
 import { addressChangedText, cappedText, closedText, duration, enableCommand, machinesKey, nameRefusal, passkeyRefusal, promptFailed, rememberText, renewalsKey, secureOrigin } from "../renewal/renewal";
 import { PhoneNotificationsCard } from "../renewal/PhoneNotificationsCard";
 import { useRenewalDecision } from "../renewal/useRenewalDecision";
@@ -236,7 +237,19 @@ export function YourMachinesPage() {
 
       <PhoneNotificationsCard />
 
-      {renamed && <RenameDialog key={renamed.id} machine={renamed} onClose={() => setRenaming(null)} onRenamed={changed} />}
+      {renamed && (
+        <RenameDialog
+          key={renamed.id}
+          name={renamed.name}
+          given={renamed.named}
+          hint="You see this name when it asks for more time."
+          rename={(name) => api.renameMyMachine(renamed.id, name)}
+          refusal={nameRefusal}
+          onClose={() => setRenaming(null)}
+          onRenamed={changed}
+          data-testid="rename-machine"
+        />
+      )}
       {toRemember && allowance && <RememberDialog key={toRemember.id} machine={toRemember} allowance={allowance} onClose={() => setRemembering(null)} onRemembered={changed} />}
     </div>
   );
@@ -713,76 +726,6 @@ function RememberDialog({ machine: m, allowance, onClose, onRemembered }: { mach
           )}
         </div>
       )}
-    </Dialog>
-  );
-}
-
-function RenameDialog({ machine: m, onClose, onRenamed }: { machine: MyMachine; onClose: () => void; onRenamed: () => void }) {
-  const { api } = useSession();
-  const [name, setName] = useState(m.name);
-  const rename = useMutation({
-    mutationFn: () => api.renameMyMachine(m.id, name),
-    onSuccess: () => {
-      onRenamed();
-      onClose();
-    },
-  });
-  const ready = name.trim() !== "" && !rename.isPending;
-  const submit = () => {
-    if (!ready) return;
-    if (m.named && name === m.name) onClose();
-    else rename.mutate();
-  };
-  return (
-    <Dialog
-      open
-      onClose={onClose}
-      size="sm"
-      title={`Rename ${m.name}`}
-      data-testid="rename-machine"
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="primary" loading={rename.isPending} disabled={!ready} onClick={submit} data-testid="rename-save">
-            Save
-          </Button>
-        </>
-      }
-    >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          submit();
-        }}
-      >
-        <Field
-          label="Name"
-          htmlFor="rename-name"
-          helpId="rename-help"
-          error={rename.error ? (nameRefusal(rename.error) ?? errorMessage(rename.error)) : undefined}
-          hint="You see this name when it asks for more time."
-        >
-          <Input
-            id="rename-name"
-            data-autofocus
-            data-testid="rename-input"
-            className="h-11 w-full text-base sm:h-9 sm:text-sm"
-            value={name}
-            maxLength={64}
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            invalid={Boolean(rename.error)}
-            aria-describedby="rename-help"
-            onChange={(e) => {
-              setName(e.target.value);
-              rename.reset();
-            }}
-          />
-        </Field>
-      </form>
     </Dialog>
   );
 }

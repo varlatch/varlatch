@@ -69,8 +69,9 @@ All routes need a person's dashboard session.
 | --- | --- |
 | `GET /v1/me/push` | `{"publicKey", "subscriptions": [{"id", "name", "current", "createdAt", "lastSentAt", "lastResult"}]}`. `publicKey` is the browser's `applicationServerKey`. |
 | `POST /v1/me/push/options` | `{"endpoint", "p256dh", "auth"}` from the browser's subscription: checks it and answers passkey options bound to you, this session and this subscription. |
-| `POST /v1/me/push` | The same with `"assertion"`: adds the browser. It needs a **trusted** passkey with a PIN, fingerprint or face. |
-| `PUT /v1/me/push/session` | `{"endpoint"}`: this browser signed in again. `{"kept": false}` when the server does not know it. |
+| `POST /v1/me/push` | The same with `"assertion"`: adds the browser. It needs a **trusted** passkey with a PIN, fingerprint or face. With `"model"` (from **0.76.4**), the device's model becomes its name. |
+| `PUT /v1/me/push/session` | `{"endpoint"}`: this browser signed in again. `{"kept": false}` when the server does not know it. With `"model"` (from **0.76.4**), a name such as "Chrome on Android" becomes the model; one you chose stays. |
+| `PATCH /v1/me/push/{subscription}` | `{"name"}`, 1 to 64 characters: renames the browser. From **0.76.4**. |
 | `POST /v1/me/push/{subscription}/test` | Sends a test message: `{"result": "delivered" \| "failed" \| "gone"}`. At most 10 in 10 minutes. |
 | `DELETE /v1/me/push/{subscription}` | Removes the browser, without a passkey. |
 
@@ -80,7 +81,8 @@ shown it.
 ## Audit and logs
 
 - `identity.push_subscribed` records the browser's name and the passkey that
-  confirmed it; `identity.push_unsubscribed` the reason: `removed`,
+  confirmed it; `identity.push_renamed` the old and the new name;
+  `identity.push_unsubscribed` the reason: `removed`,
   `another-account` or `gone`. Signing out, moving the installation and making a new
   signing key remove browsers too, without this event.
 - A refused passkey is `authentication.failed` with method `push-subscription`.

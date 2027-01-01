@@ -2040,7 +2040,8 @@ export interface paths {
         delete: operations["removeMyPushSubscription"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Rename one of the browsers the caller's renewal requests are announced to (capability account.push). White space is collapsed and invisible characters are dropped; two may have the same name. One that is gone, or another person's, is RESOURCE_NOT_FOUND. identity.push_renamed is recorded. Requires a human's dashboard session bearer. */
+        patch: operations["renameMyPushSubscription"];
         trace?: never;
     };
     "/me/push/{subscription}/test": {
@@ -5495,7 +5496,7 @@ export interface components {
         };
         PushBrowser: {
             id: string;
-            /** @description What the browser said it is when it was chosen, such as "Chrome on Android". */
+            /** @description The name the caller gave it, else what the browser says it is, such as "Pixel 9a" or "Chrome on Android". */
             name: string | null;
             /** @description Chosen in, or kept by, the session that asks. */
             current: boolean;
@@ -11273,6 +11274,8 @@ export interface operations {
                     assertion: {
                         [key: string]: unknown;
                     };
+                    /** @description The device's model when the browser gives it ("Pixel 9a"), used as the name. Otherwise the name comes from the User-Agent. */
+                    model?: string;
                 };
             };
         };
@@ -11335,6 +11338,8 @@ export interface operations {
                 "application/json": {
                     /** @description The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters. */
                     endpoint: string;
+                    /** @description The device's model when the browser gives it. It replaces a name made from the User-Agent, never one the caller chose. */
+                    model?: string;
                 };
             };
         };
@@ -11366,6 +11371,34 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description The browser gets no notifications */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    renameMyPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subscription: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Renamed */
             204: {
                 headers: {
                     [name: string]: unknown;

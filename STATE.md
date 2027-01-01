@@ -1,6 +1,6 @@
 # Varlatch handoff
 
-The current release is [0.76.3](https://github.com/varlatch/varlatch/releases/tag/v0.76.3).
+The current release is [0.76.4](https://github.com/varlatch/varlatch/releases/tag/v0.76.4).
 Use the release tag for shipped behavior. The Go binaries use a development
 version string unless the release build sets one.
 

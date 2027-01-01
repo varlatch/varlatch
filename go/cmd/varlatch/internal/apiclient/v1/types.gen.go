@@ -7855,7 +7855,7 @@ type PushBrowser struct {
 	LastResult nullable.Nullable[PushBrowserLastResult] `json:"lastResult"`
 	LastSentAt nullable.Nullable[time.Time]             `json:"lastSentAt"`
 
-	// Name What the browser said it is when it was chosen, such as "Chrome on Android".
+	// Name The name the caller gave it, else what the browser says it is, such as "Pixel 9a" or "Chrome on Android".
 	Name nullable.Nullable[string] `json:"name"`
 }
 
@@ -9413,6 +9413,9 @@ type AddMyPushSubscriptionJSONBody struct {
 	// Endpoint The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters.
 	Endpoint string `json:"endpoint"`
 
+	// Model The device's model when the browser gives it ("Pixel 9a"), used as the name. Otherwise the name comes from the User-Agent.
+	Model *string `json:"model,omitempty"`
+
 	// P256dh The subscription's public key (keys.p256dh), base64url.
 	P256dh string `json:"p256dh"`
 }
@@ -9433,6 +9436,14 @@ type StartMyPushSubscriptionJSONBody struct {
 type KeepMyPushSubscriptionJSONBody struct {
 	// Endpoint The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters.
 	Endpoint string `json:"endpoint"`
+
+	// Model The device's model when the browser gives it. It replaces a name made from the User-Agent, never one the caller chose.
+	Model *string `json:"model,omitempty"`
+}
+
+// RenameMyPushSubscriptionJSONBody defines parameters for RenameMyPushSubscription.
+type RenameMyPushSubscriptionJSONBody struct {
+	Name string `json:"name"`
 }
 
 // TestMyPushSubscription200JSONResponseBodyResult defines parameters for TestMyPushSubscription.
@@ -10681,6 +10692,9 @@ type StartMyPushSubscriptionJSONRequestBody StartMyPushSubscriptionJSONBody
 
 // KeepMyPushSubscriptionJSONRequestBody defines body for KeepMyPushSubscription for application/json ContentType.
 type KeepMyPushSubscriptionJSONRequestBody KeepMyPushSubscriptionJSONBody
+
+// RenameMyPushSubscriptionJSONRequestBody defines body for RenameMyPushSubscription for application/json ContentType.
+type RenameMyPushSubscriptionJSONRequestBody RenameMyPushSubscriptionJSONBody
 
 // ApproveSeveralRenewalsJSONRequestBody defines body for ApproveSeveralRenewals for application/json ContentType.
 type ApproveSeveralRenewalsJSONRequestBody ApproveSeveralRenewalsJSONBody
