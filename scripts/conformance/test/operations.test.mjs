@@ -252,7 +252,7 @@ test("expect/go-binary.json lacks every operation but the ones the Go server has
     // A person's notification URL, which only the Go server has.
     "getMyNotificationUrl", "startNotificationUrlChange", "setMyNotificationUrl", "clearMyNotificationUrl",
     // ADR-0082: a person's phone notifications, which only the Go server has.
-    "getMyPush", "startMyPushSubscription", "addMyPushSubscription", "keepMyPushSubscription", "removeMyPushSubscription", "testMyPushSubscription",
+    "getMyPush", "startMyPushSubscription", "addMyPushSubscription", "keepMyPushSubscription", "renameMyPushSubscription", "removeMyPushSubscription", "testMyPushSubscription",
     // ADR-0074: remote renewal, which only the Go server has.
     "createRenewalEnrollment", "getRenewalEnrollmentStatus", "cancelRenewalEnrollment",
     "createRenewal", "getRenewalStatus", "cancelRenewal", "endRenewalChains",
