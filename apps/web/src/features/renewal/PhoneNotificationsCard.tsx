@@ -44,6 +44,7 @@ export function PhoneNotificationsCard() {
   // Oldest first: a leftover of this session comes before the one in use.
   const mine = data?.here ? data.subscriptions.filter((b) => b.current).at(-1) : undefined;
   const others = data?.subscriptions.filter((b) => b !== mine) ?? [];
+  const listed = mine ? [mine, ...others] : others;
   // A new computer's browser needs nothing: one device is told about every computer.
   const elsewhere = device === "computer" && !mine && others.some((b) => !b.current);
   const reload = () => qc.invalidateQueries({ queryKey: pushKey });
@@ -121,20 +122,10 @@ export function PhoneNotificationsCard() {
   else if (!data) body = <p className="text-[13px] text-deny">{errorMessage(state.error)}</p>;
   else if (mine)
     body = (
-      <>
-        <p className="flex items-center gap-2 text-[13.5px]" data-testid="push-on">
-          <CircleCheck size={16} className="shrink-0 text-allow" aria-hidden="true" />
-          On for this {device}, for all your computers.
-        </p>
-        <div className="flex gap-2">
-          <Button className={big} loading={busy === `test-${mine.id}`} disabled={busy !== null} data-testid="push-test" onClick={() => void test(mine)}>
-            Send a test
-          </Button>
-          <Button variant="ghost" className={big} loading={busy === mine.id} disabled={busy !== null} data-testid="push-off" onClick={() => void remove(mine)}>
-            Turn off
-          </Button>
-        </div>
-      </>
+      <p className="flex items-center gap-2 text-[13.5px]" data-testid="push-on">
+        <CircleCheck size={16} className="shrink-0 text-allow" aria-hidden="true" />
+        On for this {device}, for all your computers.
+      </p>
     );
   else if (elsewhere)
     body = (
@@ -174,7 +165,7 @@ export function PhoneNotificationsCard() {
   return (
     <SectionCard
       title="Get a message when a computer asks"
-      description={elsewhere ? "These devices get it. You turn it on once, not for each computer." : device === "computer" ? "Open this page on your phone to get them there. Or get them on this computer." : `It shows on this ${device}, even when it is locked. Tap it to answer.`}
+      description={elsewhere ? "These devices get it. You turn it on once, not for each computer." : device === "computer" ? (mine ? "Open this page on your phone to get them there too." : "Open this page on your phone to get them there. Or get them on this computer.") : `It shows on this ${device}, even when it is locked. Tap it to answer.`}
       data-testid="phone-notifications"
     >
       <div className="space-y-3 px-5 py-4">
@@ -194,28 +185,31 @@ export function PhoneNotificationsCard() {
           </p>
         )}
       </div>
-      {others.length > 0 && (
-        <div className="border-t border-bd" data-testid="push-others">
-          <p className="px-5 pt-3 text-[13px] text-muted">{mine && "Also on for these devices. "}Not sure which one it is? Send a test and see where it shows up.</p>
-          <ul>
-            {others.map((b) => (
-              <li key={b.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 text-[13px]">
-                {/Android|iPhone|iPad/.test(b.name ?? "") ? (
-                  <Smartphone size={15} className="shrink-0 text-muted" aria-hidden="true" />
-                ) : (
-                  <Laptop size={15} className="shrink-0 text-muted" aria-hidden="true" />
-                )}
-                <span className="min-w-0 flex-1 max-sm:basis-[80%]">
-                  {b.name ?? "Another device"} <span className="text-xs text-muted">· turned on {formatMoment(b.createdAt)}</span>
-                </span>
-                <Button className={big} loading={busy === `test-${b.id}`} disabled={busy !== null} data-testid={`push-test-${b.id}`} onClick={() => void test(b)}>
-                  Send a test
-                </Button>
-                <Button variant="ghost" className={big} loading={busy === b.id} disabled={busy !== null} data-testid={`push-remove-${b.id}`} onClick={() => void remove(b)}>
-                  Turn off
-                </Button>
-              </li>
-            ))}
+      {listed.length > 0 && (
+        <div className="border-t border-bd" data-testid="push-list">
+          <h3 className="px-5 pt-4 text-[13.5px] font-medium">Messages go to</h3>
+          {others.length > 0 && <p className="px-5 pt-0.5 text-[13px] text-muted">Not sure which one it is? Send a test and see where it shows up.</p>}
+          <ul className="pb-1 pt-1">
+            {listed.map((b) => {
+              const here = b === mine;
+              const phone = here ? device !== "computer" : /Android|iPhone|iPad/.test(b.name ?? "");
+              const Icon = phone ? Smartphone : Laptop;
+              return (
+                <li key={b.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2 text-[13px]">
+                  <Icon size={15} className="shrink-0 text-muted" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 max-sm:basis-[80%]">
+                    {here ? `This ${device === "computer" ? "browser" : device}` : (b.name ?? "Another device")}{" "}
+                    <span className="text-xs text-muted">· turned on {formatMoment(b.createdAt)}</span>
+                  </span>
+                  <Button className={big} loading={busy === `test-${b.id}`} disabled={busy !== null} data-testid={here ? "push-test" : `push-test-${b.id}`} onClick={() => void test(b)}>
+                    Send a test
+                  </Button>
+                  <Button variant="ghost" className={big} loading={busy === b.id} disabled={busy !== null} data-testid={here ? "push-off" : `push-remove-${b.id}`} onClick={() => void remove(b)}>
+                    Turn off
+                  </Button>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

@@ -133,8 +133,9 @@ it("tests and turns off this device, and turns off another", async () => {
   fake.subscription = subscribed();
   fake.api.getMyPush = vi.fn(async () => state(browser("psh_1", { current: true }), browser("psh_2", { name: "Safari on iPhone" })));
   await mount(<PhoneNotificationsCard />);
-  expect(text(one("push-others"))).toContain("Safari on iPhone");
-  expect(text(one("push-others"))).not.toContain("Chrome on Android");
+  expect(text(one("push-list"))).toContain("Safari on iPhone");
+  expect(text(one("push-list"))).toContain("Messages go to");
+  expect(text(one("push-list"))).toContain("This phone");
   await click("push-test");
   expect(fake.api.testMyPushSubscription).toHaveBeenCalledWith("psh_1");
   // Another device's test shows which one it is; one that is gone leaves this device on.
