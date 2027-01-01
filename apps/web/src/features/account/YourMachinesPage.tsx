@@ -599,7 +599,7 @@ function EnableCommand({ className }: { className?: string }) {
   );
 }
 
-/** What a session without a name of its own is called by the server: the client's label. Signed in with a CLI before 0.77.0. */
+/** What a session without a name of its own is called by the server: the client's label. Signed in with a CLI before 0.76.1. */
 const unnamed = (s: MyMachineSession) => /^varlatch (CLI|MCP) /.test(s.name);
 
 /** CLI sessions that cannot ask: each with what turns that on. */

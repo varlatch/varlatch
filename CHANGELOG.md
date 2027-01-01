@@ -5,7 +5,11 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.76.1 (2027-01-01)
+
+**My computers** says which computer it means, and no longer offers to turn on
+notifications that are already on. No database change: going back to 0.76.0 or 0.75.0
+stays possible.
 
 ### Changed
 
@@ -17,6 +21,12 @@ fixes.
   is told about all your computers, also ones you add later. In a new computer's
   browser, **My computers** now says so, where it showed a large **Allow
   notifications** button.
+
+### Fixed
+
+- **Allow notifications no longer comes back after `varlatch login`.** Signing in a
+  computer signs its browser in again, and a dashboard page that was open then
+  showed this browser's notifications as off. They were still on.
 
 ## 0.76.0 (2027-01-01)
 

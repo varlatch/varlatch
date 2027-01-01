@@ -301,7 +301,7 @@ const GENERIC_NAMES = new Set(["browser-handoff login", "device sign-in"]);
 function label(c: OwnCredential): string {
   const client = (c as OwnCredential & { client?: string | null }).client;
   if (c.kind === "browser") return client ? `Browser · ${client}` : "Browser session";
-  // The CLI names a sign-in after its computer; before 0.77.0 it sent no name, and the server wrote how it was made.
+  // The CLI names a sign-in after its computer; before 0.76.1 it sent no name, and the server wrote how it was made.
   const computer = c.name && !GENERIC_NAMES.has(c.name) ? c.name : null;
   if (c.kind === "cli") return [computer ?? (client ? "Terminal" : (c.name ?? "Terminal")), client].filter(Boolean).join(" · ");
   return c.name ?? c.kind;
