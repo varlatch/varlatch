@@ -173,8 +173,8 @@ for the same session: sign in again (`varlatch login`), then run
 `remote-renewal enable`.
 
 Signing out with `varlatch logout`, or signing in again, ends the
-session and every renewal of it. From **0.76.2**, `varlatch login` then asks
-whether the new session may ask for renewals too, under the same computer name,
+session and every renewal of it. From **0.76.2**, when you sign in again,
+`varlatch login` asks whether the new session may ask for renewals too, under the same computer name,
 confirmed with a passkey. Check `logout`'s output to confirm the server
 ended them: when the server cannot be reached (or another session is newer),
 the CLI says the sessions stay live until expiry or until ended from the

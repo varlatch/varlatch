@@ -304,7 +304,9 @@ func (m *Machine) settle(staged *Key, e *Enrollment) (EnrollResult, error) {
 			if err != nil || cur == nil || cur.EnrollmentOperationID != staged.EnrollmentOperationID {
 				return false, err
 			}
-			return false, s.files.Confirm(cur, e.ChainID, Fingerprint(cur.PublicKey))
+			// The server has the name its person confirmed from here on.
+			s.j.MachineName = ""
+			return true, s.files.Confirm(cur, e.ChainID, Fingerprint(cur.PublicKey))
 		})
 		return res, err
 	case EnrollmentCancelled, EnrollmentExpired:
