@@ -361,7 +361,13 @@ cannot have the same name while they are signed in or can still ask. The menu of
 a machine has **Rename**, **Stop it asking** (it can no longer ask; its session
 runs out) and **Sign out** (that, and its session ends now). A computer without remote
 renewal is in the same list: choose **Let it ask for more time** for the command that
-turns it on. A new `varlatch login` on a computer turns it off again.
+turns it on.
+
+A new `varlatch login` on a computer starts a new session, which may not ask yet. From
+**0.76.2**, with both the server and the CLI on it, `varlatch login` asks whether to keep
+it on: press Enter and confirm with your passkey. The computer keeps the name you gave it.
+Where nobody can answer (a script, a coding agent), it prints the command instead. It
+does not ask when you had chosen **Stop it asking** or **Sign out**.
 
 Machines that work unattended, such as CI jobs and servers, are under **Access →
 Machines** instead.

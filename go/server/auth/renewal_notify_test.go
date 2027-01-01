@@ -159,7 +159,7 @@ func TestRenewalNotificationDroppedOnClose(t *testing.T) {
 			}
 		}, auth.RenewalCapped},
 		{"chain ended by the machine", func(t *testing.T, e *env, me signedIn, k *softKey, m *machine, id string) {
-			if got, err := e.svc.EndRenewalChains(e.ctx, []string{m.token}, "req_end"); err != nil || got != auth.ChainEndEnded {
+			if got, _, err := e.svc.EndRenewalChains(e.ctx, []string{m.token}, "req_end"); err != nil || got != auth.ChainEndEnded {
 				t.Fatalf("%s %v", got, err)
 			}
 		}, auth.RenewalChainEnded},

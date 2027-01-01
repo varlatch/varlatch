@@ -5787,6 +5787,13 @@ paths:
                 required: [status]
                 properties:
                   status: { type: string, enum: [unknown, not-tip, ended] }
+                  machineName:
+                    type: string
+                    description: >
+                      The name of the machine whose chain this call ended
+                      while it was still allowed to ask, so that a new
+                      sign-in there can offer to keep that on. Left out
+                      otherwise, and by servers older than 0.76.2.
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 

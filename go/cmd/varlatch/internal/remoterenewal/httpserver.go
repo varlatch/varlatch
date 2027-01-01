@@ -200,9 +200,9 @@ func (h *HTTPServer) CancelRenewal(ctx context.Context, bearer string, key Signe
 	return stateOf(v), nil
 }
 
-func (h *HTTPServer) EndChains(ctx context.Context, bearers []string) (string, error) {
+func (h *HTTPServer) EndChains(ctx context.Context, bearers []string) (answer, machineName string, err error) {
 	if len(bearers) == 0 {
-		return EndUnknown, nil
+		return EndUnknown, "", nil
 	}
 	var body []byte
 	if len(bearers) > 1 {
@@ -210,14 +210,14 @@ func (h *HTTPServer) EndChains(ctx context.Context, bearers []string) (string, e
 	}
 	v, err := h.Client(bearers[0]).RequestBytes(ctx, "POST", "/v1/auth/renewal-chains/end", body, nil)
 	if err != nil {
-		return "", classify(err)
+		return "", "", classify(err)
 	}
 	status, _ := jsval.Get(v, "status")
 	switch status {
 	case EndEnded, EndNotTip, EndUnknown:
-		return status.(string), nil
+		return status.(string), field(v, "machineName"), nil
 	}
-	return "", &CallError{Kind: KindOther, Message: "the server's answer to ending the chain is not one this CLI knows"}
+	return "", "", &CallError{Kind: KindOther, Message: "the server's answer to ending the chain is not one this CLI knows"}
 }
 
 func (h *HTTPServer) Activate(ctx context.Context, bearer string) error {

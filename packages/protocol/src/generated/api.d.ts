@@ -12177,6 +12177,8 @@ export interface operations {
                     "application/json": {
                         /** @enum {string} */
                         status: "unknown" | "not-tip" | "ended";
+                        /** @description The name of the machine whose chain this call ended while it was still allowed to ask, so that a new sign-in there can offer to keep that on. Left out otherwise, and by servers older than 0.76.2. */
+                        machineName?: string;
                     };
                 };
             };

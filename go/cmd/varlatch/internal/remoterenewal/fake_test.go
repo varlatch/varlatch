@@ -221,9 +221,9 @@ func (f *fake) CancelRenewal(_ context.Context, bearer string, key Signer, op, i
 }
 
 // EndChains is the model's endRoute.
-func (f *fake) EndChains(_ context.Context, bearers []string) (string, error) {
+func (f *fake) EndChains(_ context.Context, bearers []string) (string, string, error) {
 	if err := f.hook("end"); err != nil {
-		return "", err
+		return "", "", err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -240,7 +240,7 @@ func (f *fake) EndChains(_ context.Context, bearers []string) (string, error) {
 	answer := (&s).EndRoute(bits)
 	f.fromModelServer(s)
 	f.endAnswers = append(f.endAnswers, answer)
-	return answer, nil
+	return answer, "", nil
 }
 
 func (f *fake) Activate(_ context.Context, bearer string) error {

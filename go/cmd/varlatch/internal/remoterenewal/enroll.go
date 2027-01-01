@@ -74,7 +74,7 @@ func (m *Machine) Enable(ctx context.Context) (EnrollResult, error) {
 	var takesMLDSA65 *bool
 	// name is what the machine proposes to be called, "" for a server that
 	// takes none.
-	name := ""
+	name, takesName := "", false
 	propose := func(s *step) (bool, error) {
 		entry, err := s.entry()
 		if err != nil {
@@ -134,6 +134,11 @@ func (m *Machine) Enable(ctx context.Context) (EnrollResult, error) {
 		if takesMLDSA65 == nil {
 			return false, nil
 		}
+		if takesName {
+			if name = s.j.MachineName; name == "" {
+				name = m.proposedName()
+			}
+		}
 		pub, priv, err := ed25519.GenerateKey(m.Random)
 		if err != nil {
 			return false, err
@@ -177,10 +182,8 @@ func (m *Machine) Enable(ctx context.Context) (EnrollResult, error) {
 			return enrollFailed(cerr), nil
 		}
 		takesMLDSA65 = &takes
-		if named, nerr := m.API.TakesMachineName(ctx); nerr != nil {
-			return enrollFailed(nerr), nil
-		} else if named {
-			name = m.proposedName()
+		if takesName, cerr = m.API.TakesMachineName(ctx); cerr != nil {
+			return enrollFailed(cerr), nil
 		}
 		err = m.locked(propose)
 	}

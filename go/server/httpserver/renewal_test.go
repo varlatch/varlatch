@@ -400,7 +400,7 @@ func TestRemoteRenewalOverHTTP(t *testing.T) {
 	end := jsonOf(t, do(s, "POST", "/v1/auth/renewal-chains/end", `{"tokens":["`+m.token+`"]}`, map[string]string{
 		"Authorization": "Bearer " + candidate, "Content-Type": "application/json",
 	}), 200)
-	if end["status"] != "ended" {
+	if end["status"] != "ended" || end["machineName"] == nil {
 		t.Fatalf("end %v", end)
 	}
 	if w := do(s, "GET", "/v1/me", "", map[string]string{"Authorization": "Bearer " + candidate}); w.Code != 401 {

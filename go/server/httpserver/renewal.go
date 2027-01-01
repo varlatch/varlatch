@@ -493,11 +493,15 @@ func (o *operations) EndRenewalChains(ctx context.Context, _ api.EndRenewalChain
 			return nil, validation("tokens: each at most 512 characters")
 		}
 	}
-	answer, err := o.s.opts.Auth.EndRenewalChains(ctx, append([]string{call.Token}, body.Tokens...), call.RequestID)
+	answer, machine, err := o.s.opts.Auth.EndRenewalChains(ctx, append([]string{call.Token}, body.Tokens...), call.RequestID)
 	if err != nil {
 		return nil, err
 	}
-	return ok(jsvalue.Object{{Key: "status", Value: answer}}), nil
+	out := jsvalue.Object{{Key: "status", Value: answer}}
+	if machine != "" {
+		out = append(out, jsvalue.Member{Key: "machineName", Value: machine})
+	}
+	return ok(out), nil
 }
 
 const renewalApproverRefusal = "Only the person signed in to the dashboard may decide this machine's renewal"
