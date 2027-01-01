@@ -347,8 +347,8 @@ machine to ask, also sign it out under **Account → My computers**.
 
 ### My computers
 
-**Account → My computers** (**Your machines** in **0.72.0**) lists every machine where you
-signed in with `varlatch login`, the ones waiting for you first:
+**Account → My computers** (**Your machines** in **0.72.0**) lists the machines where you
+are signed in with `varlatch login`, and those that can still ask, the ones waiting for you first:
 
 - **Waiting for you:** approve or deny it there, at the exact time it shows.
 - **Signed in:** its session is valid, until the time shown.

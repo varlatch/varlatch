@@ -118,7 +118,7 @@ export function YourMachinesPage() {
   };
 
   const waiting = machines?.filter((m) => m.request) ?? [];
-  // A computer signed in again: its ended sign-in is the same computer, as the server holds two machines of one name to be.
+  // A computer signed in again: its ended sign-in of the same name is left out.
   const signedIn = new Set(sessions?.map((s) => s.name.toLowerCase()));
   const rest = machines?.filter((m) => !m.request && !(m.state === "sign-in" && !m.remembered && signedIn.has(m.name.toLowerCase()))) ?? [];
   const several = useSeveralDecisions(waiting.map((m) => m.request!.id));
@@ -627,7 +627,7 @@ function SessionRow({ session: s, now }: { session: MyMachineSession; now: numbe
               Run this on {unnamed(s) ? "that computer" : <strong className="font-medium text-fg [overflow-wrap:anywhere]">{s.name}</strong>}, then confirm with your passkey:
             </p>
             <Command value={enableCommand()} />
-            <p className="text-xs text-subtle">It lasts until the next varlatch login there.</p>
+            <p className="text-xs text-subtle">A new varlatch login there turns it off again.</p>
           </div>
         ) : (
           <Button className="mt-2.5 max-sm:h-11" onClick={() => setOpen(true)} data-testid={`session-allow-${s.credentialId}`}>
