@@ -132,6 +132,8 @@ describe('"This device"', () => {
   });
 
   it("review: a failed Connect adds nothing and says why", async () => {
+    // The second click must come after the first answer, not within its millisecond.
+    vi.useFakeTimers({ toFake: ["Date"] });
     fake.api = { listRequirements: vi.fn().mockResolvedValue({ items: [base], nextCursor: null }) };
     fake.connect = vi.fn();
     fake.connection = { status: "idle", endpoint: ENDPOINT };
@@ -140,6 +142,7 @@ describe('"This device"', () => {
     await connection({ status: "unreachable", endpoint: ENDPOINT, blockedByPolicy: false, checkedAt: Date.now() + 1 });
     expect(entries("nodes")).toEqual(["nAbc123CNTRL"]);
     expect(text(one("req-this-device-notice"))).toContain("did not answer from this browser. If the browser asks to reach devices on your local network, allow it, then try again. Nothing was added.");
+    vi.setSystemTime(Date.now() + 10);
     await clickThisDevice();
     await connection({ status: "unrecognized", endpoint: ENDPOINT, reason: "shared", checkedAt: Date.now() + 1 });
     expect(entries("nodes")).toEqual(["nAbc123CNTRL"]);

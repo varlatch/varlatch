@@ -25,6 +25,7 @@ import {
   SignInScreen,
   WelcomeScreen,
 } from "./shell/AuthScreens";
+import { PushKeeper } from "./features/renewal/PushKeeper";
 
 const ProjectsPage = lazy(() => import("./features/projects/ProjectsPage").then((m) => ({ default: m.ProjectsPage })));
 const ProjectLayout = lazy(() => import("./features/projects/ProjectLayout").then((m) => ({ default: m.ProjectLayout })));
@@ -100,6 +101,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     <React.Fragment key={identityId}>
       {maintenance && <MaintenanceBanner />}
       <PasskeyVerificationBanner />
+      <PushKeeper />
       {children}
     </React.Fragment>
   );

@@ -3086,6 +3086,27 @@ func (e PublicListenerReportStatus) Valid() bool {
 	}
 }
 
+// Defines values for PushBrowserLastResult.
+const (
+	PushBrowserLastResultDelivered   PushBrowserLastResult = "delivered"
+	PushBrowserLastResultFailed      PushBrowserLastResult = "failed"
+	PushBrowserLastResultLessThannil PushBrowserLastResult = "<nil>"
+)
+
+// Valid indicates whether the value is a known member of the PushBrowserLastResult enum.
+func (e PushBrowserLastResult) Valid() bool {
+	switch e {
+	case PushBrowserLastResultDelivered:
+		return true
+	case PushBrowserLastResultFailed:
+		return true
+	case PushBrowserLastResultLessThannil:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RefusedDestinationScheme.
 const (
 	RefusedDestinationSchemeHttp  RefusedDestinationScheme = "http"
@@ -4529,6 +4550,27 @@ func (e RequestInstallationUpgradeJSONBodyReadCredentialKind) Valid() bool {
 	case RequestInstallationUpgradeJSONBodyReadCredentialKindKey:
 		return true
 	case RequestInstallationUpgradeJSONBodyReadCredentialKindToken:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TestMyPushSubscription200JSONResponseBodyResult.
+const (
+	TestMyPushSubscription200JSONResponseBodyResultDelivered TestMyPushSubscription200JSONResponseBodyResult = "delivered"
+	TestMyPushSubscription200JSONResponseBodyResultFailed    TestMyPushSubscription200JSONResponseBodyResult = "failed"
+	TestMyPushSubscription200JSONResponseBodyResultGone      TestMyPushSubscription200JSONResponseBodyResult = "gone"
+)
+
+// Valid indicates whether the value is a known member of the TestMyPushSubscription200JSONResponseBodyResult enum.
+func (e TestMyPushSubscription200JSONResponseBodyResult) Valid() bool {
+	switch e {
+	case TestMyPushSubscription200JSONResponseBodyResultDelivered:
+		return true
+	case TestMyPushSubscription200JSONResponseBodyResultFailed:
+		return true
+	case TestMyPushSubscription200JSONResponseBodyResultGone:
 		return true
 	default:
 		return false
@@ -7812,6 +7854,30 @@ type PublicListenerReportConfiguredChallenges string
 // PublicListenerReportStatus pending: no certificate yet (nothing is served over HTTPS until there is one); renewal-due: in the last third of its lifetime, renewal attempts are under way.
 type PublicListenerReportStatus string
 
+// PushBrowser defines model for PushBrowser.
+type PushBrowser struct {
+	CreatedAt time.Time `json:"createdAt"`
+
+	// Current Chosen in, or kept by, the session that asks.
+	Current    bool                                     `json:"current"`
+	Id         string                                   `json:"id"`
+	LastResult nullable.Nullable[PushBrowserLastResult] `json:"lastResult"`
+	LastSentAt nullable.Nullable[time.Time]             `json:"lastSentAt"`
+
+	// Name What the browser said it is when it was chosen, such as "Chrome on Android".
+	Name nullable.Nullable[string] `json:"name"`
+}
+
+// PushBrowserLastResult defines model for PushBrowser.LastResult.
+type PushBrowserLastResult string
+
+// PushState defines model for PushState.
+type PushState struct {
+	// PublicKey The installation's applicationServerKey, base64url.
+	PublicKey     string        `json:"publicKey"`
+	Subscriptions []PushBrowser `json:"subscriptions"`
+}
+
 // ReachAction defines model for ReachAction.
 type ReachAction struct {
 	Action Action `json:"action"`
@@ -9345,6 +9411,42 @@ type UpdateMyProfileJSONBody struct {
 	Name  *string                   `json:"name,omitempty"`
 }
 
+// AddMyPushSubscriptionJSONBody defines parameters for AddMyPushSubscription.
+type AddMyPushSubscriptionJSONBody struct {
+	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
+	Assertion map[string]interface{} `json:"assertion"`
+
+	// Auth The subscription's secret (keys.auth), base64url.
+	Auth string `json:"auth"`
+
+	// Endpoint The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters.
+	Endpoint string `json:"endpoint"`
+
+	// P256dh The subscription's public key (keys.p256dh), base64url.
+	P256dh string `json:"p256dh"`
+}
+
+// StartMyPushSubscriptionJSONBody defines parameters for StartMyPushSubscription.
+type StartMyPushSubscriptionJSONBody struct {
+	// Auth The subscription's secret (keys.auth), base64url.
+	Auth string `json:"auth"`
+
+	// Endpoint The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters.
+	Endpoint string `json:"endpoint"`
+
+	// P256dh The subscription's public key (keys.p256dh), base64url.
+	P256dh string `json:"p256dh"`
+}
+
+// KeepMyPushSubscriptionJSONBody defines parameters for KeepMyPushSubscription.
+type KeepMyPushSubscriptionJSONBody struct {
+	// Endpoint The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters.
+	Endpoint string `json:"endpoint"`
+}
+
+// TestMyPushSubscription200JSONResponseBodyResult defines parameters for TestMyPushSubscription.
+type TestMyPushSubscription200JSONResponseBodyResult string
+
 // ApproveSeveralRenewalsJSONBody defines parameters for ApproveSeveralRenewals.
 type ApproveSeveralRenewalsJSONBody struct {
 	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
@@ -10579,6 +10681,15 @@ type ConfirmMyPasskeyJSONRequestBody ConfirmMyPasskeyJSONBody
 
 // UpdateMyProfileJSONRequestBody defines body for UpdateMyProfile for application/json ContentType.
 type UpdateMyProfileJSONRequestBody UpdateMyProfileJSONBody
+
+// AddMyPushSubscriptionJSONRequestBody defines body for AddMyPushSubscription for application/json ContentType.
+type AddMyPushSubscriptionJSONRequestBody AddMyPushSubscriptionJSONBody
+
+// StartMyPushSubscriptionJSONRequestBody defines body for StartMyPushSubscription for application/json ContentType.
+type StartMyPushSubscriptionJSONRequestBody StartMyPushSubscriptionJSONBody
+
+// KeepMyPushSubscriptionJSONRequestBody defines body for KeepMyPushSubscription for application/json ContentType.
+type KeepMyPushSubscriptionJSONRequestBody KeepMyPushSubscriptionJSONBody
 
 // ApproveSeveralRenewalsJSONRequestBody defines body for ApproveSeveralRenewals for application/json ContentType.
 type ApproveSeveralRenewalsJSONRequestBody ApproveSeveralRenewalsJSONBody
@@ -11821,6 +11932,24 @@ type ServerInterface interface {
 	// UpdateMyProfile Update the caller's display name and/or avatar image. The name is written to both the linked Better Auth user and the Varlatch identity so org listings show the new name. The image must be a data:image/… URL or an https:// URL of at most 100KB; null clears it.
 	// (PATCH /me/profile)
 	UpdateMyProfile(w http.ResponseWriter, r *http.Request)
+	// GetMyPush The caller's phone notifications (capability account.push): the browsers their machines' remote renewal requests are announced to by web push, never a browser's push address, and the key a browser subscribes with (applicationServerKey). The installation makes that key the first time anybody reads this. Requires a human's dashboard session bearer. Cache-Control no-store.
+	// (GET /me/push)
+	GetMyPush(w http.ResponseWriter, r *http.Request)
+	// AddMyPushSubscription Announce the caller's renewal requests to this browser too (capability account.push): an assertion over the challenge startMyPushSubscription issued for this subscription and session, made with a trusted passkey of the caller with user verification. Stored sealed under the Root KEK. A browser belongs to one person: one that another account had chosen is theirs no longer. It goes with the dashboard session it was chosen in when that is signed out, not when it only expires. At most 10 per person (CONFLICT). identity.push_subscribed is recorded. A refused assertion is PERMISSION_DENIED with details.reason (subscription-mismatch for a challenge issued for another subscription) and is recorded as authentication.failed. Requires a human's dashboard session bearer. Cache-Control no-store.
+	// (POST /me/push)
+	AddMyPushSubscription(w http.ResponseWriter, r *http.Request)
+	// StartMyPushSubscription Start announcing the caller's renewal requests to this browser (capability account.push): the subscription is checked (a public https address, VALIDATION_FAILED with details.reason otherwise; the host operator's outbound exceptions do not apply), then WebAuthn request options as startNotificationUrlChange answers them, with a challenge bound to the person, their dashboard session and this subscription. Both share one limit of 10 starts in 10 minutes. Requires a human's dashboard session bearer. Cache-Control no-store.
+	// (POST /me/push/options)
+	StartMyPushSubscription(w http.ResponseWriter, r *http.Request)
+	// KeepMyPushSubscription This browser still has its subscription after signing in again (capability account.push): it goes with the present session from now on, so that signing out ends it. kept is false when the server has none for this browser and person; the browser may drop its own. Requires a human's dashboard session bearer. Cache-Control no-store.
+	// (PUT /me/push/session)
+	KeepMyPushSubscription(w http.ResponseWriter, r *http.Request)
+	// RemoveMyPushSubscription Stop announcing the caller's renewal requests to one of their browsers (capability account.push); no passkey is needed. identity.push_unsubscribed is recorded; one that is already gone is not an error. Requires a human's dashboard session bearer.
+	// (DELETE /me/push/{subscription})
+	RemoveMyPushSubscription(w http.ResponseWriter, r *http.Request, subscription string)
+	// TestMyPushSubscription Send one of the caller's browsers a test notification now (capability account.push). delivered means that the push service took it, gone that the browser had taken its permission back and was removed. At most 10 in 10 minutes (RATE_LIMITED with details.retryAt). Requires a human's dashboard session bearer.
+	// (POST /me/push/{subscription}/test)
+	TestMyPushSubscription(w http.ResponseWriter, r *http.Request, subscription string)
 	// ApproveSeveralRenewals Approve several renewal requests with one passkey check
 	// (POST /me/renewal-approvals)
 	ApproveSeveralRenewals(w http.ResponseWriter, r *http.Request)
@@ -13901,6 +14030,114 @@ func (siw *ServerInterfaceWrapper) UpdateMyProfile(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateMyProfile(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMyPush operation middleware
+func (siw *ServerInterfaceWrapper) GetMyPush(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMyPush(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddMyPushSubscription operation middleware
+func (siw *ServerInterfaceWrapper) AddMyPushSubscription(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddMyPushSubscription(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartMyPushSubscription operation middleware
+func (siw *ServerInterfaceWrapper) StartMyPushSubscription(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartMyPushSubscription(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// KeepMyPushSubscription operation middleware
+func (siw *ServerInterfaceWrapper) KeepMyPushSubscription(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.KeepMyPushSubscription(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveMyPushSubscription operation middleware
+func (siw *ServerInterfaceWrapper) RemoveMyPushSubscription(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "subscription" -------------
+	var subscription string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subscription", r.PathValue("subscription"), &subscription, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subscription", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveMyPushSubscription(w, r, subscription)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestMyPushSubscription operation middleware
+func (siw *ServerInterfaceWrapper) TestMyPushSubscription(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "subscription" -------------
+	var subscription string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subscription", r.PathValue("subscription"), &subscription, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subscription", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestMyPushSubscription(w, r, subscription)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -22192,6 +22429,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/notification-url", wrapper.GetMyNotificationUrl)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/me/notification-url", wrapper.SetMyNotificationUrl)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/notification-url/options", wrapper.StartNotificationUrlChange)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/push", wrapper.GetMyPush)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/push", wrapper.AddMyPushSubscription)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/push/options", wrapper.StartMyPushSubscription)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/me/push/session", wrapper.KeepMyPushSubscription)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/me/push/{subscription}", wrapper.RemoveMyPushSubscription)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/push/{subscription}/test", wrapper.TestMyPushSubscription)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/approvals/{approval}", wrapper.GetApproval)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/approvals/{approval}/options", wrapper.StartApproval)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/approvals/{approval}/approve", wrapper.ApproveApproval)
@@ -25770,6 +26013,339 @@ type UpdateMyProfiledefaultJSONResponse struct {
 }
 
 func (response UpdateMyProfiledefaultJSONResponse) VisitUpdateMyProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyPushRequestObject struct {
+}
+
+type GetMyPushResponseObject interface {
+	VisitGetMyPushResponse(w http.ResponseWriter) error
+}
+
+type GetMyPush200JSONResponse PushState
+
+func (response GetMyPush200JSONResponse) VisitGetMyPushResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyPush429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response GetMyPush429JSONResponse) VisitGetMyPushResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMyPushdefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response GetMyPushdefaultJSONResponse) VisitGetMyPushResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddMyPushSubscriptionRequestObject struct {
+	Body *AddMyPushSubscriptionJSONRequestBody
+}
+
+type AddMyPushSubscriptionResponseObject interface {
+	VisitAddMyPushSubscriptionResponse(w http.ResponseWriter) error
+}
+
+type AddMyPushSubscription200JSONResponse PushState
+
+func (response AddMyPushSubscription200JSONResponse) VisitAddMyPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddMyPushSubscription429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response AddMyPushSubscription429JSONResponse) VisitAddMyPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddMyPushSubscriptiondefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response AddMyPushSubscriptiondefaultJSONResponse) VisitAddMyPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartMyPushSubscriptionRequestObject struct {
+	Body *StartMyPushSubscriptionJSONRequestBody
+}
+
+type StartMyPushSubscriptionResponseObject interface {
+	VisitStartMyPushSubscriptionResponse(w http.ResponseWriter) error
+}
+
+type StartMyPushSubscription200JSONResponse PasskeyConfirmationOptions
+
+func (response StartMyPushSubscription200JSONResponse) VisitStartMyPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartMyPushSubscription429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response StartMyPushSubscription429JSONResponse) VisitStartMyPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartMyPushSubscriptiondefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response StartMyPushSubscriptiondefaultJSONResponse) VisitStartMyPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type KeepMyPushSubscriptionRequestObject struct {
+	Body *KeepMyPushSubscriptionJSONRequestBody
+}
+
+type KeepMyPushSubscriptionResponseObject interface {
+	VisitKeepMyPushSubscriptionResponse(w http.ResponseWriter) error
+}
+
+type KeepMyPushSubscription200JSONResponse struct {
+	Kept bool `json:"kept"`
+}
+
+func (response KeepMyPushSubscription200JSONResponse) VisitKeepMyPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type KeepMyPushSubscription429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response KeepMyPushSubscription429JSONResponse) VisitKeepMyPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type KeepMyPushSubscriptiondefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response KeepMyPushSubscriptiondefaultJSONResponse) VisitKeepMyPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveMyPushSubscriptionRequestObject struct {
+	Subscription string `json:"subscription"`
+}
+
+type RemoveMyPushSubscriptionResponseObject interface {
+	VisitRemoveMyPushSubscriptionResponse(w http.ResponseWriter) error
+}
+
+type RemoveMyPushSubscription204Response struct {
+}
+
+func (response RemoveMyPushSubscription204Response) VisitRemoveMyPushSubscriptionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveMyPushSubscription429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response RemoveMyPushSubscription429JSONResponse) VisitRemoveMyPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveMyPushSubscriptiondefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response RemoveMyPushSubscriptiondefaultJSONResponse) VisitRemoveMyPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestMyPushSubscriptionRequestObject struct {
+	Subscription string `json:"subscription"`
+}
+
+type TestMyPushSubscriptionResponseObject interface {
+	VisitTestMyPushSubscriptionResponse(w http.ResponseWriter) error
+}
+
+type TestMyPushSubscription200JSONResponse struct {
+	Result TestMyPushSubscription200JSONResponseBodyResult `json:"result"`
+}
+
+func (response TestMyPushSubscription200JSONResponse) VisitTestMyPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestMyPushSubscription429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response TestMyPushSubscription429JSONResponse) VisitTestMyPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestMyPushSubscriptiondefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response TestMyPushSubscriptiondefaultJSONResponse) VisitTestMyPushSubscriptionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -37010,6 +37586,24 @@ type StrictServerInterface interface {
 	// UpdateMyProfile Update the caller's display name and/or avatar image. The name is written to both the linked Better Auth user and the Varlatch identity so org listings show the new name. The image must be a data:image/… URL or an https:// URL of at most 100KB; null clears it.
 	// (PATCH /me/profile)
 	UpdateMyProfile(ctx context.Context, request UpdateMyProfileRequestObject) (UpdateMyProfileResponseObject, error)
+	// GetMyPush The caller's phone notifications (capability account.push): the browsers their machines' remote renewal requests are announced to by web push, never a browser's push address, and the key a browser subscribes with (applicationServerKey). The installation makes that key the first time anybody reads this. Requires a human's dashboard session bearer. Cache-Control no-store.
+	// (GET /me/push)
+	GetMyPush(ctx context.Context, request GetMyPushRequestObject) (GetMyPushResponseObject, error)
+	// AddMyPushSubscription Announce the caller's renewal requests to this browser too (capability account.push): an assertion over the challenge startMyPushSubscription issued for this subscription and session, made with a trusted passkey of the caller with user verification. Stored sealed under the Root KEK. A browser belongs to one person: one that another account had chosen is theirs no longer. It goes with the dashboard session it was chosen in when that is signed out, not when it only expires. At most 10 per person (CONFLICT). identity.push_subscribed is recorded. A refused assertion is PERMISSION_DENIED with details.reason (subscription-mismatch for a challenge issued for another subscription) and is recorded as authentication.failed. Requires a human's dashboard session bearer. Cache-Control no-store.
+	// (POST /me/push)
+	AddMyPushSubscription(ctx context.Context, request AddMyPushSubscriptionRequestObject) (AddMyPushSubscriptionResponseObject, error)
+	// StartMyPushSubscription Start announcing the caller's renewal requests to this browser (capability account.push): the subscription is checked (a public https address, VALIDATION_FAILED with details.reason otherwise; the host operator's outbound exceptions do not apply), then WebAuthn request options as startNotificationUrlChange answers them, with a challenge bound to the person, their dashboard session and this subscription. Both share one limit of 10 starts in 10 minutes. Requires a human's dashboard session bearer. Cache-Control no-store.
+	// (POST /me/push/options)
+	StartMyPushSubscription(ctx context.Context, request StartMyPushSubscriptionRequestObject) (StartMyPushSubscriptionResponseObject, error)
+	// KeepMyPushSubscription This browser still has its subscription after signing in again (capability account.push): it goes with the present session from now on, so that signing out ends it. kept is false when the server has none for this browser and person; the browser may drop its own. Requires a human's dashboard session bearer. Cache-Control no-store.
+	// (PUT /me/push/session)
+	KeepMyPushSubscription(ctx context.Context, request KeepMyPushSubscriptionRequestObject) (KeepMyPushSubscriptionResponseObject, error)
+	// RemoveMyPushSubscription Stop announcing the caller's renewal requests to one of their browsers (capability account.push); no passkey is needed. identity.push_unsubscribed is recorded; one that is already gone is not an error. Requires a human's dashboard session bearer.
+	// (DELETE /me/push/{subscription})
+	RemoveMyPushSubscription(ctx context.Context, request RemoveMyPushSubscriptionRequestObject) (RemoveMyPushSubscriptionResponseObject, error)
+	// TestMyPushSubscription Send one of the caller's browsers a test notification now (capability account.push). delivered means that the push service took it, gone that the browser had taken its permission back and was removed. At most 10 in 10 minutes (RATE_LIMITED with details.retryAt). Requires a human's dashboard session bearer.
+	// (POST /me/push/{subscription}/test)
+	TestMyPushSubscription(ctx context.Context, request TestMyPushSubscriptionRequestObject) (TestMyPushSubscriptionResponseObject, error)
 	// ApproveSeveralRenewals Approve several renewal requests with one passkey check
 	// (POST /me/renewal-approvals)
 	ApproveSeveralRenewals(ctx context.Context, request ApproveSeveralRenewalsRequestObject) (ApproveSeveralRenewalsResponseObject, error)
@@ -39181,6 +39775,175 @@ func (sh *strictHandler) UpdateMyProfile(w http.ResponseWriter, r *http.Request)
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateMyProfileResponseObject); ok {
 		if err := validResponse.VisitUpdateMyProfileResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMyPush operation middleware
+func (sh *strictHandler) GetMyPush(w http.ResponseWriter, r *http.Request) {
+	var request GetMyPushRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMyPush(ctx, request.(GetMyPushRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMyPush")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMyPushResponseObject); ok {
+		if err := validResponse.VisitGetMyPushResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddMyPushSubscription operation middleware
+func (sh *strictHandler) AddMyPushSubscription(w http.ResponseWriter, r *http.Request) {
+	var request AddMyPushSubscriptionRequestObject
+
+	var body AddMyPushSubscriptionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddMyPushSubscription(ctx, request.(AddMyPushSubscriptionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddMyPushSubscription")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddMyPushSubscriptionResponseObject); ok {
+		if err := validResponse.VisitAddMyPushSubscriptionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartMyPushSubscription operation middleware
+func (sh *strictHandler) StartMyPushSubscription(w http.ResponseWriter, r *http.Request) {
+	var request StartMyPushSubscriptionRequestObject
+
+	var body StartMyPushSubscriptionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StartMyPushSubscription(ctx, request.(StartMyPushSubscriptionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartMyPushSubscription")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartMyPushSubscriptionResponseObject); ok {
+		if err := validResponse.VisitStartMyPushSubscriptionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// KeepMyPushSubscription operation middleware
+func (sh *strictHandler) KeepMyPushSubscription(w http.ResponseWriter, r *http.Request) {
+	var request KeepMyPushSubscriptionRequestObject
+
+	var body KeepMyPushSubscriptionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.KeepMyPushSubscription(ctx, request.(KeepMyPushSubscriptionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "KeepMyPushSubscription")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(KeepMyPushSubscriptionResponseObject); ok {
+		if err := validResponse.VisitKeepMyPushSubscriptionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveMyPushSubscription operation middleware
+func (sh *strictHandler) RemoveMyPushSubscription(w http.ResponseWriter, r *http.Request, subscription string) {
+	var request RemoveMyPushSubscriptionRequestObject
+
+	request.Subscription = subscription
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveMyPushSubscription(ctx, request.(RemoveMyPushSubscriptionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveMyPushSubscription")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveMyPushSubscriptionResponseObject); ok {
+		if err := validResponse.VisitRemoveMyPushSubscriptionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestMyPushSubscription operation middleware
+func (sh *strictHandler) TestMyPushSubscription(w http.ResponseWriter, r *http.Request, subscription string) {
+	var request TestMyPushSubscriptionRequestObject
+
+	request.Subscription = subscription
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.TestMyPushSubscription(ctx, request.(TestMyPushSubscriptionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestMyPushSubscription")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestMyPushSubscriptionResponseObject); ok {
+		if err := validResponse.VisitTestMyPushSubscriptionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

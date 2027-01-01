@@ -785,7 +785,12 @@ func serve(opts Options, h *hooks) int {
 	defer notify.Close()
 	// Remote renewal queues a committed request's alert here and drops it
 	// when the request closes (ADR-0074 Decision 8).
-	approvals.SetRenewalNotifier(notify)
+	phones := &notifyurl.Push{Auth: approvals, RootKeys: approvals.RootKeys(), Policy: notifyPolicy, Log: log}
+	if cfg.PublicURL != nil {
+		phones.Dashboard = cfg.PublicURL.String()
+	}
+	defer phones.Close()
+	approvals.SetRenewalNotifier(notifyurl.Notifiers{notify, phones})
 	if h.sync != nil {
 		h.sync(writer, approvals, policy)
 	}
@@ -1013,6 +1018,7 @@ func serve(opts Options, h *hooks) int {
 		Values:          readPath,
 		OAuth:           connections,
 		NotifyURL:       notify,
+		Push:            phones,
 		Writer:          writer,
 		RootKEK:         rootKEK,
 		RootKeys:        rootKeys,

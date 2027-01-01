@@ -298,6 +298,13 @@ var noStore = map[string]bool{
 	"PUT /v1/me/notification-url":          true,
 	"DELETE /v1/me/notification-url":       true,
 	"POST /v1/me/notification-url/options": true,
+	// Phone notifications.
+	"GET /v1/me/push":                      true,
+	"POST /v1/me/push":                     true,
+	"POST /v1/me/push/options":             true,
+	"PUT /v1/me/push/session":              true,
+	"DELETE /v1/me/push/{subscription}":    true,
+	"POST /v1/me/push/{subscription}/test": true,
 	// The web upgrade's request (ADR-0065 phase 2).
 	"GET /v1/installation/upgrade-request":                           true,
 	"POST /v1/installation/upgrade-request":                          true,

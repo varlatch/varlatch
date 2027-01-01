@@ -162,6 +162,9 @@ type Options struct {
 	// NotifyURL is people's notification URLs. Without it their operations
 	// answer 500.
 	NotifyURL *notifyurl.Service
+	// Push is phone notifications. Without it their operations answer 500
+	// and the capability account.push is not listed.
+	Push *notifyurl.Push
 	// Realtime publishes the dashboard's live updates (GET /auth/events,
 	// events.go; ADR-0059 Decision 4). Served only with Auth, which
 	// authenticates the streams; /v1/meta then lists realtime.sse.
@@ -237,6 +240,13 @@ var BuiltOperations = []string{
 	"PUT /v1/me/notification-url",
 	"DELETE /v1/me/notification-url",
 	"POST /v1/me/notification-url/options",
+	// Phone notifications (push.go).
+	"GET /v1/me/push",
+	"POST /v1/me/push",
+	"POST /v1/me/push/options",
+	"PUT /v1/me/push/session",
+	"DELETE /v1/me/push/{subscription}",
+	"POST /v1/me/push/{subscription}/test",
 	"GET /v1/me/approvals/{approval}",
 	"POST /v1/me/approvals/{approval}/options",
 	"POST /v1/me/approvals/{approval}/approve",

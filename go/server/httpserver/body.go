@@ -96,6 +96,21 @@ var bodySchemas = map[string][]bodyField{
 		{name: "url", kind: kindString, required: true, min: 1, max: 2048},
 		{name: "assertion", kind: kindRecord, required: true},
 	},
+	// Go only: phone notifications (notifyurl.Push).
+	"POST /v1/me/push/options": {
+		{name: "endpoint", kind: kindString, required: true, min: 1, max: 2048},
+		{name: "p256dh", kind: kindString, required: true, min: 1, max: 128},
+		{name: "auth", kind: kindString, required: true, min: 1, max: 64},
+	},
+	"POST /v1/me/push": {
+		{name: "endpoint", kind: kindString, required: true, min: 1, max: 2048},
+		{name: "p256dh", kind: kindString, required: true, min: 1, max: 128},
+		{name: "auth", kind: kindString, required: true, min: 1, max: 64},
+		{name: "assertion", kind: kindRecord, required: true},
+	},
+	"PUT /v1/me/push/session": {
+		{name: "endpoint", kind: kindString, required: true, min: 1, max: 2048},
+	},
 }
 
 // jsType is a JSON value's type as zod names it in "received ...".

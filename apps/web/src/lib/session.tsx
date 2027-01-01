@@ -13,6 +13,7 @@ import { createAuthClient } from "better-auth/client";
 import { passkeyClient } from "@better-auth/passkey/client";
 import { VarlatchClient, isSendOnce, type Approval } from "@varlatch/sdk";
 import { backend } from "./backend";
+import { dropLocalSubscription } from "./push";
 import { SESSION_SCOPE, ViewApiContext, viewFetch, type ViewScope } from "./orgView";
 import * as varlatchd from "./varlatchdSession";
 
@@ -392,6 +393,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [sessionFetch]);
 
   const signOut = useCallback(async (options?: { throwOnFailure?: boolean }) => {
+    // The server ends this browser's phone notifications with its session.
     if (options?.throwOnFailure) {
       if (backend().session === "varlatchd") await varlatchd.signOut();
       else {
@@ -399,9 +401,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         if (res?.error) throw new Error(res.error.message ?? "The server did not sign this browser out");
       }
       clearSession();
+      void dropLocalSubscription();
       return;
     }
     clearSession();
+    void dropLocalSubscription();
     if (backend().session === "varlatchd") await varlatchd.signOut().catch(() => undefined);
     else await authClient().signOut().catch(() => undefined);
   }, [clearSession]);

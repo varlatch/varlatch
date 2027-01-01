@@ -72,6 +72,8 @@ type Service struct {
 	mu     sync.Mutex
 	q      *queueState
 	client *http.Client
+	// send, when set (Push), sends an alert instead of deliver.
+	send func(ctx context.Context, j *job) outcome
 	// delivered, when set (tests), is told each alert's outcome after it
 	// is logged.
 	delivered func(requestID string, o outcome)
@@ -105,21 +107,28 @@ type State struct {
 
 // open opens a stored URL with the Root KEK version it names.
 func (s *Service) open(row query.NotificationUrl) (string, bool) {
-	key, ok := s.RootKeys.Key(row.RootKekVersion)
+	plain, ok := openSealed(s.RootKeys, row.RootKekVersion, row.UrlEnvelope, envelope.NotificationURLContext(row.IdentityID))
 	if !ok {
-		return "", false
-	}
-	var env envelope.Envelope
-	if json.Unmarshal([]byte(row.UrlEnvelope), &env) != nil {
-		return "", false
-	}
-	plain, err := envelope.Open(key, env, envelope.NotificationURLContext(row.IdentityID))
-	if err != nil {
 		return "", false
 	}
 	u := string(plain)
 	clear(plain)
 	return u, true
+}
+
+// openSealed opens what sealActive sealed, with the Root KEK version it
+// names.
+func openSealed(keys *envelope.KeyRing, version int64, sealed string, c envelope.Context) ([]byte, bool) {
+	key, ok := keys.Key(version)
+	if !ok {
+		return nil, false
+	}
+	var env envelope.Envelope
+	if json.Unmarshal([]byte(sealed), &env) != nil {
+		return nil, false
+	}
+	plain, err := envelope.Open(key, env, c)
+	return plain, err == nil
 }
 
 func (s *Service) stateOf(row query.NotificationUrl) State {
@@ -152,18 +161,23 @@ func (s *Service) StartChange(ctx context.Context, identityID, sessionID, url st
 	return s.Auth.StartNotificationURLChange(ctx, identityID, sessionID, c.URL)
 }
 
-// seal seals url for identityID under the installation's active Root KEK,
-// read in the job: what Root KEK rotation's switch rewraps.
+// seal seals url for identityID (sealActive).
 func (s *Service) seal(ctx context.Context, tx *storage.Tx, identityID, url string) (string, int64, error) {
+	return sealActive(ctx, tx, s.RootKeys, []byte(url), envelope.NotificationURLContext(identityID))
+}
+
+// sealActive seals plain under the installation's active Root KEK, read in
+// the job: what Root KEK rotation's switch rewraps.
+func sealActive(ctx context.Context, tx *storage.Tx, keys *envelope.KeyRing, plain []byte, c envelope.Context) (string, int64, error) {
 	inst, err := query.New(tx).GetInstallation(ctx)
 	if err != nil {
 		return "", 0, err
 	}
-	key, ok := s.RootKeys.Key(inst.RootKekVersion)
+	key, ok := keys.Key(inst.RootKekVersion)
 	if !ok {
 		return "", 0, envelope.ErrVersionNotLoaded(inst.RootKekVersion)
 	}
-	env, err := envelope.Seal(key, []byte(url), envelope.NotificationURLContext(identityID))
+	env, err := envelope.Seal(key, plain, c)
 	if err != nil {
 		return "", 0, err
 	}

@@ -225,7 +225,11 @@ func (s *Service) work(q *queueState) {
 		j.cancel = cancel
 		s.mu.Unlock()
 
-		outcome := s.deliver(ctx, j)
+		send := s.deliver
+		if s.send != nil {
+			send = s.send
+		}
+		outcome := send(ctx, j)
 		cancel()
 		s.mu.Lock()
 		if q.active[j.requestID] == j {

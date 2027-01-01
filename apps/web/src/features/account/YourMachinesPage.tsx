@@ -15,6 +15,7 @@ import { Dialog, useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { errorMessage, useCurrentOrg } from "../../shell/Shell";
 import { addressChangedText, cappedText, closedText, duration, enableCommand, machinesKey, nameRefusal, passkeyRefusal, promptFailed, rememberText, renewalsKey, secureOrigin } from "../renewal/renewal";
+import { PhoneNotificationsCard } from "../renewal/PhoneNotificationsCard";
 import { useRenewalDecision } from "../renewal/useRenewalDecision";
 import { useSeveralDecisions, type Outcome } from "../renewal/useSeveralDecisions";
 
@@ -234,6 +235,8 @@ export function YourMachinesPage() {
           {sessions && sessions.length > 0 && <OtherSessions sessions={sessions} now={now} />}
         </>
       )}
+
+      <PhoneNotificationsCard />
 
       {renamed && <RenameDialog key={renamed.id} machine={renamed} onClose={() => setRenaming(null)} onRenamed={changed} />}
       {toRemember && allowance && <RememberDialog key={toRemember.id} machine={toRemember} allowance={allowance} onClose={() => setRemembering(null)} onRemembered={changed} />}

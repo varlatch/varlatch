@@ -487,8 +487,7 @@ func (s *Service) RevokeOwnCredential(ctx context.Context, p *Principal, credent
 		}
 		// Deleting the session revokes its other browser bearers (the
 		// trigger), so the browser cannot mint another from its cookie.
-		_, err = q.DeleteAuthSession(ctx, row.AuthSessionID.String)
-		return err
+		return deleteSession(ctx, q, row.AuthSessionID.String)
 	})
 }
 
@@ -547,6 +546,13 @@ func (s *Service) SignOutOtherSessions(ctx context.Context, p *Principal) (int64
 			Keep: *p.Credential.AuthSessionID, IdentityID: p.Identity.ID,
 		})
 		if err != nil {
+			return err
+		}
+		// The browsers that get phone notifications go too, also one whose
+		// session had already expired.
+		if _, err := q.DeletePushSubscriptionsOfOtherSessions(ctx, query.DeletePushSubscriptionsOfOtherSessionsParams{
+			IdentityID: p.Identity.ID, Keep: *p.Credential.AuthSessionID,
+		}); err != nil {
 			return err
 		}
 		// What it takes away ends the person's entry links as revoking a

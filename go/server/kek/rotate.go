@@ -36,8 +36,8 @@ const (
 
 // VerifyError is returned when the verify step cannot open the target canary,
 // one or more Organization KEKs under the target Root KEK, or one or more
-// signing keys, draining audit-export credentials or notification URLs under
-// the active Root KEK.
+// signing keys, draining audit-export credentials, notification URLs or
+// phone notifications under the active Root KEK.
 // The installation stays in verifying and does not switch (ADR-0066 1b step 4).
 type VerifyError struct {
 	TargetVersion   int64
@@ -48,7 +48,10 @@ type VerifyError struct {
 	// NotificationURLIdentityIDs are the people whose notification URL did
 	// not open (never the URL itself).
 	NotificationURLIdentityIDs []string
-	CanaryFailed               bool
+	// PushIDs are what of the phone notifications did not open: pushKeyID,
+	// or a subscription's id (never its address).
+	PushIDs      []string
+	CanaryFailed bool
 }
 
 func (e *VerifyError) Error() string {
@@ -71,6 +74,10 @@ func (e *VerifyError) Error() string {
 	if len(e.NotificationURLIdentityIDs) > 0 {
 		parts = append(parts, fmt.Sprintf("%d notification URL(s) did not open under Root KEK version %d (identities %s)",
 			len(e.NotificationURLIdentityIDs), e.SourceVersion, strings.Join(e.NotificationURLIdentityIDs, ", ")))
+	}
+	if len(e.PushIDs) > 0 {
+		parts = append(parts, fmt.Sprintf("%d phone notification secret(s) did not open under Root KEK version %d (%s)",
+			len(e.PushIDs), e.SourceVersion, strings.Join(e.PushIDs, ", ")))
 	}
 	return fmt.Sprintf("verification failed: %s; installation remains in verifying", strings.Join(parts, "; "))
 }
@@ -491,8 +498,11 @@ type RunResult struct {
 	DrainsRewrapped        int   `json:"drainsRewrapped"`
 	// NotificationURLsRewrapped counts people's notification URLs rewrapped
 	// in the switch.
-	NotificationURLsRewrapped int   `json:"notificationUrlsRewrapped"`
-	DurationMs                int64 `json:"durationMs"`
+	NotificationURLsRewrapped int `json:"notificationUrlsRewrapped"`
+	// PushRewrapped counts the phone notifications' signing key and the
+	// subscriptions rewrapped in the switch.
+	PushRewrapped int   `json:"pushRewrapped"`
+	DurationMs    int64 `json:"durationMs"`
 }
 
 // AbortResult summarizes an aborted rotation.
@@ -934,7 +944,20 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 		}
 		clear(plain)
 	}
-	if len(failedIDs) > 0 || len(failedSigningIDs) > 0 || len(failedDrainIDs) > 0 || len(failedNotifyIDs) > 0 {
+	pushRead, err := pushSecretsUnder(ctx, qRead, fromVer)
+	if err != nil {
+		return RunResult{}, err
+	}
+	var failedPushIDs []string
+	for _, s := range pushRead {
+		plain, err := s.open(keyFrom)
+		if err != nil {
+			failedPushIDs = append(failedPushIDs, s.id)
+			continue
+		}
+		clear(plain)
+	}
+	if len(failedPushIDs) > 0 || len(failedIDs) > 0 || len(failedSigningIDs) > 0 || len(failedDrainIDs) > 0 || len(failedNotifyIDs) > 0 {
 		return RunResult{}, &VerifyError{
 			TargetVersion:              toVer,
 			SourceVersion:              fromVer,
@@ -942,6 +965,7 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 			SigningKeyIDs:              failedSigningIDs,
 			AuditExportIDs:             failedDrainIDs,
 			NotificationURLIdentityIDs: failedNotifyIDs,
+			PushIDs:                    failedPushIDs,
 		}
 	}
 	if e.beforeSwitch != nil {
@@ -955,7 +979,7 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 	if onProgress != nil {
 		onProgress(Progress{Phase: "switching"})
 	}
-	var signingRewrapped, drainsRewrapped, notifyRewrapped, totalOrgs int
+	var signingRewrapped, drainsRewrapped, notifyRewrapped, pushRewrapped, totalOrgs int
 	var durationMs int64
 	err = e.runStateTx(ctx, func(ctx context.Context, tx *storage.Tx) error {
 		q := query.New(tx)
@@ -1104,6 +1128,19 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 			notifyRewrapped++
 		}
 
+		// Rewrap the phone notifications' signing key and every
+		// subscription, by the same rule.
+		push, err := pushSecretsUnder(ctx, q, fromVer)
+		if err != nil {
+			return err
+		}
+		for _, s := range push {
+			if err := s.rewrap(ctx, q, keyFrom, keyTo, toVer); err != nil {
+				return fmt.Errorf("phone notification secret %s from version %d to %d: %w", s.id, fromVer, toVer, err)
+			}
+		}
+		pushRewrapped = len(push)
+
 		// Update root_kek_versions: N -> retired, N+1 -> active.
 		nowTime := e.now().UTC()
 		nowUS := nowTime.UnixMicro()
@@ -1173,6 +1210,7 @@ func (e *Engine) runLocked(ctx context.Context, onProgress func(Progress)) (RunR
 		SigningKeysRewrapped:      signingRewrapped,
 		DrainsRewrapped:           drainsRewrapped,
 		NotificationURLsRewrapped: notifyRewrapped,
+		PushRewrapped:             pushRewrapped,
 		DurationMs:                durationMs,
 	}, nil
 }

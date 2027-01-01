@@ -699,6 +699,27 @@ type Project struct {
 	DeletedAt                sql.NullInt64
 }
 
+type PushKey struct {
+	ID              int64
+	PublicKey       string
+	PrivateEnvelope string
+	RootKekVersion  int64
+	CreatedAt       int64
+}
+
+type PushSubscription struct {
+	ID                   string
+	IdentityID           string
+	AuthSessionID        string
+	EndpointHash         string
+	SubscriptionEnvelope string
+	RootKekVersion       int64
+	Name                 sql.NullString
+	CreatedAt            int64
+	LastSentAt           sql.NullInt64
+	LastResult           sql.NullString
+}
+
 type RemovalAuthority struct {
 	RemovalID     string
 	EnvironmentID string

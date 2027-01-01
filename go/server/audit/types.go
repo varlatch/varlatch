@@ -39,6 +39,10 @@ var GoOnlyEventTypes = []string{
 	"identity.notification_url_changed",
 	"identity.notification_url_cleared",
 	"identity.notification_url_set",
+	// A browser that gets a person's phone notifications: chosen (with a
+	// trusted passkey), and no longer. Neither holds its address.
+	"identity.push_subscribed",
+	"identity.push_unsubscribed",
 	// Root KEK rotation events (ADR-0066 Decisions 1e and 1f): retiring an
 	// old Root KEK at finish, switching the active Root KEK, aborting a
 	// rotation before the switch, starting a rewrap, and relabelling an

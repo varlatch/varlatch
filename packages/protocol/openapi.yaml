@@ -4761,6 +4761,192 @@ paths:
         "429": { $ref: "#/components/responses/RequestWindow" }
         default: { $ref: "#/components/responses/Error" }
 
+  /me/push:
+    get:
+      tags: [identities]
+      operationId: getMyPush
+      summary: >
+        The caller's phone notifications (capability account.push): the
+        browsers their machines' remote renewal requests are announced to by
+        web push, never a browser's push address, and the key a browser
+        subscribes with (applicationServerKey). The installation makes that
+        key the first time anybody reads this. Requires a human's dashboard
+        session bearer. Cache-Control no-store.
+      responses:
+        "200":
+          description: The caller's phone notifications
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushState" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [identities]
+      operationId: addMyPushSubscription
+      summary: >
+        Announce the caller's renewal requests to this browser too (capability
+        account.push): an assertion over the challenge startMyPushSubscription
+        issued for this subscription and session, made with a trusted passkey
+        of the caller with user verification. Stored sealed under the Root
+        KEK. A browser belongs to one person: one that another account had
+        chosen is theirs no longer. It goes with the dashboard session it was
+        chosen in when that is signed out, not when it only expires. At most
+        10 per person (CONFLICT). identity.push_subscribed is recorded. A
+        refused assertion is PERMISSION_DENIED with details.reason
+        (subscription-mismatch for a challenge issued for another
+        subscription) and is recorded as authentication.failed. Requires a
+        human's dashboard session bearer. Cache-Control no-store.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint, p256dh, auth, assertion]
+              properties:
+                endpoint:
+                  type: string
+                  description: The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters.
+                p256dh:
+                  type: string
+                  description: The subscription's public key (keys.p256dh), base64url.
+                auth:
+                  type: string
+                  description: The subscription's secret (keys.auth), base64url.
+                assertion:
+                  type: object
+                  additionalProperties: true
+                  description: WebAuthn authentication response (AuthenticationResponseJSON).
+      responses:
+        "200":
+          description: The caller's phone notifications
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushState" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/push/options:
+    post:
+      tags: [identities]
+      operationId: startMyPushSubscription
+      summary: >
+        Start announcing the caller's renewal requests to this browser
+        (capability account.push): the subscription is checked (a public https
+        address, VALIDATION_FAILED with details.reason otherwise; the host
+        operator's outbound exceptions do not apply), then WebAuthn request
+        options as startNotificationUrlChange answers them, with a challenge
+        bound to the person, their dashboard session and this subscription.
+        Both share one limit of 10 starts in 10 minutes. Requires a human's
+        dashboard session bearer. Cache-Control no-store.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint, p256dh, auth]
+              properties:
+                endpoint:
+                  type: string
+                  description: The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters.
+                p256dh:
+                  type: string
+                  description: The subscription's public key (keys.p256dh), base64url.
+                auth:
+                  type: string
+                  description: The subscription's secret (keys.auth), base64url.
+      responses:
+        "200":
+          description: The confirmation challenge
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyConfirmationOptions" }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/push/session:
+    put:
+      tags: [identities]
+      operationId: keepMyPushSubscription
+      summary: >
+        This browser still has its subscription after signing in again
+        (capability account.push): it goes with the present session from now
+        on, so that signing out ends it. kept is false when the server has
+        none for this browser and person; the browser may drop its own.
+        Requires a human's dashboard session bearer. Cache-Control no-store.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint]
+              properties:
+                endpoint:
+                  type: string
+                  description: The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters.
+      responses:
+        "200":
+          description: Whether the caller has this subscription
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kept]
+                properties:
+                  kept: { type: boolean }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/push/{subscription}:
+    delete:
+      tags: [identities]
+      operationId: removeMyPushSubscription
+      summary: >
+        Stop announcing the caller's renewal requests to one of their
+        browsers (capability account.push); no passkey is needed.
+        identity.push_unsubscribed is recorded; one that is already gone is
+        not an error. Requires a human's dashboard session bearer.
+      parameters:
+        - name: subscription
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: The browser gets no notifications
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /me/push/{subscription}/test:
+    post:
+      tags: [identities]
+      operationId: testMyPushSubscription
+      summary: >
+        Send one of the caller's browsers a test notification now (capability
+        account.push). delivered means that the push service took it, gone
+        that the browser had taken its permission back and was removed. At
+        most 10 in 10 minutes (RATE_LIMITED with details.retryAt). Requires a
+        human's dashboard session bearer.
+      parameters:
+        - name: subscription
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: How it went
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result]
+                properties:
+                  result: { type: string, enum: [delivered, failed, gone] }
+        "429": { $ref: "#/components/responses/RequestWindow" }
+        default: { $ref: "#/components/responses/Error" }
+
   /me/approvals/{approval}:
     get:
       tags: [identities]
@@ -11211,6 +11397,36 @@ components:
           type: [string, "null"]
           format: date-time
           description: When the URL was last set or changed; null when none is set.
+
+    PushState:
+      type: object
+      required: [publicKey, subscriptions]
+      properties:
+        publicKey:
+          type: string
+          description: The installation's applicationServerKey, base64url.
+        subscriptions:
+          type: array
+          items: { $ref: "#/components/schemas/PushBrowser" }
+
+    PushBrowser:
+      type: object
+      required: [id, name, current, createdAt, lastSentAt, lastResult]
+      properties:
+        id: { type: string }
+        name:
+          type: [string, "null"]
+          description: What the browser said it is when it was chosen, such as "Chrome on Android".
+        current:
+          type: boolean
+          description: Chosen in, or kept by, the session that asks.
+        createdAt: { type: string, format: date-time }
+        lastSentAt:
+          type: [string, "null"]
+          format: date-time
+        lastResult:
+          type: [string, "null"]
+          enum: [delivered, failed, null]
 
     OrganizationPermissions:
       type: object

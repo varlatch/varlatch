@@ -70,6 +70,8 @@ const (
 	// NotificationURLChallenge is the passkey challenge of setting or
 	// changing a person's notification URL.
 	NotificationURLChallenge = "nuc"
+	// PushSubscription is a browser that gets a person's phone notifications.
+	PushSubscription = "psh"
 	// Remote renewal (ADR-0074): an enrollment, a chain, a request and a
 	// passkey challenge of either.
 	RenewalEnrollment = "rne"
