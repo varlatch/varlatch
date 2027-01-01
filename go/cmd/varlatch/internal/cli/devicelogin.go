@@ -148,7 +148,7 @@ func (r *Run) startDeviceLogin(server string, ttl *float64, io deviceIO) error {
 		input = jsjson.Object{{Key: "ttlSeconds", Value: *ttl}}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
-	started, err := r.deviceClient(server, "").StartDeviceSignIn(ctx, input)
+	started, err := r.deviceClient(server, "").StartDeviceSignIn(ctx, withSignInName(input))
 	cancel()
 	if err != nil {
 		return r.startFailure(err, server, io)

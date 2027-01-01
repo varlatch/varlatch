@@ -11,6 +11,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
 	"github.com/varlatch/varlatch/go/lib/jsjson"
@@ -225,15 +226,18 @@ func (m *Machine) Enable(ctx context.Context) (EnrollResult, error) {
 	return res, err
 }
 
-// proposedName is the host name without its domain; "" when the machine
-// has none that tells it apart. The person can change it when confirming.
-func (m *Machine) proposedName() string {
-	hostname := m.Hostname
+// proposedName is the machine's name; the person can change it when
+// confirming.
+func (m *Machine) proposedName() string { return HostName(m.Hostname) }
+
+// HostName is the host name without its domain, as a name for this machine;
+// "" when it has none that tells it apart. hostname is os.Hostname when nil.
+func HostName(hostname func() (string, error)) string {
 	if hostname == nil {
 		hostname = os.Hostname
 	}
 	h, err := hostname()
-	if err != nil {
+	if err != nil || !utf8.ValidString(h) {
 		return ""
 	}
 	h, _, _ = strings.Cut(strings.TrimSpace(h), ".")

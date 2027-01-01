@@ -1098,7 +1098,7 @@ func guidedSignIn(server string, parts signInParts) (guidedSignInAPI, error) {
 		return nil, err
 	}
 	parts.hold(handoff)
-	issued, err := parts.client(handoff).ExchangeCliCredential(context.Background(), jsjson.Object{})
+	issued, err := parts.client(handoff).ExchangeCliCredential(context.Background(), withSignInName(jsjson.Object{}))
 	if err != nil {
 		return nil, err
 	}

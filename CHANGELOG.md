@@ -5,6 +5,29 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## 0.76.1 (2027-01-01)
+
+**My computers** says which computer it means, and no longer offers to turn on
+notifications that are already on. No database change: going back to 0.76.0 or 0.75.0
+stays possible.
+
+### Changed
+
+- **You can see which computer "Can't ask yet" is about.** `varlatch login` now tells
+  your server the computer's name (its host name, without the domain), so **Account →
+  My computers**, **Account → Sessions** and the page where you approve a sign-in code
+  show it. Update the CLI on a computer and sign in there again to see its name.
+- **A new computer no longer seems to need notifications turned on again.** One phone
+  is told about all your computers, also ones you add later. In a new computer's
+  browser, **My computers** now says so, where it showed a large **Allow
+  notifications** button.
+
+### Fixed
+
+- **Allow notifications no longer comes back after `varlatch login`.** Signing in a
+  computer signs its browser in again, and a dashboard page that was open then
+  showed this browser's notifications as off. They were still on.
+
 ## 0.76.0 (2027-01-01)
 
 Your phone shows a message when a computer asks for more time, without another app.

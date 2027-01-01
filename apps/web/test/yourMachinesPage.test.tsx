@@ -266,12 +266,20 @@ it("renames, and keeps the dialog open when the name is taken", async () => {
   expect(byTestId("rename-machine")).toHaveLength(0);
 });
 
+it("does not pass off an older CLI's label as a computer's name", async () => {
+  fake.api.listMyMachines = answer([], [{ credentialId: "crd_9", name: "varlatch CLI 0.76.0 on Linux", system: "Linux", createdAt: at(-hour), lastUsedAt: null, expiresAt: at(hour) }]);
+  await mount();
+  expect(text(one("session-name"))).toBe("A Linux computer");
+  expect(text(one("machines-other-sessions"))).toContain("Run this on that computer, then confirm");
+});
+
 it("shows the command for sessions that cannot ask, and for no machine at all", async () => {
   fake.api.listMyMachines = answer([], [{ credentialId: "crd_9", name: "desk", system: "macOS", createdAt: at(-hour), lastUsedAt: null, expiresAt: at(hour) }]);
   await mount();
   const command = "varlatch session remote-renewal enable --server https://varlatch.test";
   expect(text(one("machines-empty"))).toContain(command);
   expect(text(one("machines-other-sessions"))).toContain("desk");
+  expect(text(one("machines-other-sessions"))).toContain("Run this on desk, then confirm");
   expect(text(one("machines-other-sessions"))).toContain(command);
 });
 

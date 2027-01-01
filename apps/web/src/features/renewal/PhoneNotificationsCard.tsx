@@ -43,6 +43,8 @@ export function PhoneNotificationsCard() {
   const data = state.isError ? undefined : state.data;
   const mine = data?.here ? data.subscriptions.find((b) => b.current) : undefined;
   const others = data?.subscriptions.filter((b) => b !== mine) ?? [];
+  // A new computer's browser needs nothing: one device is told about every computer.
+  const elsewhere = device === "computer" && !mine && others.some((b) => !b.current);
   const reload = () => qc.invalidateQueries({ queryKey: pushKey });
 
   const turnOn = async (publicKey: string) => {
@@ -115,7 +117,7 @@ export function PhoneNotificationsCard() {
       <>
         <p className="flex items-center gap-2 text-[13.5px]" data-testid="push-on">
           <CircleCheck size={16} className="shrink-0 text-allow" aria-hidden="true" />
-          On for this {device}.
+          On for this {device}, for all your computers.
         </p>
         <div className="flex gap-2">
           <Button className={big} loading={busy === "test"} disabled={busy !== null} data-testid="push-test" onClick={() => void test(mine)}>
@@ -125,6 +127,20 @@ export function PhoneNotificationsCard() {
             Turn off
           </Button>
         </div>
+      </>
+    );
+  else if (elsewhere)
+    body = (
+      <>
+        <p className="flex items-center gap-2 text-[13.5px]" data-testid="push-elsewhere">
+          <CircleCheck size={16} className="shrink-0 text-allow" aria-hidden="true" />
+          Already on, for all your computers. Nothing to do here.
+        </p>
+        {support === "ready" && (
+          <Button variant="ghost" className={big} icon={<BellRing size={15} />} loading={busy === "on"} disabled={busy !== null} data-testid="push-allow" onClick={() => void turnOn(data.publicKey)}>
+            Get them on this computer too
+          </Button>
+        )}
       </>
     );
   else if (support === "home-screen")
@@ -151,7 +167,7 @@ export function PhoneNotificationsCard() {
   return (
     <SectionCard
       title="Get a message when a computer asks"
-      description={device === "computer" ? "Open this page on your phone to get them there. Or get them on this computer." : `It shows on this ${device}, even when it is locked. Tap it to answer.`}
+      description={elsewhere ? "These devices get it. You turn it on once, not for each computer." : device === "computer" ? "Open this page on your phone to get them there. Or get them on this computer." : `It shows on this ${device}, even when it is locked. Tap it to answer.`}
       data-testid="phone-notifications"
     >
       <div className="space-y-3 px-5 py-4">
@@ -161,7 +177,7 @@ export function PhoneNotificationsCard() {
             {error}
           </p>
         )}
-        {!mine && data && (
+        {!mine && !elsewhere && data && (
           <p className="text-[13px] text-muted">
             Doesn't work on your phone?{" "}
             <Link to="/account/sessions" className="link">

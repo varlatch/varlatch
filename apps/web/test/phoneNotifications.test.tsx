@@ -14,6 +14,7 @@ const fake = vi.hoisted(() => ({
   startAuthentication: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn() },
   capability: true,
+  authEpoch: 1,
   browser: {} as Record<string, unknown>,
   subscription: null as null | { endpoint: string; unsubscribe: () => Promise<boolean>; toJSON: () => object },
   permission: "granted",
@@ -22,7 +23,7 @@ vi.hoisted(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("location", { protocol: "https:", hostname: "varlatch.test" });
 });
-vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api, identityId: "idn_a" }) }));
+vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api, identityId: "idn_a", authEpoch: fake.authEpoch }) }));
 vi.mock("@simplewebauthn/browser", () => ({ startAuthentication: fake.startAuthentication }));
 vi.mock("../src/shell/Shell", () => ({ errorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)) }));
 vi.mock("../src/components/Toast", () => ({ useToast: () => fake.toast }));
@@ -105,7 +106,7 @@ it("turns on with one button: the browser's question, then the passkey", async (
   const sub = { endpoint: ENDPOINT, p256dh: "P", auth: "A" };
   expect(fake.api.startMyPushSubscription).toHaveBeenCalledWith(sub);
   expect(fake.api.addMyPushSubscription).toHaveBeenCalledWith(sub, { id: "cred" });
-  expect(text(one("push-on"))).toBe("On for this phone.");
+  expect(text(one("push-on"))).toBe("On for this phone, for all your computers.");
   expect(all("push-allow")).toHaveLength(0);
 });
 
@@ -164,6 +165,26 @@ it("explains the Home Screen on an iPhone, and sends other browsers to a phone",
   expect(root.toJSON()).toBeNull();
 });
 
+it("asks for nothing on a new computer when a phone already gets them", async () => {
+  device("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36");
+  fake.api.getMyPush!.mockResolvedValue(state(browser("psh_phone")));
+  await mount(<PhoneNotificationsCard />);
+  expect(text(one("push-elsewhere"))).toContain("Already on, for all your computers");
+  expect(text(one("push-allow"))).toBe("Get them on this computer too");
+  // Its own row, when this browser lost its permission, is no other device.
+  await act(async () => root.unmount());
+  fake.api.getMyPush!.mockResolvedValue(state(browser("psh_here", { current: true })));
+  await mount(<PhoneNotificationsCard />);
+  expect(all("push-elsewhere")).toHaveLength(0);
+  expect(text(one("push-allow"))).toBe("Allow notifications");
+  // A second phone is still offered the one button.
+  await act(async () => root.unmount());
+  device(ANDROID);
+  await mount(<PhoneNotificationsCard />);
+  expect(all("push-elsewhere")).toHaveLength(0);
+  expect(text(one("push-allow"))).toBe("Allow notifications");
+});
+
 it("keeps this browser's subscription with the session, and drops one the server does not know", async () => {
   await mount(<PushKeeper />);
   expect(fake.api.keepMyPushSubscription).not.toHaveBeenCalled();
@@ -192,6 +213,38 @@ it("shows the device as on once its subscription has moved to the new session", 
   );
   one("push-on");
   expect(all("push-allow")).toHaveLength(0);
+});
+
+it("stays on in an open page when varlatch login signs this browser in again", async () => {
+  fake.subscription = subscribed();
+  let moved = true;
+  fake.api.getMyPush = vi.fn(async () => state(browser("psh_1", { current: moved })));
+  fake.api.keepMyPushSubscription = vi.fn(async () => ({ kept: (moved = true) }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const page = () => (
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <PushKeeper />
+        <PhoneNotificationsCard />
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+  await act(async () => (root = create(page())));
+  await settle();
+  // The page's next credential comes from the new session.
+  moved = false;
+  fake.authEpoch++;
+  await act(async () => root.update(page()));
+  await act(async () => client.invalidateQueries());
+  await settle();
+  one("push-on");
+  // One being turned on is not known yet: a renewed credential leaves it alone.
+  fake.api.keepMyPushSubscription = vi.fn(async () => ({ kept: false }));
+  fake.authEpoch++;
+  await act(async () => root.update(page()));
+  await settle();
+  expect(fake.api.keepMyPushSubscription).toHaveBeenCalled();
+  expect(unsubscribe).not.toHaveBeenCalled();
 });
 
 describe("the service worker", () => {

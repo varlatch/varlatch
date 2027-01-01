@@ -187,6 +187,9 @@ approve from the message itself.
   **Add to Home Screen**) and open it from there: Apple allows notifications only to
   such an app. We have tried this on Android, but not yet on a real iPhone. Until
   then, [ntfy](#worked-example-with-ntfy) is the safer choice there.
+- **You do this once,** not for each computer: the phone is told about all your
+  computers, also ones you add later. Each Varlatch server has its own, so with two
+  servers you do it on both.
 - **Signing out ends it.** Signing in again after your sign-in merely ran out does
   not: your phone is still told.
 - **Turn it off** in the same place, for the phone in your hand or for another
