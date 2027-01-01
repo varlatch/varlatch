@@ -20,7 +20,10 @@ type EndResult struct {
 	// failed (Err) and the record stays.
 	Answer     string
 	LastExpiry string
-	Err        error
+	// MachineName is what the machine was called, when the ended chain was
+	// still allowed to ask.
+	MachineName string
+	Err         error
 }
 
 // Dropped is the commit condition's answer: the record was dropped.
@@ -79,7 +82,7 @@ func (m *Machine) RetryChainEnds(ctx context.Context) ([]EndResult, error) {
 		if err := m.crash(CrashAfterEndCheck); err != nil {
 			return results, err
 		}
-		answer, err := m.API.EndChains(ctx, rec.Bearers)
+		answer, name, err := m.API.EndChains(ctx, rec.Bearers)
 		if err != nil {
 			result.Err = err
 			results = append(results, result)
@@ -88,12 +91,19 @@ func (m *Machine) RetryChainEnds(ctx context.Context) ([]EndResult, error) {
 		if err := m.crash(CrashAfterEndCall); err != nil {
 			return results, err
 		}
-		result.Answer = answer
+		result.Answer, result.MachineName = answer, name
 		if answer == EndEnded || answer == EndUnknown {
 			err := m.locked(func(s *step) (bool, error) {
 				for i, c := range s.j.ChainEnds {
 					if recordID(c) == recordID(*rec) {
 						s.j.ChainEnds = slices.Delete(s.j.ChainEnds, i, i+1)
+						// The next enrollment proposes the name again, as long
+						// as the machine is signed in.
+						if tok, err := s.token(); err != nil {
+							return false, err
+						} else if name != "" && tok != "" {
+							s.j.MachineName = name
+						}
 						// The key goes once the record is durably gone.
 						s.afterJournal(func() error { return s.files.DeleteKeyOf(c.ChainID, c.EnrollmentOperationID) })
 						return true, nil
@@ -262,6 +272,18 @@ func (m *Machine) Replace(entry jsjson.Object) (Signed, error) {
 	return out, err
 }
 
+// ForgetName drops the name kept for the next enrollment: a sign-out keeps
+// nothing of it.
+func (m *Machine) ForgetName() error {
+	if j, err := m.files().Journal(); err != nil || j.MachineName == "" {
+		return err
+	}
+	return m.locked(func(s *step) (bool, error) {
+		s.j.MachineName = ""
+		return true, nil
+	})
+}
+
 // ForgetChain is `logout --forget-chain`: the entry, the pending chain
 // ends, the outstanding renewal and the key files go, without contacting
 // the server. It returns the latest expiry it knew of, for the message.
@@ -284,7 +306,7 @@ func (m *Machine) ForgetChain() (string, error) {
 			}
 			s.clearRenewal(OutcomeSignInAgain, "")
 		}
-		s.j.ChainEnds = nil
+		s.j.ChainEnds, s.j.MachineName = nil, ""
 		if _, err := s.l.Delete(m.Server); err != nil {
 			return false, err
 		}

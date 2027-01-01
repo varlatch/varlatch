@@ -22778,7 +22778,9 @@ type EndRenewalChainsResponseObject interface {
 }
 
 type EndRenewalChains200JSONResponse struct {
-	Status EndRenewalChains200JSONResponseBodyStatus `json:"status"`
+	// MachineName The name of the machine whose chain this call ended while it was still allowed to ask, so that a new sign-in there can offer to keep that on. Left out otherwise, and by servers older than 0.76.2.
+	MachineName *string                                   `json:"machineName,omitempty"`
+	Status      EndRenewalChains200JSONResponseBodyStatus `json:"status"`
 }
 
 func (response EndRenewalChains200JSONResponse) VisitEndRenewalChainsResponse(w http.ResponseWriter) error {

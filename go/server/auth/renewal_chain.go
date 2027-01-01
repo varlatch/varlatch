@@ -106,8 +106,11 @@ const (
 // without a chain) ends its whole chain; an older member revokes only
 // itself (self_ended). The answer is unknown when no bearer matched,
 // not-tip when a matched chain still has an unrevoked credential or a
-// pending enrollment, ended otherwise.
-func (s *Service) EndRenewalChains(ctx context.Context, tokens []string, auditRequest string) (string, error) {
+// pending enrollment, ended otherwise. machineName is the name of the machine
+// whose chain this call ended while it was still allowed to ask, so that a
+// new sign-in there can offer to keep that on under the same name; "" when
+// its person had turned that off or ended it already.
+func (s *Service) EndRenewalChains(ctx context.Context, tokens []string, auditRequest string) (answer, machineName string, err error) {
 	hashes := make([]string, 0, len(tokens))
 	seen := map[string]bool{}
 	for _, t := range tokens {
@@ -120,9 +123,8 @@ func (s *Service) EndRenewalChains(ctx context.Context, tokens []string, auditRe
 			hashes = append(hashes, h)
 		}
 	}
-	answer := ChainEndUnknown
-	err := s.writeClosing(ctx, func(ctx context.Context, tx *storage.Tx) error {
-		answer = ChainEndUnknown
+	err = s.writeClosing(ctx, func(ctx context.Context, tx *storage.Tx) error {
+		answer, machineName = ChainEndUnknown, ""
 		q := query.New(tx)
 		now := s.micros()
 		if err := expireRequests(ctx, tx, now); err != nil {
@@ -164,6 +166,13 @@ func (s *Service) EndRenewalChains(ctx context.Context, tokens []string, auditRe
 			tip := chainTip(members)
 			chains[m.chain.String] = true
 			if m.id == tip {
+				name, err := keptMachineName(ctx, tx, m.id)
+				if err != nil {
+					return err
+				}
+				if name != "" {
+					machineName = name
+				}
 				if err := endChain(ctx, tx, now, m.chain.String, m.identity, &auditRequest); err != nil {
 					return err
 				}
@@ -194,7 +203,24 @@ func (s *Service) EndRenewalChains(ctx context.Context, tokens []string, auditRe
 		}
 		return nil
 	})
-	return answer, err
+	return answer, machineName, err
+}
+
+// keptMachineName is the name of the machine whose chain's tip is
+// credentialID, "" when it may not ask: signed out, turned off or blocked.
+func keptMachineName(ctx context.Context, tx query.DBTX, credentialID string) (string, error) {
+	c, err := query.New(tx).RenewalCredential(ctx, credentialID)
+	if err != nil {
+		return "", err
+	}
+	settings, err := renewalSettings(ctx, tx)
+	if err != nil {
+		return "", err
+	}
+	if c.RevokedAt.Valid || c.RenewalDisabledAt.Valid || c.Disabled || settings.blocked() {
+		return "", nil
+	}
+	return suggestedMachineName(c.MachineName, c.Name, c.Client), nil
 }
 
 // DisableRemoteRenewal is POST

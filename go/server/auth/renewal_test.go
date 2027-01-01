@@ -1047,7 +1047,7 @@ func TestRenewalChainEnd(t *testing.T) {
 	}
 	end := func(e *env, tokens ...string) string {
 		e.t.Helper()
-		answer, err := e.svc.EndRenewalChains(e.ctx, tokens, "req_end")
+		answer, _, err := e.svc.EndRenewalChains(e.ctx, tokens, "req_end")
 		if err != nil {
 			e.t.Fatal(err)
 		}
@@ -1199,7 +1199,7 @@ func TestRenewalActivation(t *testing.T) {
 	})
 	t.Run("a source that revoked itself", func(t *testing.T) {
 		e, m, candidate, _ := approved(t)
-		if answer, _ := e.svc.EndRenewalChains(e.ctx, []string{m.token}, "req"); answer != auth.ChainEndNotTip {
+		if answer, _, _ := e.svc.EndRenewalChains(e.ctx, []string{m.token}, "req"); answer != auth.ChainEndNotTip {
 			t.Fatalf("%s", answer)
 		}
 		revoked := e.events("credential.revoked")

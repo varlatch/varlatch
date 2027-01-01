@@ -435,7 +435,10 @@ func (r *Run) loginWithToken(serverValue any, token string, issued any, method s
 	}
 	r.noteDefaultServer(server)
 	if signed.Recorded {
-		r.endReplacedChain(ctx, server, signed, r.println)
+		name := r.endReplacedChain(ctx, server, signed, r.println)
+		if method == remoterenewal.SignInBrowser {
+			r.keepAsking(server, name, true, true, r.println)
+		}
 		return nil
 	}
 	if replaced == nil {

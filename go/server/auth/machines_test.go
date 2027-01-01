@@ -249,3 +249,41 @@ func TestMachineStates(t *testing.T) {
 		t.Fatalf("after 31 days %+v %+v", machines, sessions)
 	}
 }
+
+// TestEndedChainNamesItsMachine: the end route gives the name of a machine
+// that was still allowed to ask, once, so a new sign-in there can offer to
+// keep that on. What its person turned off or signed out is not offered.
+func TestEndedChainNamesItsMachine(t *testing.T) {
+	for name, c := range map[string]struct {
+		before func(e *env, me signedIn, m *machine) error
+		want   string
+	}{
+		"allowed to ask": {func(*env, signedIn, *machine) error { return nil }, "Desk PC"},
+		"session over":   {func(e *env, _ signedIn, _ *machine) error { e.clock.add(13 * time.Hour); return nil }, "Desk PC"},
+		"turned off": {func(e *env, me signedIn, m *machine) error {
+			return e.svc.DisableRemoteRenewal(e.ctx, me.principal, m.id, "req")
+		}, ""},
+		"ended already": {func(e *env, _ signedIn, m *machine) error {
+			_, _, err := e.svc.EndRenewalChains(e.ctx, []string{m.token}, "req")
+			return err
+		}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			k := newSoftKey(t)
+			me := e.dashboard(k)
+			chosen := "Desk PC"
+			m, _, err := e.enrollNamed(t, me, k, "beelink", &chosen)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.before(e, me, m); err != nil {
+				t.Fatal(err)
+			}
+			answer, got, err := e.svc.EndRenewalChains(e.ctx, []string{m.token}, "req_end")
+			if err != nil || answer != auth.ChainEndEnded || got != c.want {
+				t.Fatalf("%q %q %v", answer, got, err)
+			}
+		})
+	}
+}

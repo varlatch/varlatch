@@ -23,8 +23,9 @@ type Server interface {
 	RenewalStatus(ctx context.Context, bearer string, key Signer, operationID string) (*State, error)
 	CancelRenewal(ctx context.Context, bearer string, key Signer, operationID, requestID string) (*State, error)
 	// EndChains presents bearers (no proof) and answers ended, not-tip or
-	// unknown.
-	EndChains(ctx context.Context, bearers []string) (string, error)
+	// unknown, with the machine's name when it was still allowed to ask ("" from
+	// an older server).
+	EndChains(ctx context.Context, bearers []string) (answer, machineName string, err error)
 	// Activate is one ordinary authenticated call (GET /v1/me).
 	Activate(ctx context.Context, bearer string) error
 	// DisableChain turns remote renewal off for the credential's chain.

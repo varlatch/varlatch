@@ -5,13 +5,18 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -139,5 +144,107 @@ func TestLoginWithAKnownServerAsksNothing(t *testing.T) {
 	_, _, shown := finish(t, cmd, out, mu)
 	if strings.Contains(shown, serverQuestion) {
 		t.Fatalf("asked: %q", shown)
+	}
+}
+
+// Signing in again ends the permission to ask for more time that the
+// previous session had. At a terminal login offers to keep it, under the
+// name its person gave the computer; the server still has it confirmed.
+func TestLoginOffersToKeepAsking(t *testing.T) {
+	for name, c := range map[string]struct {
+		typed, want string
+		proposes    bool
+	}{
+		"yes":            {typed: "\r", want: "Done. This computer can ask you for more time.", proposes: true},
+		"no":             {typed: "n\r", want: "It is off. To turn it on later: varlatch session remote-renewal enable --server "},
+		"the input ends": {typed: "\x04", want: "It is off. To turn it on later: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var mu sync.Mutex
+			var proposed []string
+			logins := 0
+			var srv *httptest.Server
+			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/v1/me/credentials/cli":
+					logins++
+					_, _ = fmt.Fprintf(w, `{"id":"crd_%d","token":"vlt_cli_keep%dAAAA","expiresAt":"2099-01-01T00:00:00.000Z"}`, logins, logins)
+				case "/v1/meta":
+					_, _ = w.Write([]byte(`{"installationId":"inst_keep","serverVersion":"0.76.2","apiMajor":1,"capabilities":["auth.remote-renewal","auth.remote-renewal.machine-name"]}`))
+				case "/v1/auth/renewal-enrollments":
+					if r.Method == http.MethodPost {
+						var body struct {
+							Name string `json:"machine_name"`
+						}
+						_ = json.NewDecoder(r.Body).Decode(&body)
+						proposed = append(proposed, body.Name)
+						_, _ = w.Write([]byte(`{"id":"re_1","status":"pending","expiresAt":"2099-01-01T00:00:00.000Z","confirmUrl":"` + srv.URL + `/me/renewals/enroll/re_1"}`))
+						return
+					}
+					_, _ = w.Write([]byte(`{"id":"re_1","status":"confirmed","chainId":"chain_1"}`))
+				case "/v1/auth/renewal-chains/end":
+					_, _ = w.Write([]byte(`{"status":"ended","machineName":"Desk PC"}`))
+				default:
+					_, _ = w.Write([]byte(`{"items":[]}`))
+				}
+			}))
+			t.Cleanup(srv.Close)
+			dir, home := t.TempDir(), t.TempDir()
+			login := func() (*os.File, *exec.Cmd, *bytes.Buffer, *sync.Mutex) {
+				master, cmd, out, omu := startOnTerminal(t, dir, home, []string{"VARLATCH_NO_BROWSER=1"}, "login", "--server", srv.URL)
+				waitFor(t, out, omu, "/enroll?callback=")
+				waitFor(t, out, omu, "\n")
+				omu.Lock()
+				m := signInCallback.FindStringSubmatch(out.String())
+				omu.Unlock()
+				if m == nil {
+					t.Fatalf("no sign-in address in %q", out.String())
+				}
+				callback, _ := url.QueryUnescape(m[1])
+				res, err := http.Post(callback, "application/json", strings.NewReader(`{"token":"handoff"}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = res.Body.Close()
+				return master, cmd, out, omu
+			}
+			const question = `"Desk PC" could ask you for more time. Keep that on? [Y/n]`
+			_, cmd, out, omu := login()
+			if status, _, shown := finish(t, cmd, out, omu); status != 0 || strings.Contains(shown, "Keep that on?") {
+				t.Fatalf("first sign-in: %d %q", status, shown)
+			}
+			_, cmd, out, omu = startOnTerminal(t, dir, home, nil, "session", "remote-renewal", "enable", "--server", srv.URL)
+			if status, _, shown := finish(t, cmd, out, omu); status != 0 {
+				t.Fatalf("enable: %d %q", status, shown)
+			}
+			master, cmd, out, omu := login()
+			answer(t, master, out, omu, question, c.typed)
+			status, _, shown := finish(t, cmd, out, omu)
+			if status != 0 || !strings.Contains(shown, c.want) {
+				t.Fatalf("status %d, terminal %q", status, shown)
+			}
+			mu.Lock()
+			got := proposed[1:]
+			mu.Unlock()
+			if c.proposes != (len(got) == 1 && got[0] == "Desk PC") || !c.proposes && len(got) != 0 {
+				t.Fatalf("proposed %q", got)
+			}
+			if c.proposes {
+				return
+			}
+			// Turned on later, it is still called what its person called it.
+			_, cmd, out, omu = startOnTerminal(t, dir, home, nil, "session", "remote-renewal", "enable", "--server", srv.URL)
+			if status, _, shown := finish(t, cmd, out, omu); status != 0 {
+				t.Fatalf("enable later: %d %q", status, shown)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if last := proposed[len(proposed)-1]; last != "Desk PC" {
+				t.Fatalf("proposed later %q", last)
+			}
+		})
 	}
 }

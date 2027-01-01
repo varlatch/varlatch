@@ -5,9 +5,18 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.76.2 (2027-01-01)
+
+**My computers** is one list, and signing in again no longer makes a computer forget that
+it may ask you for more time. Update the server and the CLI on your computers. No database
+change: going back to 0.76.1, 0.76.0 or 0.75.0 stays possible.
 
 ### Changed
+
+- **`varlatch login` keeps a computer's permission to ask.** Signing in again used to turn
+  it off without a word, and the name you gave the computer was lost. Now `varlatch login`
+  asks whether to keep it on: press Enter, and confirm with your passkey. Without the
+  passkey nothing is allowed, and you are signed in either way.
 
 - **My computers is one list.** A computer that can't ask you for more time yet is in
   it like any other, where it was apart under "Can't ask yet". Choose **Let it ask for

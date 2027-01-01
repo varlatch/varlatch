@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -222,14 +223,18 @@ func (r *Run) storeSignIn(server string, entry jsjson.Object, method string) (re
 }
 
 // endReplacedChain ends the chain of the entry a sign-in replaced and says
-// how it went, on stderr (say for the success line).
-func (r *Run) endReplacedChain(ctx context.Context, server string, signed remoterenewal.Signed, say func(string) error) {
+// how it went, on stderr (say for the success line). It gives the machine's
+// name when that chain was still allowed to ask.
+func (r *Run) endReplacedChain(ctx context.Context, server string, signed remoterenewal.Signed, say func(string) error) string {
 	ends, err := r.renewalMachine(server).RetryChainEnds(ctx)
 	if err != nil {
 		_ = r.warn("varlatch: the previous session's remote renewal chain could not be ended (" + err.Error() + "); the previous session and its renewals stay live" + liveUntilText(signed.LastExpiry) + " from the dashboard; the CLI will retry.")
-		return
+		return ""
 	}
+	name := ""
 	for _, e := range ends {
+		// The last one is the entry this sign-in replaced.
+		name = e.MachineName
 		switch e.Answer {
 		case remoterenewal.EndEnded:
 			_ = say("Previous session and its remote renewals ended.")
@@ -244,6 +249,56 @@ func (r *Run) endReplacedChain(ctx context.Context, server string, signed remote
 			_ = r.warn("varlatch: the previous session and its renewals stay live" + liveUntilText(e.LastExpiry) + " from the dashboard" + why + "; the CLI will retry.")
 		}
 	}
+	return name
+}
+
+// keepAsking is what a sign-in does when the session it replaced was allowed
+// to ask for more time as name ("" when it was not): that ended with the
+// session, so a person at a terminal is offered to turn it on again, and
+// everyone else is told how. It always takes a passkey. The sign-in is done:
+// nothing here fails it. ask is whether the command may ask, open whether it
+// may open the confirmation page.
+func (r *Run) keepAsking(server, name string, ask, open bool, say func(string) error) {
+	if name == "" || r.Getenv("VARLATCH_TOKEN") != "" {
+		return
+	}
+	enable := "varlatch session remote-renewal enable --server " + commandServer(server)
+	if !ask || r.Assisted.On || !isTerminal(r.Stdin) || !isTerminal(r.Stdout) || !consoleShows() {
+		_ = say("This computer could ask for more time as " + quoted(name) + ", which ended with the previous session. To turn it on again: " + enable)
+		return
+	}
+	yes, err := newTerminalPrompter(r).confirm(quoted(name)+" could ask you for more time. Keep that on?", true)
+	if err != nil {
+		_ = r.out("\n")
+	}
+	if err != nil || !yes {
+		_ = say("It is off. To turn it on later: " + enable)
+		return
+	}
+	m := r.renewalMachine(server)
+	ctx, cancel := context.WithTimeout(context.Background(), renewalContactTimeout)
+	res, err := m.Enable(ctx)
+	cancel()
+	if err == nil && res.Status == remoterenewal.EnrollmentPending {
+		_ = say("Confirm with your passkey: " + Printable(res.ConfirmURL) + "\nWaiting... (Ctrl+C skips this; you stay signed in.)")
+		// Only a page of the server the person just signed in to is opened.
+		if page := strings.TrimRight(server, "/"); open && openBrowser(r.Env) && strings.HasPrefix(res.ConfirmURL, page+"/") {
+			r.openSignInPage(page, res.ConfirmURL)
+		}
+		res, err = r.waitEnrollment(m, res)
+	}
+	if err == nil && res.Status == remoterenewal.EnrollmentConfirmed {
+		_ = say("Done. This computer can ask you for more time.")
+		return
+	}
+	why := ""
+	if err == nil {
+		err = res.Err
+	}
+	if err != nil {
+		why = " (" + errText(err) + ")"
+	}
+	_ = r.warn("varlatch: you are signed in, but this computer cannot ask for more time yet" + why + ". To try again: " + enable)
 }
 
 // renewalTicker is the `varlatch run` parent's resume pass every minute
@@ -397,6 +452,9 @@ func (r *Run) logoutChain(t clientctx.Entry) (bool, error) {
 			return true, err
 		}
 		return true, r.println(shown + ": removed locally without contacting the server; this machine's session and renewals stay live" + liveUntilText(last) + " from the dashboard.")
+	}
+	if err := m.ForgetName(); err != nil {
+		return true, err
 	}
 	has, err := m.HasChain()
 	if err != nil || !has {

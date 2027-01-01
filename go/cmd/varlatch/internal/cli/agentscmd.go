@@ -408,7 +408,7 @@ func (r *Run) saveGuidedSignIn(server string, credential jsjson.Object) error {
 	}
 	r.noteDefaultServer(server)
 	if signed.Recorded {
-		r.endReplacedChain(context.Background(), server, signed, r.warn)
+		r.keepAsking(server, r.endReplacedChain(context.Background(), server, signed, r.warn), false, false, r.warn)
 	}
 	return nil
 }

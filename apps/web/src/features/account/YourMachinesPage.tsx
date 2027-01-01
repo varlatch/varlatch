@@ -627,7 +627,7 @@ function SessionRow({ session: s, now }: { session: MyMachineSession; now: numbe
               Run this on {unnamed(s) ? "that computer" : <strong className="font-medium text-fg [overflow-wrap:anywhere]">{s.name}</strong>}, then confirm with your passkey:
             </p>
             <Command value={enableCommand()} />
-            <p className="text-xs text-subtle">A new varlatch login there turns it off again.</p>
+            <p className="text-xs text-subtle">When you sign in there again, varlatch login asks whether to keep it on.</p>
           </div>
         ) : (
           <Button className="mt-2.5 max-sm:h-11" onClick={() => setOpen(true)} data-testid={`session-allow-${s.credentialId}`}>

@@ -644,7 +644,7 @@ func (r *Run) storeCollected(server string, credential any, deadline float64, io
 		if io.json {
 			say = r.warn
 		}
-		r.endReplacedChain(ctx, server, signed, say)
+		r.keepAsking(server, r.endReplacedChain(ctx, server, signed, say), !io.json, false, say)
 		return nil
 	}
 	if replaced == nil {

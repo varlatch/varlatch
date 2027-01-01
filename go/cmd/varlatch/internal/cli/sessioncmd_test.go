@@ -670,3 +670,33 @@ func TestRenewWaitEndsWhenCancelledElsewhere(t *testing.T) {
 		t.Fatalf("%d cancels", n)
 	}
 }
+
+// Without a terminal nothing is asked: a sign-in that ended the previous
+// session's permission to ask says how to turn it on again, and a sign-out
+// keeps nothing of the computer's name.
+func TestKeepAskingWithoutATerminal(t *testing.T) {
+	var stdout, stderr strings.Builder
+	r := &Run{IO: IO{Stdin: strings.NewReader("y\n"), Stdout: &stdout, Stderr: &stderr}, Env: MapEnv{}}
+	r.keepAsking("https://v.example", "Desk\x1b PC", true, true, r.println)
+	if out := stdout.String(); strings.Contains(out, "\x1b") || strings.Contains(out, "[Y/n]") ||
+		!strings.Contains(out, "To turn it on again: varlatch session remote-renewal enable --server https://v.example") {
+		t.Fatalf("%q", out)
+	}
+	stdout.Reset()
+	r.keepAsking("https://v.example", "", true, true, r.println)
+	if stdout.Len() != 0 {
+		t.Fatalf("nothing was allowed: %q", stdout.String())
+	}
+
+	srv := newRRServer(t, "ended")
+	f := newRRFixture(t, srv.URL, remoterenewal.SignInBrowser)
+	if err := f.files().WriteJournal(&remoterenewal.Journal{MachineName: "Desk PC"}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := f.run(t, "logout", "--server", srv.URL); code != 0 {
+		t.Fatalf("%d\n%s%s", code, out, errs)
+	}
+	if f.files().Exists() {
+		t.Fatal("the name stayed after logout")
+	}
+}

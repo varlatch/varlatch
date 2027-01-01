@@ -31,6 +31,9 @@ type Journal struct {
 	RetryAfter string `json:"retryAfter,omitempty"`
 	// Ask is the last answer to CheckCanAsk, nil when never asked.
 	Ask *AskAnswer `json:"ask,omitempty"`
+	// MachineName is what the machine was called in the chain a sign-in
+	// replaced: the next enrollment proposes it instead of the host name.
+	MachineName string `json:"machineName,omitempty"`
 }
 
 // Outcome is a cleared renewal's outcome.
@@ -231,7 +234,7 @@ func (f Files) WriteJournal(j *Journal) error {
 	if err != nil {
 		return err
 	}
-	if j.Renewal == nil && len(j.ChainEnds) == 0 && len(j.History) == 0 && j.RetryAfter == "" && j.Ask == nil {
+	if j.Renewal == nil && len(j.ChainEnds) == 0 && len(j.History) == 0 && j.RetryAfter == "" && j.Ask == nil && j.MachineName == "" {
 		return remove(p)
 	}
 	j.Version, j.Server = 1, f.server
