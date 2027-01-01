@@ -200,6 +200,12 @@ func (r *Run) sessionRenew(args []string) error {
 			return err
 		}
 	}
+	switch res.Outcome {
+	case remoterenewal.OutcomeRefused, remoterenewal.OutcomeCapped, remoterenewal.OutcomeSignInAgain:
+		// Whether asking again can help, for status --json: the desktop
+		// apps offer Ask on phone by it.
+		r.checkCanAsk(server)
+	}
 	return r.renewResult(server, asJSON, res, parsed.Has("--wait"))
 }
 

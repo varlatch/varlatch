@@ -5,6 +5,14 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Fixed
+
+- **Ask on phone goes away as soon as a computer can no longer ask.** The desktop
+  apps kept showing it until their next check, although asking again could only be
+  refused. Updating the CLI is enough.
+
 ## 0.75.0 (2026-12-31)
 
 A computer you remember can ask your phone for a new session after a weekend or a

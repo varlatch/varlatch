@@ -57,3 +57,36 @@ func TestRefusedSessionSaysWhatHelps(t *testing.T) {
 		})
 	}
 }
+
+// A refused request keeps whether asking again can help: a passing rule
+// leaves the desktop apps' Ask on phone, a final one takes it away.
+func TestRefusedRenewalKeepsCanAsk(t *testing.T) {
+	for _, tc := range []struct{ rule, canAsk string }{{"cooldown", "true"}, {"sign-in-again", "false"}} {
+		t.Run(tc.rule, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case req.URL.Path == "/v1/meta":
+					_, _ = w.Write([]byte(`{"installationId":"inst_test"}`))
+				case req.URL.Path == "/v1/auth/renewals" && req.Method == "POST":
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = w.Write([]byte(`{"error":{"code":"PERMISSION_DENIED","message":"No","requestId":"req_1","details":{"reason":"renewal-refused","rule":"` + tc.rule + `"}}}`))
+				case req.URL.Path == "/v1/auth/renewals":
+					_, _ = w.Write([]byte(`{"status":"unknown","canAsk":` + tc.canAsk + `}`))
+				default:
+					http.NotFound(w, req)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			f := newRRFixture(t, srv.URL, remoterenewal.SignInBrowser)
+			f.enroll(t)
+			code, out, errs := f.run(t, "session", "renew", "--remote", "--json", "--server", srv.URL)
+			if code != ExitRenewalRefused || !strings.Contains(out, tc.rule) {
+				t.Fatalf("renew: %d %q %q", code, out, errs)
+			}
+			if rr := remoteRenewalOf(t, f); rr["canAsk"] != (tc.canAsk == "true") {
+				t.Fatalf("status: %v", rr)
+			}
+		})
+	}
+}
