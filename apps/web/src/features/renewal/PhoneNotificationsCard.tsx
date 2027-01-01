@@ -44,7 +44,7 @@ export function PhoneNotificationsCard() {
   const mine = data?.here ? data.subscriptions.find((b) => b.current) : undefined;
   const others = data?.subscriptions.filter((b) => b !== mine) ?? [];
   // A new computer's browser needs nothing: one device is told about every computer.
-  const elsewhere = device === "computer" && !mine && others.length > 0;
+  const elsewhere = device === "computer" && !mine && others.some((b) => !b.current);
   const reload = () => qc.invalidateQueries({ queryKey: pushKey });
 
   const turnOn = async (publicKey: string) => {

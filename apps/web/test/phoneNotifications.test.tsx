@@ -170,6 +170,12 @@ it("asks for nothing on a new computer when a phone already gets them", async ()
   await mount(<PhoneNotificationsCard />);
   expect(text(one("push-elsewhere"))).toContain("Already on, for all your computers");
   expect(text(one("push-allow"))).toBe("Get them on this computer too");
+  // Its own row, when this browser lost its permission, is no other device.
+  await act(async () => root.unmount());
+  fake.api.getMyPush!.mockResolvedValue(state(browser("psh_here", { current: true })));
+  await mount(<PhoneNotificationsCard />);
+  expect(all("push-elsewhere")).toHaveLength(0);
+  expect(text(one("push-allow"))).toBe("Allow notifications");
   // A second phone is still offered the one button.
   await act(async () => root.unmount());
   device(ANDROID);
