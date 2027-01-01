@@ -232,7 +232,7 @@ export function PhoneNotificationsCard() {
         <RenameDialog
           key={renamed.id}
           name={renamed.name ?? ""}
-          hint="Only you see this name."
+          hint="A name you will recognize, such as Work phone."
           rename={(name) => api.renameMyPushSubscription(renamed.id, name)}
           refusal={nameRefusal}
           onClose={() => setRenaming(null)}
