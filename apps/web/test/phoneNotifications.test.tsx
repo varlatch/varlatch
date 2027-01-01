@@ -151,6 +151,18 @@ it("tests and turns off this device, and turns off another", async () => {
   expect(unsubscribe).toHaveBeenCalledTimes(1);
 });
 
+it("takes the newest of this session's subscriptions as this browser's", async () => {
+  fake.subscription = subscribed();
+  fake.api.getMyPush = vi.fn(async () => state(browser("psh_old", { current: true }), browser("psh_new", { current: true })));
+  fake.api.testMyPushSubscription!.mockRejectedValueOnce(new VarlatchApiError(404, { code: "RESOURCE_NOT_FOUND" as never, message: "This device no longer gets notifications", requestId: "r" }));
+  await mount(<PhoneNotificationsCard />);
+  await click("push-test-psh_old");
+  expect(all("push-error")).toHaveLength(0);
+  await click("push-test");
+  expect(fake.api.testMyPushSubscription).toHaveBeenLastCalledWith("psh_new");
+  expect(unsubscribe).not.toHaveBeenCalled();
+});
+
 it("offers the button again when this browser lost its permission", async () => {
   fake.api.getMyPush = vi.fn(async () => state(browser("psh_1", { current: true })));
   await mount(<PhoneNotificationsCard />);

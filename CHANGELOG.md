@@ -11,7 +11,7 @@ fixes.
 
 - **You can find out which device "Chrome on Linux" is.** Each device that gets a message
   when a computer asks now has **Send a test** in **My computers**: the message shows up on
-  that device, and one that is no longer in use leaves the list.
+  that device, and one where notifications were turned off leaves the list.
 
 ### Fixed
 

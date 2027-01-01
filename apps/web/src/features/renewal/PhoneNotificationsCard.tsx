@@ -41,7 +41,8 @@ export function PhoneNotificationsCard() {
   const device = deviceWord();
   const support = secureOrigin() ? pushSupport() : "unsupported";
   const data = state.isError ? undefined : state.data;
-  const mine = data?.here ? data.subscriptions.find((b) => b.current) : undefined;
+  // Oldest first: a leftover of this session comes before the one in use.
+  const mine = data?.here ? data.subscriptions.filter((b) => b.current).at(-1) : undefined;
   const others = data?.subscriptions.filter((b) => b !== mine) ?? [];
   // A new computer's browser needs nothing: one device is told about every computer.
   const elsewhere = device === "computer" && !mine && others.some((b) => !b.current);
@@ -83,7 +84,11 @@ export function PhoneNotificationsCard() {
     setBusy(`test-${b.id}`);
     setError(null);
     try {
-      const { result } = await api.testMyPushSubscription(b.id);
+      const { result } = await api.testMyPushSubscription(b.id).catch((err: unknown) => {
+        // Turned off since this list was read.
+        if (!here && err instanceof VarlatchApiError && err.code === "RESOURCE_NOT_FOUND") return { result: "gone" as const };
+        throw err;
+      });
       if (result === "delivered") toast.success("Test message sent", { description: here ? "It should show up in a few seconds." : "It shows up on that device in a few seconds, if it is on." });
       else if (result === "gone" && !here) toast.success("That one was no longer in use", { description: "It is off the list now." });
       else setError(result === "gone" ? `This ${device} no longer allows notifications. Turn them on again.` : "The test message could not be sent. Try again in a minute.");
