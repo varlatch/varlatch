@@ -162,7 +162,7 @@ type Options struct {
 	// NotifyURL is people's notification URLs. Without it their operations
 	// answer 500.
 	NotifyURL *notifyurl.Service
-	// Push is phone notifications. Without it their operations answer 501
+	// Push is phone notifications. Without it their operations answer 500
 	// and the capability account.push is not listed.
 	Push *notifyurl.Push
 	// Realtime publishes the dashboard's live updates (GET /auth/events,

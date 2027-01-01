@@ -12,7 +12,9 @@ Your phone shows a message when a computer asks for more time, without another a
 ### Upgrading
 
 - **Database schema version 26, rollback-safe** (compatible from 18). It adds two
-  tables. After going back, nobody gets phone notifications; ntfy goes on working.
+  tables. After going back, nobody gets phone notifications; ntfy goes on working. A
+  browser you sign out while on 0.75.0 is told again after the next upgrade: turn it
+  off in the list.
 - The server sends them over outgoing HTTPS to the browser makers' push services. See
   [what is sent, and through whom](docs/reference/phone-notifications.md#what-is-sent-and-through-whom).
 

@@ -179,6 +179,21 @@ it("keeps this browser's subscription with the session, and drops one the server
   expect(unsubscribe).toHaveBeenCalledTimes(1);
 });
 
+it("shows the device as on once its subscription has moved to the new session", async () => {
+  fake.subscription = subscribed();
+  let moved = false;
+  fake.api.getMyPush = vi.fn(async () => state(browser("psh_1", { current: moved })));
+  fake.api.keepMyPushSubscription = vi.fn(async () => ({ kept: (moved = true) }));
+  await mount(
+    <>
+      <PushKeeper />
+      <PhoneNotificationsCard />
+    </>,
+  );
+  one("push-on");
+  expect(all("push-allow")).toHaveLength(0);
+});
+
 describe("the service worker", () => {
   const handlers: Record<string, (event: object) => void> = {};
   const showNotification = vi.fn(async (_title: string, _options: { data: { page: string } }) => undefined);

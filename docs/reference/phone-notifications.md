@@ -22,8 +22,9 @@ on to the browser.
   data. Anybody who sees your lock screen can read it, unless your phone hides it.
 - **It only tells.** Approving takes your passkey on the request's page.
 - **Once per request and device,** within 10 seconds, never retried. It is dropped
-  when the request is answered, cancelled or expires first. A phone that is off gets
-  it when it is back within 10 minutes, as long as a request waits.
+  when the request is answered, cancelled or expires before the server has sent it. A
+  phone that is off gets it when it is back within 10 minutes, also when the request
+  was answered meanwhile: its page then says so.
 
 The server must be able to open **outgoing HTTPS connections** to the push services
 (`fcm.googleapis.com`, `*.push.apple.com`, `*.push.services.mozilla.com`,
@@ -80,7 +81,8 @@ shown it.
 
 - `identity.push_subscribed` records the browser's name and the passkey that
   confirmed it; `identity.push_unsubscribed` the reason: `removed`,
-  `another-account` or `gone`. Signing out is recorded as such.
+  `another-account` or `gone`. Signing out, moving the installation and making a new
+  signing key remove browsers too, without this event.
 - A refused passkey is `authentication.failed` with method `push-subscription`.
 - A message that is not delivered is logged with the request, the person and a
   reason, never the browser's address.

@@ -6,15 +6,13 @@ import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from 
 import { BellRing, CircleCheck, Smartphone } from "lucide-react";
 import { VarlatchApiError, type PushBrowser } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
-import { deviceWord, dropLocalSubscription, localSubscription, NotificationsBlocked, pushSupport, subscribeHere } from "../../lib/push";
+import { deviceWord, dropLocalSubscription, localSubscription, NotificationsBlocked, pushKey, pushSupport, subscribeHere } from "../../lib/push";
 import { formatDate } from "../../lib/time";
 import { Button, SectionCard, Spinner } from "../../components/ui";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
 import { useCapability } from "../projects/hooks";
 import { passkeyRefusal, promptFailed, secureOrigin } from "./renewal";
-
-export const pushKey = ["me-push"] as const;
 
 const big = "max-sm:h-11";
 

@@ -3,6 +3,9 @@ import type { PushSubscriptionInput } from "@varlatch/sdk";
 
 /** This browser's side of phone notifications (ADR-0082 Decision 5): its permission and its web push subscription. */
 
+/** The query of the caller's phone notifications. */
+export const pushKey = ["me-push"] as const;
+
 /**
  * - ready: it can ask for permission.
  * - home-screen: an iPhone or iPad, which allows it only to an app opened from the Home Screen.

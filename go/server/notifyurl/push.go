@@ -459,6 +459,9 @@ func (p *Push) countTest(identityID string) error {
 // by side.
 func (p *Push) deliver(ctx context.Context, j *job) outcome {
 	rows, err := query.New(p.Auth.Store().Reader()).PushSubscriptionsOf(ctx, j.identityID)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return outcome{result: "dropped"}
+	}
 	if err != nil {
 		return outcome{result: "failed", reason: "storage"}
 	}
@@ -482,6 +485,9 @@ func (p *Push) deliver(ctx context.Context, j *job) outcome {
 // is gone.
 func (p *Push) push(ctx context.Context, row query.PushSubscription, tag string, m Message) outcome {
 	o := p.post(ctx, row, tag, m)
+	if o.result == pushFailed && errors.Is(ctx.Err(), context.Canceled) {
+		o = outcome{result: "dropped"}
+	}
 	if o.result == "dropped" {
 		return o // the request closed meanwhile: nothing to keep
 	}
