@@ -105,7 +105,7 @@ it("turns on with one button: the browser's question, then the passkey", async (
   const sub = { endpoint: ENDPOINT, p256dh: "P", auth: "A" };
   expect(fake.api.startMyPushSubscription).toHaveBeenCalledWith(sub);
   expect(fake.api.addMyPushSubscription).toHaveBeenCalledWith(sub, { id: "cred" });
-  expect(text(one("push-on"))).toBe("On for this phone.");
+  expect(text(one("push-on"))).toBe("On for this phone, for all your computers.");
   expect(all("push-allow")).toHaveLength(0);
 });
 
@@ -162,6 +162,20 @@ it("explains the Home Screen on an iPhone, and sends other browsers to a phone",
   fake.capability = false;
   await mount(<PhoneNotificationsCard />);
   expect(root.toJSON()).toBeNull();
+});
+
+it("asks for nothing on a new computer when a phone already gets them", async () => {
+  device("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36");
+  fake.api.getMyPush!.mockResolvedValue(state(browser("psh_phone")));
+  await mount(<PhoneNotificationsCard />);
+  expect(text(one("push-elsewhere"))).toContain("Already on, for all your computers");
+  expect(text(one("push-allow"))).toBe("Get them on this computer too");
+  // A second phone is still offered the one button.
+  await act(async () => root.unmount());
+  device(ANDROID);
+  await mount(<PhoneNotificationsCard />);
+  expect(all("push-elsewhere")).toHaveLength(0);
+  expect(text(one("push-allow"))).toBe("Allow notifications");
 });
 
 it("keeps this browser's subscription with the session, and drops one the server does not know", async () => {

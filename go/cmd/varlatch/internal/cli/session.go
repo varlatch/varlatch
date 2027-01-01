@@ -240,7 +240,7 @@ func loginCommand(r *Run) error {
 		}
 		r.holdSecret(handoff)
 		// The CLI's User-Agent lets the server label the credential.
-		if issued, err = r.plainClient(serverText, handoff).ExchangeCliCredential(context.Background(), ttlInput); err != nil {
+		if issued, err = r.plainClient(serverText, handoff).ExchangeCliCredential(context.Background(), withSignInName(ttlInput)); err != nil {
 			return err
 		}
 		if token, err = r.issuedToken(issued); err != nil {
@@ -252,6 +252,16 @@ func loginCommand(r *Run) error {
 		}
 	}
 	return r.loginWithToken(server, token, issued, method)
+}
+
+// withSignInName adds this machine's host name to what a sign-in asks for,
+// as the session's name: its person then sees which computer it is, in the
+// dashboard and before approving a code.
+func withSignInName(input jsjson.Object) jsjson.Object {
+	if name := remoterenewal.HostName(nil); name != "" {
+		return append(input, jsjson.Member{Key: "name", Value: name})
+	}
+	return input
 }
 
 // asksForServer is whether login asks for the server it does not know: a

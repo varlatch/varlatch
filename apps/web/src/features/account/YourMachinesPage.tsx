@@ -599,12 +599,15 @@ function EnableCommand({ className }: { className?: string }) {
   );
 }
 
+/** What a session without a name of its own is called by the server: the client's label. Signed in with a CLI before 0.77.0. */
+const unnamed = (s: MyMachineSession) => /^varlatch (CLI|MCP) /.test(s.name);
+
 /** CLI sessions that cannot ask: each with what turns that on. */
 function OtherSessions({ sessions, now }: { sessions: MyMachineSession[]; now: number }) {
   return (
     <SectionCard
       title="Can't ask yet"
-      description="Run the command on that computer, then confirm with your passkey."
+      description="These computers can't ask you for more time until you turn it on there."
       data-testid="machines-other-sessions"
     >
       <ul>
@@ -612,21 +615,30 @@ function OtherSessions({ sessions, now }: { sessions: MyMachineSession[]; now: n
           <li
             key={s.credentialId}
             data-credential={s.credentialId}
-            className="flex flex-col gap-2.5 border-b border-bd px-4 py-3.5 last:border-b-0 sm:px-5 lg:flex-row lg:items-center lg:justify-between lg:gap-6"
+            className="flex flex-col gap-2.5 border-b border-bd px-4 py-3.5 last:border-b-0 sm:px-5"
           >
             <span className="flex min-w-0 items-center gap-3">
               <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-bd bg-inset text-muted" aria-hidden="true">
                 <Terminal size={16} />
               </span>
               <span className="min-w-0">
-                <span className="block font-medium [overflow-wrap:anywhere]">{s.name}</span>
+                <span className="block text-[15px] font-semibold leading-snug [overflow-wrap:anywhere]" data-testid="session-name">
+                  {unnamed(s) ? `A ${s.system ?? "different"} computer` : s.name}
+                </span>
                 <span className="block text-xs text-muted">
+                  {s.system && !unnamed(s) && `${s.system} · `}
                   {s.lastUsedAt ? `last used ${timeAgo(s.lastUsedAt, now)}` : `signed in ${timeAgo(s.createdAt, now)}`}
                   {s.expiresAt && ` · until ${formatMoment(s.expiresAt, now)}`}
+                  {unnamed(s) && " · update Varlatch there and sign in again to see its name"}
                 </span>
               </span>
             </span>
-            <EnableCommand className="lg:max-w-[58%]" />
+            <div className="space-y-1.5">
+              <p className="text-[13px] text-muted">
+                Run this on {unnamed(s) ? "that computer" : <strong className="font-medium text-fg [overflow-wrap:anywhere]">{s.name}</strong>}, then confirm with your passkey:
+              </p>
+              <EnableCommand />
+            </div>
           </li>
         ))}
       </ul>

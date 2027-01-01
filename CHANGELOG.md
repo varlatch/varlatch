@@ -5,6 +5,19 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Changed
+
+- **You can see which computer "Can't ask yet" is about.** `varlatch login` now tells
+  your server the computer's name (its host name, without the domain), so **Account →
+  My computers**, **Account → Sessions** and the page where you approve a sign-in code
+  show it. Update the CLI on a computer and sign in there again to see its name.
+- **A new computer no longer seems to need notifications turned on again.** One phone
+  is told about all your computers, also ones you add later. In a new computer's
+  browser, **My computers** now says so, where it showed a large **Allow
+  notifications** button.
+
 ## 0.76.0 (2027-01-01)
 
 Your phone shows a message when a computer asks for more time, without another app.

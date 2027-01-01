@@ -22,6 +22,7 @@ import (
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/cli"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/envschema"
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/remoterenewal"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/secretinput"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/transcript"
 	"github.com/varlatch/varlatch/go/lib/buildinfo"
@@ -182,6 +183,22 @@ var differences = map[string]transcript.Difference{
 				headers["user-agent"] = cli.FormatMCPUserAgent(buildinfo.Version, cli.NodePlatform(), cli.NodeArch())
 			}
 			o.Requests[i].Headers = headers
+		}
+	},
+	// A sign-in names the machine it is made on, so that its person can tell
+	// their computers apart; TypeScript sent no name.
+	"sign-in-name": func(o *transcript.Outcome, _ transcript.Outcome) {
+		for i, r := range o.Requests {
+			name := remoterenewal.HostName(nil)
+			if name == "" || r.Path != "/v1/auth/device" && r.Path != "/v1/me/credentials/cli" {
+				continue
+			}
+			body := map[string]any{}
+			if json.Unmarshal(r.Body, &body) != nil {
+				continue
+			}
+			body["name"] = name
+			o.Requests[i].Body, _ = json.Marshal(body)
 		}
 	},
 	// `varlatch mcp` reports its own version to the MCP host (initialize's
@@ -803,6 +820,9 @@ func TestTranscripts(t *testing.T) {
 				}
 				if f.Area == "5.8b-sync" && slices.Contains(c.Args, "check") {
 					c.Differences = append(slices.Clone(c.Differences), transcript.SyncCheckExclusions)
+				}
+				if f.Area == "5.2-sign-in" {
+					c.Differences = append(slices.Clone(c.Differences), "sign-in-name")
 				}
 				if slices.Contains(c.Differences, "skill-version") {
 					files := map[string]string{}

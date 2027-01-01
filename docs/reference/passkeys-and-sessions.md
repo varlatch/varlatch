@@ -60,6 +60,10 @@ varlatch login --server https://vault.example.com --start   # prints an address 
 varlatch login --server https://vault.example.com --wait    # after you approved it
 ```
 
+The sign-in is named after the computer: the CLI sends its host name, without the
+domain, from **0.77.0**. You see the name under **Account → My computers** and
+**Account → Sessions**, and before you approve a code.
+
 `varlatch status` shows where you are signed in and when the credential
 expires. Without `--server`, `varlatch login` signs in again to the server
 a command here would use: the repository's, or your default server.

@@ -296,10 +296,14 @@ function CredentialIcon({ kind }: { kind: string }) {
   );
 }
 
+const GENERIC_NAMES = new Set(["browser-handoff login", "device sign-in"]);
+
 function label(c: OwnCredential): string {
   const client = (c as OwnCredential & { client?: string | null }).client;
   if (c.kind === "browser") return client ? `Browser · ${client}` : "Browser session";
-  if (c.kind === "cli") return client ? `Terminal · ${client}` : (c.name ?? "Terminal");
+  // The CLI names a sign-in after its computer; before 0.77.0 it sent no name, and the server wrote how it was made.
+  const computer = c.name && !GENERIC_NAMES.has(c.name) ? c.name : null;
+  if (c.kind === "cli") return [computer ?? (client ? "Terminal" : (c.name ?? "Terminal")), client].filter(Boolean).join(" · ");
   return c.name ?? c.kind;
 }
 
