@@ -5,6 +5,19 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Changed
+
+- **You can find out which device "Chrome on Linux" is.** Each device that gets a message
+  when a computer asks now has **Send a test** in **My computers**: the message shows up on
+  that device, and one that is no longer in use leaves the list.
+
+### Fixed
+
+- **A far date shows its year.** On January 1, a computer that could ask until the end of
+  the year said "Dec 31", which read as yesterday.
+
 ## 0.76.2 (2027-01-01)
 
 **My computers** is one list, and signing in again no longer makes a computer forget that

@@ -137,6 +137,12 @@ it("tests and turns off this device, and turns off another", async () => {
   expect(text(one("push-others"))).not.toContain("Chrome on Android");
   await click("push-test");
   expect(fake.api.testMyPushSubscription).toHaveBeenCalledWith("psh_1");
+  // Another device's test shows which one it is; one that is gone leaves this device on.
+  fake.api.testMyPushSubscription!.mockResolvedValueOnce({ result: "gone" });
+  await click("push-test-psh_2");
+  expect(fake.api.testMyPushSubscription).toHaveBeenLastCalledWith("psh_2");
+  expect(unsubscribe).not.toHaveBeenCalled();
+  expect(all("push-error")).toHaveLength(0);
   await click("push-remove-psh_2");
   expect(fake.api.removeMyPushSubscription).toHaveBeenLastCalledWith("psh_2");
   expect(unsubscribe).not.toHaveBeenCalled();

@@ -3,11 +3,11 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
-import { BellRing, CircleCheck, Smartphone } from "lucide-react";
+import { BellRing, CircleCheck, Laptop, Smartphone } from "lucide-react";
 import { VarlatchApiError, type PushBrowser } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { deviceWord, dropLocalSubscription, localSubscription, NotificationsBlocked, pushKey, pushSupport, subscribeHere } from "../../lib/push";
-import { formatDate } from "../../lib/time";
+import { formatMoment } from "../../lib/time";
 import { Button, SectionCard, Spinner } from "../../components/ui";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
@@ -79,13 +79,15 @@ export function PhoneNotificationsCard() {
   };
 
   const test = async (b: PushBrowser) => {
-    setBusy("test");
+    const here = b === mine;
+    setBusy(`test-${b.id}`);
     setError(null);
     try {
       const { result } = await api.testMyPushSubscription(b.id);
-      if (result === "delivered") toast.success("Test message sent", { description: "It should show up in a few seconds." });
+      if (result === "delivered") toast.success("Test message sent", { description: here ? "It should show up in a few seconds." : "It shows up on that device in a few seconds, if it is on." });
+      else if (result === "gone" && !here) toast.success("That one was no longer in use", { description: "It is off the list now." });
       else setError(result === "gone" ? `This ${device} no longer allows notifications. Turn them on again.` : "The test message could not be sent. Try again in a minute.");
-      if (result === "gone") await dropLocalSubscription();
+      if (result === "gone" && here) await dropLocalSubscription();
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -120,7 +122,7 @@ export function PhoneNotificationsCard() {
           On for this {device}, for all your computers.
         </p>
         <div className="flex gap-2">
-          <Button className={big} loading={busy === "test"} disabled={busy !== null} data-testid="push-test" onClick={() => void test(mine)}>
+          <Button className={big} loading={busy === `test-${mine.id}`} disabled={busy !== null} data-testid="push-test" onClick={() => void test(mine)}>
             Send a test
           </Button>
           <Button variant="ghost" className={big} loading={busy === mine.id} disabled={busy !== null} data-testid="push-off" onClick={() => void remove(mine)}>
@@ -188,19 +190,29 @@ export function PhoneNotificationsCard() {
         )}
       </div>
       {others.length > 0 && (
-        <ul className="border-t border-bd" data-testid="push-others">
-          {others.map((b) => (
-            <li key={b.id} className="flex items-center gap-3 px-5 py-3 text-[13px]">
-              <Smartphone size={15} className="shrink-0 text-muted" aria-hidden="true" />
-              <span className="min-w-0 flex-1">
-                {b.name ?? "Another device"} <span className="text-xs text-muted">· since {formatDate(b.createdAt)}</span>
-              </span>
-              <Button variant="ghost" className={big} loading={busy === b.id} disabled={busy !== null} data-testid={`push-remove-${b.id}`} onClick={() => void remove(b)}>
-                Turn off
-              </Button>
-            </li>
-          ))}
-        </ul>
+        <div className="border-t border-bd" data-testid="push-others">
+          <p className="px-5 pt-3 text-[13px] text-muted">{mine && "Also on for these devices. "}Not sure which one it is? Send a test and see where it shows up.</p>
+          <ul>
+            {others.map((b) => (
+              <li key={b.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3 text-[13px]">
+                {/Android|iPhone|iPad/.test(b.name ?? "") ? (
+                  <Smartphone size={15} className="shrink-0 text-muted" aria-hidden="true" />
+                ) : (
+                  <Laptop size={15} className="shrink-0 text-muted" aria-hidden="true" />
+                )}
+                <span className="min-w-0 flex-1 max-sm:basis-[80%]">
+                  {b.name ?? "Another device"} <span className="text-xs text-muted">· turned on {formatMoment(b.createdAt)}</span>
+                </span>
+                <Button className={big} loading={busy === `test-${b.id}`} disabled={busy !== null} data-testid={`push-test-${b.id}`} onClick={() => void test(b)}>
+                  Send a test
+                </Button>
+                <Button variant="ghost" className={big} loading={busy === b.id} disabled={busy !== null} data-testid={`push-remove-${b.id}`} onClick={() => void remove(b)}>
+                  Turn off
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </SectionCard>
   );
