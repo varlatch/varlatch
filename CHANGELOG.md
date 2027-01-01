@@ -5,9 +5,10 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
-## Unreleased
+## 0.76.0 (2027-01-01)
 
 Your phone shows a message when a computer asks for more time, without another app.
+Going back to 0.75.0 stays possible.
 
 ### Upgrading
 

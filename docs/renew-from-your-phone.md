@@ -173,7 +173,7 @@ under **Account → Sessions**.
 ## Get notified on your phone
 
 Your phone can show a message whenever a machine asks for more time, even while it
-is locked. From the release after **0.75.0**, Varlatch sends it itself:
+is locked. From **0.76.0**, Varlatch sends it itself:
 
 1. On your phone, sign in to your installation and open **Account → My computers**.
 2. Tap **Allow notifications**. Your browser asks whether Varlatch may send them:
@@ -224,7 +224,7 @@ and Android. You can use `ntfy.sh` or your own public ntfy server:
 2. **Subscribe on your phone.** Install the ntfy app and subscribe to that
    topic so alerts wake your phone.
 3. **Save the URL in Varlatch.** In the dashboard, open **Account → Sessions**
-   and scroll to **Tell your phone through ntfy** (up to **0.75.0**: **Tell your phone**;
+   and scroll to **Tell your phone through ntfy** (before **0.76.0**: **Tell your phone**;
    before **0.73.0**: **Renewal notifications**). Paste your topic URL (for example
    `https://ntfy.sh/your-long-random-topic`), click **Save with passkey**, and
    confirm with a trusted passkey.
