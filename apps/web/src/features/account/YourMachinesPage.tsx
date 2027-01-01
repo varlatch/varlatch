@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
-import { BookmarkCheck, BookmarkX, ChevronDown, CircleSlash, Fingerprint, Laptop, MoreVertical, Pencil, PowerOff, ShieldAlert, Terminal, TimerOff } from "lucide-react";
+import { BookmarkCheck, BookmarkX, ChevronDown, CircleSlash, Fingerprint, Laptop, MoreVertical, Pencil, PowerOff, ShieldAlert, TimerOff } from "lucide-react";
 import { VarlatchApiError, type MyMachine, type MyMachineRemembering, type MyMachineSession, type PendingRenewal } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { displayEmail } from "../../lib/identity";
@@ -24,7 +24,7 @@ import { useSeveralDecisions, type Outcome } from "../renewal/useSeveralDecision
  * person for more time (ADR-0074), each with its name, its state and what it
  * waits for. Made for a phone first: a waiting request is approved or denied
  * right here, at the exact time it shows. CLI sessions without remote
- * renewal follow, with the command that turns it on.
+ * renewal are in the same list, with the command that turns it on.
  *
  * A machine's name, system, address and user agent are its own words: shown
  * as text, never trusted.
@@ -118,7 +118,9 @@ export function YourMachinesPage() {
   };
 
   const waiting = machines?.filter((m) => m.request) ?? [];
-  const rest = machines?.filter((m) => !m.request) ?? [];
+  // A computer signed in again: its ended sign-in is the same computer, as the server holds two machines of one name to be.
+  const signedIn = new Set(sessions?.map((s) => s.name.toLowerCase()));
+  const rest = machines?.filter((m) => !m.request && !(m.state === "sign-in" && !m.remembered && signedIn.has(m.name.toLowerCase()))) ?? [];
   const several = useSeveralDecisions(waiting.map((m) => m.request!.id));
   const together = (several.approvable.size > 1 || several.busy) && secureOrigin();
   const renamed = machines?.find((m) => m.id === renaming);
@@ -208,31 +210,27 @@ export function YourMachinesPage() {
           )}
           {waiting.length > 0 && intro}
 
-          {rest.length > 0 && (
+          {rest.length + (sessions?.length ?? 0) > 0 && (
             <SectionCard title={waiting.length > 0 ? "Your other computers" : "My computers"} data-testid="machines-list">
               <ul>
                 {rest.map((m) => (
                   <MachineRow key={m.id} machine={m} now={now} actions={actions(m)} onRename={() => setRenaming(m.id)} onRemember={() => setRemembering(m.id)} remembering={allowance} />
                 ))}
+                {sessions?.map((s) => (
+                  <SessionRow key={s.credentialId} session={s} now={now} />
+                ))}
               </ul>
             </SectionCard>
           )}
 
-          {machines.length === 0 && (
+          {machines.length === 0 && !sessions?.length && (
             <div className="rounded-xl border border-bd bg-raised" data-testid="machines-empty">
-              <EmptyState
-                className="max-sm:px-4 max-sm:py-10"
-                icon={<Laptop size={22} />}
-                title="No computer can ask you yet"
-                description="Run this on a computer where you are signed in, then confirm with your passkey. From then on you can give it more time from your phone."
-              />
+              <EmptyState className="max-sm:px-4 max-sm:py-10" icon={<Laptop size={22} />} title="No computers yet" description="Run this on a computer to sign in there. It then shows up here." />
               <div className="-mt-6 flex justify-center px-4 pb-8 sm:px-6 sm:pb-10">
-                <EnableCommand />
+                <Command value={`varlatch login --server ${location.origin}`} />
               </div>
             </div>
           )}
-
-          {sessions && sessions.length > 0 && <OtherSessions sessions={sessions} now={now} />}
         </>
       )}
 
@@ -588,13 +586,12 @@ function Detail({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** The command, whole: it wraps on a phone, where a cut one could not be read. */
-function EnableCommand({ className }: { className?: string }) {
-  const command = enableCommand();
+/** A command, whole: it wraps on a phone, where a cut one could not be read. */
+function Command({ value }: { value: string }) {
   return (
-    <span className={cn("flex min-w-0 items-center gap-1 rounded-lg border border-bd bg-inset py-1 pl-3 pr-1 text-left font-mono text-[12.5px] leading-5", className)}>
-      <span className="min-w-0 flex-1 py-1 [overflow-wrap:anywhere]">{command}</span>
-      <CopyButton value={command} label="Copy the command" className="max-sm:size-11" />
+    <span className="flex min-w-0 items-center gap-1 rounded-lg border border-bd bg-inset py-1 pl-3 pr-1 text-left font-mono text-[12.5px] leading-5">
+      <span className="min-w-0 flex-1 py-1 [overflow-wrap:anywhere]">{value}</span>
+      <CopyButton value={value} label="Copy the command" className="max-sm:size-11" />
     </span>
   );
 }
@@ -602,47 +599,43 @@ function EnableCommand({ className }: { className?: string }) {
 /** What a session without a name of its own is called by the server: the client's label. Signed in with a CLI before 0.76.1. */
 const unnamed = (s: MyMachineSession) => /^varlatch (CLI|MCP) /.test(s.name);
 
-/** CLI sessions that cannot ask: each with what turns that on. */
-function OtherSessions({ sessions, now }: { sessions: MyMachineSession[]; now: number }) {
+/** A computer that is signed in but cannot ask: the same row as the others, with what turns asking on. */
+function SessionRow({ session: s, now }: { session: MyMachineSession; now: number }) {
+  const [open, setOpen] = useState(false);
   return (
-    <SectionCard
-      title="Can't ask yet"
-      description="These computers can't ask you for more time until you turn it on there."
-      data-testid="machines-other-sessions"
-    >
-      <ul>
-        {sessions.map((s) => (
-          <li
-            key={s.credentialId}
-            data-credential={s.credentialId}
-            className="flex flex-col gap-2.5 border-b border-bd px-4 py-3.5 last:border-b-0 sm:px-5"
-          >
-            <span className="flex min-w-0 items-center gap-3">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-bd bg-inset text-muted" aria-hidden="true">
-                <Terminal size={16} />
-              </span>
-              <span className="min-w-0">
-                <span className="block text-[15px] font-semibold leading-snug [overflow-wrap:anywhere]" data-testid="session-name">
-                  {unnamed(s) ? `A ${s.system ?? "different"} computer` : s.name}
-                </span>
-                <span className="block text-xs text-muted">
-                  {s.system && !unnamed(s) && `${s.system} · `}
-                  {s.lastUsedAt ? `last used ${timeAgo(s.lastUsedAt, now)}` : `signed in ${timeAgo(s.createdAt, now)}`}
-                  {s.expiresAt && ` · until ${formatMoment(s.expiresAt, now)}`}
-                  {unnamed(s) && " · update Varlatch there and sign in again to see its name"}
-                </span>
-              </span>
-            </span>
-            <div className="space-y-1.5">
-              <p className="text-[13px] text-muted">
-                Run this on {unnamed(s) ? "that computer" : <strong className="font-medium text-fg [overflow-wrap:anywhere]">{s.name}</strong>}, then confirm with your passkey:
-              </p>
-              <EnableCommand />
-            </div>
-          </li>
-        ))}
-      </ul>
-    </SectionCard>
+    <li data-credential={s.credentialId} data-state="cannot-ask" className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 border-b border-bd py-3.5 pl-4 pr-4 last:border-b-0 sm:gap-x-4 sm:px-5">
+      <Tile state="signed-in" />
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+          <span className="min-w-0 text-[15px] font-semibold leading-snug [overflow-wrap:anywhere]" data-testid="session-name">
+            {unnamed(s) ? `A ${s.system ?? "different"} computer` : s.name}
+          </span>
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-medium text-muted">
+            <StatusDot tone={STATES["signed-in"].dot} className="size-1.5" />
+            {STATES["signed-in"].label}
+          </span>
+        </div>
+        <p className="mt-0.5 text-[13px] leading-snug text-muted">{s.expiresAt ? `Until ${formatMoment(s.expiresAt, now)}, then it needs a sign-in.` : "It can't ask you for more time yet."}</p>
+        <p className="mt-0.5 text-xs text-subtle">
+          {s.system && !unnamed(s) && `${s.system} · `}
+          {s.lastUsedAt ? `last used ${timeAgo(s.lastUsedAt, now)}` : `signed in ${timeAgo(s.createdAt, now)}`}
+          {unnamed(s) && " · update Varlatch there and sign in again to see its name"}
+        </p>
+        {open ? (
+          <div className="mt-3 space-y-1.5" data-testid={`session-command-${s.credentialId}`}>
+            <p className="text-[13px] text-muted">
+              Run this on {unnamed(s) ? "that computer" : <strong className="font-medium text-fg [overflow-wrap:anywhere]">{s.name}</strong>}, then confirm with your passkey:
+            </p>
+            <Command value={enableCommand()} />
+            <p className="text-xs text-subtle">It lasts until the next varlatch login there.</p>
+          </div>
+        ) : (
+          <Button className="mt-2.5 max-sm:h-11" onClick={() => setOpen(true)} data-testid={`session-allow-${s.credentialId}`}>
+            Let it ask for more time
+          </Button>
+        )}
+      </div>
+    </li>
   );
 }
 

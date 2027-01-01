@@ -270,17 +270,29 @@ it("does not pass off an older CLI's label as a computer's name", async () => {
   fake.api.listMyMachines = answer([], [{ credentialId: "crd_9", name: "varlatch CLI 0.76.0 on Linux", system: "Linux", createdAt: at(-hour), lastUsedAt: null, expiresAt: at(hour) }]);
   await mount();
   expect(text(one("session-name"))).toBe("A Linux computer");
-  expect(text(one("machines-other-sessions"))).toContain("Run this on that computer, then confirm");
+  await click("session-allow-crd_9");
+  expect(text(one("session-command-crd_9"))).toContain("Run this on that computer, then confirm");
 });
 
-it("shows the command for sessions that cannot ask, and for no machine at all", async () => {
-  fake.api.listMyMachines = answer([], [{ credentialId: "crd_9", name: "desk", system: "macOS", createdAt: at(-hour), lastUsedAt: null, expiresAt: at(hour) }]);
+it("lists a computer that cannot ask with the others, and shows its command when asked", async () => {
+  const desk = { credentialId: "crd_9", name: "desk", system: "macOS", createdAt: at(-hour), lastUsedAt: null, expiresAt: at(hour) };
+  // The sign-in that desk had before, and another computer.
+  fake.api.listMyMachines = answer([machine("attic"), machine("desk", { state: "sign-in", sessionExpiresAt: at(-hour), rule: "disabled", askUntil: null })], [desk]);
   await mount();
-  const command = "varlatch session remote-renewal enable --server https://varlatch.test";
-  expect(text(one("machines-empty"))).toContain(command);
-  expect(text(one("machines-other-sessions"))).toContain("desk");
-  expect(text(one("machines-other-sessions"))).toContain("Run this on desk, then confirm");
-  expect(text(one("machines-other-sessions"))).toContain(command);
+  const list = text(one("machines-list"));
+  expect(list).toContain("attic");
+  expect(list.split("desk")).toHaveLength(2);
+  expect(list).not.toContain("remote-renewal enable");
+  await click("session-allow-crd_9");
+  expect(text(one("session-command-crd_9"))).toContain("Run this on desk, then confirm");
+  expect(text(one("session-command-crd_9"))).toContain("varlatch session remote-renewal enable --server https://varlatch.test");
+});
+
+it("says how to sign in when there is no computer", async () => {
+  fake.api.listMyMachines = answer([]);
+  await mount();
+  expect(text(one("machines-empty"))).toContain("varlatch login --server https://varlatch.test");
+  expect(byTestId("machines-list")).toHaveLength(0);
 });
 
 it("shows no list, and closes its questions, once a read fails", async () => {

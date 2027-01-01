@@ -5,6 +5,14 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Changed
+
+- **My computers is one list.** A computer that can't ask you for more time yet is in
+  it like any other, where it was apart under "Can't ask yet". Choose **Let it ask for
+  more time** to see what to run there.
+
 ## 0.76.1 (2027-01-01)
 
 **My computers** says which computer it means, and no longer offers to turn on

@@ -347,8 +347,8 @@ machine to ask, also sign it out under **Account → My computers**.
 
 ### My computers
 
-**Account → My computers** (**Your machines** in **0.72.0**) lists every machine that can ask
-you for more time, the ones waiting for you first:
+**Account → My computers** (**Your machines** in **0.72.0**) lists every machine where you
+signed in with `varlatch login`, the ones waiting for you first:
 
 - **Waiting for you:** approve or deny it there, at the exact time it shows.
 - **Signed in:** its session is valid, until the time shown.
@@ -359,8 +359,9 @@ you for more time, the ones waiting for you first:
 A machine keeps its name when its session is renewed. Two of your machines
 cannot have the same name while they are signed in or can still ask. The menu of
 a machine has **Rename**, **Stop it asking** (it can no longer ask; its session
-runs out) and **Sign out** (that, and its session ends now). CLI sessions without remote
-renewal are listed below, with the command that turns it on.
+runs out) and **Sign out** (that, and its session ends now). A computer without remote
+renewal is in the same list: choose **Let it ask for more time** for the command that
+turns it on. A new `varlatch login` on a computer turns it off again.
 
 Machines that work unattended, such as CI jobs and servers, are under **Access →
 Machines** instead.
