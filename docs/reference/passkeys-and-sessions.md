@@ -148,7 +148,7 @@ From **0.75.0**, when the server refuses an enrolled machine's stored session,
 the command asks the server whether the machine can still ask for a new one, and
 says after the error which command helps: `varlatch session renew --remote
 --wait`, or `varlatch login`. `status --json` keeps that answer as `canAsk`, with
-`canAskCheckedAt`. After **0.75.0**, a refused `varlatch session renew --remote`
+`canAskCheckedAt`. From **0.76.0**, a refused `varlatch session renew --remote`
 keeps it too.
 
 `varlatch session remote-renewal disable` stops new requests for this
