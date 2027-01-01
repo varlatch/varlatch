@@ -140,7 +140,7 @@ describe("every type the server records", () => {
       /^sync\./,
       // About the server or one person, not this organization.
       /^(installation|bootstrap|recovery|setup|reenrollment|tailnet)\./,
-      /^identity\.(profile_updated|notification_url_\w+|push_(un)?subscribed)$/,
+      /^identity\.(profile_updated|notification_url_\w+|push_(subscribed|unsubscribed|renamed))$/,
       /^credential\.(expiry_capped|superseded)$/,
       /^audit_export\.stream_started$/,
       /^invitation\.group_skipped$/,

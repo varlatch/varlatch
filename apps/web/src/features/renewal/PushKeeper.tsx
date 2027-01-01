@@ -2,7 +2,7 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSession } from "../../lib/session";
-import { dropLocalSubscription, localSubscription, pushKey } from "../../lib/push";
+import { deviceModel, dropLocalSubscription, localSubscription, pushKey } from "../../lib/push";
 import { useCapability } from "../projects/hooks";
 
 /**
@@ -26,7 +26,7 @@ export function PushKeeper() {
       try {
         const here = await localSubscription();
         if (!here) return;
-        const { kept } = await api.keepMyPushSubscription(here.endpoint);
+        const { kept } = await api.keepMyPushSubscription(here.endpoint, await deviceModel());
         if (!kept && opening) await dropLocalSubscription();
         // The card may have asked before this moved, or still be asking.
         await qc.cancelQueries({ queryKey: pushKey });

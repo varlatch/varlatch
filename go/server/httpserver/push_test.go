@@ -78,12 +78,22 @@ func TestPushRoutes(t *testing.T) {
 		t.Fatalf("%d %s", code, body)
 	}
 	sub["assertion"] = json.RawMessage(key.Assert(t, opts.PublicKey, b.origin))
+	sub["model"] = "Pixel 9a"
 	code, body = send("POST", "/v1/me/push", sub)
-	if err := json.Unmarshal([]byte(body), &st); err != nil || code != 200 || len(st.Subscriptions) != 1 || st.Subscriptions[0].Name != "Chrome on Android" || !st.Subscriptions[0].Current || st.Subscriptions[0].LastSentAt != nil {
+	if err := json.Unmarshal([]byte(body), &st); err != nil || code != 200 || len(st.Subscriptions) != 1 || st.Subscriptions[0].Name != "Pixel 9a" || !st.Subscriptions[0].Current || st.Subscriptions[0].LastSentAt != nil {
 		t.Fatalf("%d %s", code, body)
 	}
 	if code, body := send("PUT", "/v1/me/push/session", map[string]any{"endpoint": endpoint}); code != 200 || !strings.Contains(body, `"kept":true`) {
 		t.Fatalf("keep: %d %s", code, body)
+	}
+	if code, body := send("PATCH", "/v1/me/push/"+st.Subscriptions[0].ID, map[string]any{"name": "My phone"}); code != 204 {
+		t.Fatalf("rename: %d %s", code, body)
+	}
+	if _, body := send("GET", "/v1/me/push", nil); !strings.Contains(body, `"name":"My phone"`) {
+		t.Fatalf("renamed: %s", body)
+	}
+	if code, body := send("PATCH", "/v1/me/push/psh_nobody", map[string]any{"name": "x"}); code != 404 {
+		t.Fatalf("rename of none: %d %s", code, body)
 	}
 	if code, body := send("POST", "/v1/me/push/psh_nobody/test", nil); code != 404 {
 		t.Fatalf("test of none: %d %s", code, body)

@@ -7864,7 +7864,7 @@ type PushBrowser struct {
 	LastResult nullable.Nullable[PushBrowserLastResult] `json:"lastResult"`
 	LastSentAt nullable.Nullable[time.Time]             `json:"lastSentAt"`
 
-	// Name What the browser said it is when it was chosen, such as "Chrome on Android".
+	// Name The name the caller gave it, else what the browser says it is, such as "Pixel 9a" or "Chrome on Android".
 	Name nullable.Nullable[string] `json:"name"`
 }
 
@@ -9422,6 +9422,9 @@ type AddMyPushSubscriptionJSONBody struct {
 	// Endpoint The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters.
 	Endpoint string `json:"endpoint"`
 
+	// Model The device's model when the browser gives it ("Pixel 9a"), used as the name. Otherwise the name comes from the User-Agent.
+	Model *string `json:"model,omitempty"`
+
 	// P256dh The subscription's public key (keys.p256dh), base64url.
 	P256dh string `json:"p256dh"`
 }
@@ -9442,6 +9445,14 @@ type StartMyPushSubscriptionJSONBody struct {
 type KeepMyPushSubscriptionJSONBody struct {
 	// Endpoint The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters.
 	Endpoint string `json:"endpoint"`
+
+	// Model The device's model when the browser gives it. It replaces a name made from the User-Agent, never one the caller chose.
+	Model *string `json:"model,omitempty"`
+}
+
+// RenameMyPushSubscriptionJSONBody defines parameters for RenameMyPushSubscription.
+type RenameMyPushSubscriptionJSONBody struct {
+	Name string `json:"name"`
 }
 
 // TestMyPushSubscription200JSONResponseBodyResult defines parameters for TestMyPushSubscription.
@@ -10690,6 +10701,9 @@ type StartMyPushSubscriptionJSONRequestBody StartMyPushSubscriptionJSONBody
 
 // KeepMyPushSubscriptionJSONRequestBody defines body for KeepMyPushSubscription for application/json ContentType.
 type KeepMyPushSubscriptionJSONRequestBody KeepMyPushSubscriptionJSONBody
+
+// RenameMyPushSubscriptionJSONRequestBody defines body for RenameMyPushSubscription for application/json ContentType.
+type RenameMyPushSubscriptionJSONRequestBody RenameMyPushSubscriptionJSONBody
 
 // ApproveSeveralRenewalsJSONRequestBody defines body for ApproveSeveralRenewals for application/json ContentType.
 type ApproveSeveralRenewalsJSONRequestBody ApproveSeveralRenewalsJSONBody
@@ -11947,6 +11961,9 @@ type ServerInterface interface {
 	// RemoveMyPushSubscription Stop announcing the caller's renewal requests to one of their browsers (capability account.push); no passkey is needed. identity.push_unsubscribed is recorded; one that is already gone is not an error. Requires a human's dashboard session bearer.
 	// (DELETE /me/push/{subscription})
 	RemoveMyPushSubscription(w http.ResponseWriter, r *http.Request, subscription string)
+	// RenameMyPushSubscription Rename one of the browsers the caller's renewal requests are announced to (capability account.push). White space is collapsed and invisible characters are dropped; two may have the same name. One that is gone, or another person's, is RESOURCE_NOT_FOUND. identity.push_renamed is recorded. Requires a human's dashboard session bearer.
+	// (PATCH /me/push/{subscription})
+	RenameMyPushSubscription(w http.ResponseWriter, r *http.Request, subscription string)
 	// TestMyPushSubscription Send one of the caller's browsers a test notification now (capability account.push). delivered means that the push service took it, gone that the browser had taken its permission back and was removed. At most 10 in 10 minutes (RATE_LIMITED with details.retryAt). Requires a human's dashboard session bearer.
 	// (POST /me/push/{subscription}/test)
 	TestMyPushSubscription(w http.ResponseWriter, r *http.Request, subscription string)
@@ -14112,6 +14129,32 @@ func (siw *ServerInterfaceWrapper) RemoveMyPushSubscription(w http.ResponseWrite
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RemoveMyPushSubscription(w, r, subscription)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RenameMyPushSubscription operation middleware
+func (siw *ServerInterfaceWrapper) RenameMyPushSubscription(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "subscription" -------------
+	var subscription string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "subscription", r.PathValue("subscription"), &subscription, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "subscription", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RenameMyPushSubscription(w, r, subscription)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -22434,6 +22477,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/push/options", wrapper.StartMyPushSubscription)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/me/push/session", wrapper.KeepMyPushSubscription)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/me/push/{subscription}", wrapper.RemoveMyPushSubscription)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/me/push/{subscription}", wrapper.RenameMyPushSubscription)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/push/{subscription}/test", wrapper.TestMyPushSubscription)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me/approvals/{approval}", wrapper.GetApproval)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/me/approvals/{approval}/options", wrapper.StartApproval)
@@ -26290,6 +26334,57 @@ type RemoveMyPushSubscriptiondefaultJSONResponse struct {
 }
 
 func (response RemoveMyPushSubscriptiondefaultJSONResponse) VisitRemoveMyPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameMyPushSubscriptionRequestObject struct {
+	Subscription string `json:"subscription"`
+	Body         *RenameMyPushSubscriptionJSONRequestBody
+}
+
+type RenameMyPushSubscriptionResponseObject interface {
+	VisitRenameMyPushSubscriptionResponse(w http.ResponseWriter) error
+}
+
+type RenameMyPushSubscription204Response struct {
+}
+
+func (response RenameMyPushSubscription204Response) VisitRenameMyPushSubscriptionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RenameMyPushSubscription429JSONResponse struct{ RequestWindowJSONResponse }
+
+func (response RenameMyPushSubscription429JSONResponse) VisitRenameMyPushSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RenameMyPushSubscriptiondefaultJSONResponse struct {
+	Body       ApiError
+	StatusCode int
+}
+
+func (response RenameMyPushSubscriptiondefaultJSONResponse) VisitRenameMyPushSubscriptionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -37603,6 +37698,9 @@ type StrictServerInterface interface {
 	// RemoveMyPushSubscription Stop announcing the caller's renewal requests to one of their browsers (capability account.push); no passkey is needed. identity.push_unsubscribed is recorded; one that is already gone is not an error. Requires a human's dashboard session bearer.
 	// (DELETE /me/push/{subscription})
 	RemoveMyPushSubscription(ctx context.Context, request RemoveMyPushSubscriptionRequestObject) (RemoveMyPushSubscriptionResponseObject, error)
+	// RenameMyPushSubscription Rename one of the browsers the caller's renewal requests are announced to (capability account.push). White space is collapsed and invisible characters are dropped; two may have the same name. One that is gone, or another person's, is RESOURCE_NOT_FOUND. identity.push_renamed is recorded. Requires a human's dashboard session bearer.
+	// (PATCH /me/push/{subscription})
+	RenameMyPushSubscription(ctx context.Context, request RenameMyPushSubscriptionRequestObject) (RenameMyPushSubscriptionResponseObject, error)
 	// TestMyPushSubscription Send one of the caller's browsers a test notification now (capability account.push). delivered means that the push service took it, gone that the browser had taken its permission back and was removed. At most 10 in 10 minutes (RATE_LIMITED with details.retryAt). Requires a human's dashboard session bearer.
 	// (POST /me/push/{subscription}/test)
 	TestMyPushSubscription(ctx context.Context, request TestMyPushSubscriptionRequestObject) (TestMyPushSubscriptionResponseObject, error)
@@ -39920,6 +40018,39 @@ func (sh *strictHandler) RemoveMyPushSubscription(w http.ResponseWriter, r *http
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RemoveMyPushSubscriptionResponseObject); ok {
 		if err := validResponse.VisitRemoveMyPushSubscriptionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RenameMyPushSubscription operation middleware
+func (sh *strictHandler) RenameMyPushSubscription(w http.ResponseWriter, r *http.Request, subscription string) {
+	var request RenameMyPushSubscriptionRequestObject
+
+	request.Subscription = subscription
+
+	var body RenameMyPushSubscriptionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RenameMyPushSubscription(ctx, request.(RenameMyPushSubscriptionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RenameMyPushSubscription")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RenameMyPushSubscriptionResponseObject); ok {
+		if err := validResponse.VisitRenameMyPushSubscriptionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

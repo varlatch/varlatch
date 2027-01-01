@@ -99,7 +99,7 @@ func (k *kit) choose(p *Push, identity, session string, key *authtest.Key, sub w
 		return err
 	}
 	name := "Chrome on Android"
-	return p.Subscribe(k.ctx, identity, session, sub, &name, key.Assert(k.t, o, origin), "req_push")
+	return p.Subscribe(k.ctx, identity, session, sub, BrowserName{Label: name}, key.Assert(k.t, o, origin), "req_push")
 }
 
 func (k *kit) browsers(p *Push, identity, session string) []Browser {
@@ -213,24 +213,24 @@ func TestPushPasskeyBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertion := k.passkey.Assert(t, o, origin)
-	if err := p.Subscribe(k.ctx, k.identity, k.session, two, nil, assertion, "r"); codeOf(err) != "PERMISSION_DENIED" || reasonOf(err) != "subscription-mismatch" {
+	if err := p.Subscribe(k.ctx, k.identity, k.session, two, BrowserName{}, assertion, "r"); codeOf(err) != "PERMISSION_DENIED" || reasonOf(err) != "subscription-mismatch" {
 		t.Fatalf("another subscription: %v", err)
 	}
 	if o, err = p.Start(k.ctx, k.identity, k.session, one); err != nil {
 		t.Fatal(err)
 	}
 	assertion = k.passkey.Assert(t, o, origin)
-	if err := p.Subscribe(k.ctx, k.identity, k.session, one, nil, assertion, "r"); err != nil {
+	if err := p.Subscribe(k.ctx, k.identity, k.session, one, BrowserName{}, assertion, "r"); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Subscribe(k.ctx, k.identity, k.session, one, nil, assertion, "r"); codeOf(err) != "PERMISSION_DENIED" {
+	if err := p.Subscribe(k.ctx, k.identity, k.session, one, BrowserName{}, assertion, "r"); codeOf(err) != "PERMISSION_DENIED" {
 		t.Fatalf("replayed: %v", err)
 	}
 	urlOptions, err := k.svc.StartChange(k.ctx, k.identity, k.session, two.Endpoint)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Subscribe(k.ctx, k.identity, k.session, two, nil, k.passkey.Assert(t, urlOptions, origin), "r"); codeOf(err) != "PERMISSION_DENIED" {
+	if err := p.Subscribe(k.ctx, k.identity, k.session, two, BrowserName{}, k.passkey.Assert(t, urlOptions, origin), "r"); codeOf(err) != "PERMISSION_DENIED" {
 		t.Fatalf("a notification URL's challenge: %v", err)
 	}
 	if n := k.count("SELECT count(*) FROM push_subscriptions"); n != 1 {
@@ -281,7 +281,7 @@ func TestPushBelongsToOnePerson(t *testing.T) {
 	otherKey := authtest.New(t)
 	other := k.enroll(otherKey)
 	oid, osid := other.IdentityID, other.Session.SessionID
-	if kept, err := p.Keep(k.ctx, oid, osid, sub.Endpoint); err != nil || kept {
+	if kept, err := p.Keep(k.ctx, oid, osid, sub.Endpoint, BrowserName{}); err != nil || kept {
 		t.Fatalf("kept another's: %v %v", kept, err)
 	}
 	if _, err := p.Test(k.ctx, oid, mine); codeOf(err) != "RESOURCE_NOT_FOUND" {
@@ -320,7 +320,7 @@ func TestPushGoesWithSignOut(t *testing.T) {
 	if n := k.count("SELECT count(*) FROM push_subscriptions"); n != 1 {
 		t.Fatal("expiry ended the notifications")
 	}
-	if _, err := p.Keep(k.ctx, k.identity, k.session, sub.Endpoint); codeOf(err) != "INVALID_CREDENTIAL" {
+	if _, err := p.Keep(k.ctx, k.identity, k.session, sub.Endpoint, BrowserName{}); codeOf(err) != "INVALID_CREDENTIAL" {
 		t.Fatalf("kept by a session that is over: %v", err)
 	}
 	o, err := k.auth.SignInOptions(browserBinding())
@@ -331,7 +331,7 @@ func TestPushGoesWithSignOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kept, err := p.Keep(k.ctx, k.identity, in.SessionID, sub.Endpoint); err != nil || !kept || !k.browsers(p, k.identity, in.SessionID)[0].Current {
+	if kept, err := p.Keep(k.ctx, k.identity, in.SessionID, sub.Endpoint, BrowserName{}); err != nil || !kept || !k.browsers(p, k.identity, in.SessionID)[0].Current {
 		t.Fatalf("kept %v %v", kept, err)
 	}
 	if err := k.auth.EndSession(k.ctx, in.SessionToken); err != nil {
@@ -400,5 +400,45 @@ func TestPushKeyUnreadable(t *testing.T) {
 	}
 	if raw, ok := openSealed(k.ring, 1, sealed, envelope.PushKeyContext()); !ok || len(raw) != 32 {
 		t.Fatal("the new key does not open")
+	}
+}
+
+// A browser chosen before it gave its model gets that name as it opens the
+// dashboard; the name its person chose stays. Nobody renames another's.
+func TestPushNames(t *testing.T) {
+	k := newKit(t)
+	p := newPush(k)
+	sub := newPhone(t, "/phone").sub
+	if err := k.choose(p, k.identity, k.session, k.passkey, sub); err != nil {
+		t.Fatal(err)
+	}
+	keep := func(model string) string {
+		t.Helper()
+		if kept, err := p.Keep(k.ctx, k.identity, k.session, sub.Endpoint, BrowserName{Model: model, Label: "Chrome on Android"}); err != nil || !kept {
+			t.Fatalf("kept %v %v", kept, err)
+		}
+		return k.browsers(p, k.identity, k.session)[0].Name
+	}
+	if got := keep(""); got != "Chrome on Android" {
+		t.Fatalf("without a model: %q", got)
+	}
+	if got := keep(" Pixel\u200b  9a "); got != "Pixel 9a" {
+		t.Fatalf("with its model: %q", got)
+	}
+	id := k.browsers(p, k.identity, k.session)[0].ID
+	if err := p.Rename(k.ctx, k.identity, id, " Robin's  phone ", "r"); err != nil {
+		t.Fatal(err)
+	}
+	if got := keep("Pixel 9a"); got != "Robin's phone" {
+		t.Fatalf("the chosen name went: %q", got)
+	}
+	if err := p.Rename(k.ctx, k.identity, id, "\u200b", "r"); codeOf(err) != "VALIDATION_FAILED" {
+		t.Fatalf("an invisible name: %v", err)
+	}
+	if err := p.Rename(k.ctx, "idn_other", id, "Mine", "r"); codeOf(err) != "RESOURCE_NOT_FOUND" {
+		t.Fatalf("another person's: %v", err)
+	}
+	if events := k.auditRows(EventRenamed); len(events) != 1 || !strings.Contains(events[0], "Pixel 9a") {
+		t.Fatalf("%q", events)
 	}
 }

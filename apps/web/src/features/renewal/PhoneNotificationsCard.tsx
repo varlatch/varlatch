@@ -3,16 +3,17 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
-import { BellRing, CircleCheck, Laptop, Smartphone } from "lucide-react";
+import { BellRing, CircleCheck, Laptop, MonitorSmartphone, MoreVertical, Pencil, PowerOff, Smartphone } from "lucide-react";
 import { VarlatchApiError, type PushBrowser } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
-import { deviceWord, dropLocalSubscription, localSubscription, NotificationsBlocked, pushKey, pushSupport, subscribeHere } from "../../lib/push";
+import { deviceModel, deviceWord, dropLocalSubscription, localSubscription, NotificationsBlocked, pushKey, pushSupport, subscribeHere } from "../../lib/push";
 import { formatMoment } from "../../lib/time";
-import { Button, SectionCard, Spinner } from "../../components/ui";
+import { Badge, Button, Menu, SectionCard, Spinner } from "../../components/ui";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
+import { RenameDialog } from "../account/RenameDialog";
 import { useCapability } from "../projects/hooks";
-import { passkeyRefusal, promptFailed, secureOrigin } from "./renewal";
+import { nameRefusal, passkeyRefusal, promptFailed, secureOrigin } from "./renewal";
 
 const big = "max-sm:h-11";
 
@@ -36,6 +37,7 @@ export function PhoneNotificationsCard() {
   });
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
   if (!supported) return null;
 
   const device = deviceWord();
@@ -45,6 +47,7 @@ export function PhoneNotificationsCard() {
   const mine = data?.here ? data.subscriptions.filter((b) => b.current).at(-1) : undefined;
   const others = data?.subscriptions.filter((b) => b !== mine) ?? [];
   const listed = mine ? [mine, ...others] : others;
+  const renamed = listed.find((b) => b.id === renaming);
   // A new computer's browser needs nothing: one device is told about every computer.
   const elsewhere = device === "computer" && !mine && others.some((b) => !b.current);
   const reload = () => qc.invalidateQueries({ queryKey: pushKey });
@@ -61,7 +64,7 @@ export function PhoneNotificationsCard() {
       } catch (err) {
         throw new Error(`${promptFailed(err)} Notifications are still off. Tap the button again.`);
       }
-      await api.addMyPushSubscription(subscription, assertion);
+      await api.addMyPushSubscription(subscription, assertion, await deviceModel());
       toast.success(`This ${device} gets a message when a computer asks`);
     } catch (err) {
       await dropLocalSubscription();
@@ -192,26 +195,50 @@ export function PhoneNotificationsCard() {
           <ul className="pb-1 pt-1">
             {listed.map((b) => {
               const here = b === mine;
-              const phone = here ? device !== "computer" : /Android|iPhone|iPad/.test(b.name ?? "");
-              const Icon = phone ? Smartphone : Laptop;
+              const name = b.name ?? "Unnamed device";
+              const Icon = !here ? MonitorSmartphone : device === "computer" ? Laptop : Smartphone;
               return (
-                <li key={b.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2 text-[13px]">
+                <li key={b.id} className="flex items-center gap-3 px-5 py-2 text-[13px]">
                   <Icon size={15} className="shrink-0 text-muted" aria-hidden="true" />
-                  <span className="min-w-0 flex-1 max-sm:basis-[80%]">
-                    {here ? `This ${device === "computer" ? "browser" : device}` : (b.name ?? "Another device")}{" "}
-                    <span className="text-xs text-muted">· turned on {formatMoment(b.createdAt)}</span>
-                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="min-w-0 break-words font-medium">{name}</span>
+                      {here && <Badge>This {device === "computer" ? "browser" : device}</Badge>}
+                    </p>
+                    <p className="text-xs text-muted">Turned on {formatMoment(b.createdAt)}</p>
+                  </div>
                   <Button className={big} loading={busy === `test-${b.id}`} disabled={busy !== null} data-testid={here ? "push-test" : `push-test-${b.id}`} onClick={() => void test(b)}>
                     Send a test
                   </Button>
-                  <Button variant="ghost" className={big} loading={busy === b.id} disabled={busy !== null} data-testid={here ? "push-off" : `push-remove-${b.id}`} onClick={() => void remove(b)}>
-                    Turn off
-                  </Button>
+                  <Menu
+                    label={`Actions for ${name}`}
+                    data-testid={`push-menu-${b.id}`}
+                    buttonClassName="size-11 justify-center sm:size-9"
+                    width="w-44 max-sm:[&_[role=menuitem]]:min-h-11"
+                    items={[
+                      { label: "Rename…", icon: <Pencil size={15} />, onSelect: () => setRenaming(b.id), "data-testid": `push-rename-${b.id}` },
+                      { label: "Turn off", icon: <PowerOff size={15} />, disabled: busy !== null, onSelect: () => void remove(b), "data-testid": here ? "push-off" : `push-remove-${b.id}` },
+                    ]}
+                  >
+                    <MoreVertical size={18} />
+                  </Menu>
                 </li>
               );
             })}
           </ul>
         </div>
+      )}
+      {renamed && (
+        <RenameDialog
+          key={renamed.id}
+          name={renamed.name ?? ""}
+          hint="A name you will recognize, such as Work phone."
+          rename={(name) => api.renameMyPushSubscription(renamed.id, name)}
+          refusal={nameRefusal}
+          onClose={() => setRenaming(null)}
+          onRenamed={() => void reload()}
+          data-testid="rename-device"
+        />
       )}
     </SectionCard>
   );

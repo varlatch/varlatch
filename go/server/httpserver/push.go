@@ -25,6 +25,9 @@ func (r reply) VisitStartMyPushSubscriptionResponse(w http.ResponseWriter) error
 func (r reply) VisitKeepMyPushSubscriptionResponse(w http.ResponseWriter) error {
 	return r.visit(w)
 }
+func (r reply) VisitRenameMyPushSubscriptionResponse(w http.ResponseWriter) error {
+	return r.visit(w)
+}
 func (r reply) VisitRemoveMyPushSubscriptionResponse(w http.ResponseWriter) error {
 	return r.visit(w)
 }
@@ -108,7 +111,7 @@ func (o *operations) AddMyPushSubscription(ctx context.Context, req api.AddMyPus
 		return nil, validation("assertion: Invalid input: expected record, received undefined")
 	}
 	if err := svc.Subscribe(ctx, identityID, sessionID, webpush.Subscription{Endpoint: req.Body.Endpoint, P256dh: req.Body.P256dh, Auth: req.Body.Auth},
-		auth.ClientLabel(userAgentOf(ctx)), rawAssertion(req.Body.Assertion), requestIDOf(httpRequestOf(ctx))); err != nil {
+		browserName(ctx, req.Body.Model), rawAssertion(req.Body.Assertion), requestIDOf(httpRequestOf(ctx))); err != nil {
 		return nil, err
 	}
 	st, err := svc.Get(ctx, identityID, sessionID)
@@ -130,11 +133,41 @@ func (o *operations) KeepMyPushSubscription(ctx context.Context, req api.KeepMyP
 	if req.Body == nil {
 		return nil, validation("endpoint: Invalid input: expected string, received undefined")
 	}
-	kept, err := svc.Keep(ctx, identityID, sessionID, req.Body.Endpoint)
+	kept, err := svc.Keep(ctx, identityID, sessionID, req.Body.Endpoint, browserName(ctx, req.Body.Model))
 	if err != nil {
 		return nil, err
 	}
 	return ok(jsvalue.Object{{Key: "kept", Value: kept}}), nil
+}
+
+// browserName is what the calling browser says it is.
+func browserName(ctx context.Context, model *string) notifyurl.BrowserName {
+	var n notifyurl.BrowserName
+	if model != nil {
+		n.Model = *model
+	}
+	if label := auth.ClientLabel(userAgentOf(ctx)); label != nil {
+		n.Label = *label
+	}
+	return n
+}
+
+// RenameMyPushSubscription is PATCH /v1/me/push/{subscription}.
+func (o *operations) RenameMyPushSubscription(ctx context.Context, req api.RenameMyPushSubscriptionRequestObject) (api.RenameMyPushSubscriptionResponseObject, error) {
+	identityID, _, svc, err := o.pushCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := bodyError(ctx); err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, validation("name: Invalid input: expected string, received undefined")
+	}
+	if err := svc.Rename(ctx, identityID, req.Subscription, req.Body.Name, requestIDOf(httpRequestOf(ctx))); err != nil {
+		return nil, err
+	}
+	return reply{status: http.StatusNoContent}, nil
 }
 
 // RemoveMyPushSubscription is DELETE /v1/me/push/{subscription}.

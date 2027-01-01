@@ -245,6 +245,7 @@ var BuiltOperations = []string{
 	"POST /v1/me/push",
 	"POST /v1/me/push/options",
 	"PUT /v1/me/push/session",
+	"PATCH /v1/me/push/{subscription}",
 	"DELETE /v1/me/push/{subscription}",
 	"POST /v1/me/push/{subscription}/test",
 	"GET /v1/me/approvals/{approval}",

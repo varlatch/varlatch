@@ -303,6 +303,7 @@ var noStore = map[string]bool{
 	"POST /v1/me/push":                     true,
 	"POST /v1/me/push/options":             true,
 	"PUT /v1/me/push/session":              true,
+	"PATCH /v1/me/push/{subscription}":     true,
 	"DELETE /v1/me/push/{subscription}":    true,
 	"POST /v1/me/push/{subscription}/test": true,
 	// The web upgrade's request (ADR-0065 phase 2).
