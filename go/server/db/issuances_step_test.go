@@ -83,6 +83,8 @@ const (
 	v23Marker = "\n-- Apps that ask for values: Go only, schema version 24"
 	// v24Marker starts schema version 25's section (remembered machines).
 	v24Marker = "\n-- Remembered machines: Go only, schema version 25"
+	// v25Marker starts schema version 26's section (phone notifications).
+	v25Marker = "\n-- Phone notifications: Go only, schema version 26"
 )
 
 // The operation CHECK's end before schema version 8, from it, from schema
@@ -119,7 +121,15 @@ func schemaBefore(t *testing.T, marker string) string {
 	if n := strings.Count(schemaSQL, rolesV11); n != 4 {
 		t.Fatalf("schema.sql has %d role CHECKs with viewer; want 4", n)
 	}
-	schemaV24, _, found := strings.Cut(schemaSQL, v24Marker)
+	schemaV25, _, found := strings.Cut(schemaSQL, v25Marker)
+	if !found {
+		t.Fatalf("schema.sql has no section %q", v25Marker)
+	}
+	schemaV25 += "\n"
+	if marker == v25Marker {
+		return schemaV25
+	}
+	schemaV24, _, found := strings.Cut(schemaV25, v24Marker)
 	if !found {
 		t.Fatalf("schema.sql has no section %q", v24Marker)
 	}
@@ -250,7 +260,7 @@ func TestV2DatabaseUpgradesToVersion3(t *testing.T) {
 // adds is a step of its own, never more of that one.
 func TestEveryEarlierVersionUpgrades(t *testing.T) {
 	ctx := context.Background()
-	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker, v12Marker, v13Marker, v14Marker, v15Marker, v16Marker, v17Marker, v18Marker, v19Marker, v20Marker, v21Marker, v22Marker, v23Marker, v24Marker}
+	markers := []string{rc1Marker, v2Marker, v3Marker, v4Marker, v5Marker, v6Marker, v7Marker, v8Marker, v9Marker, v10Marker, v11Marker, v12Marker, v13Marker, v14Marker, v15Marker, v16Marker, v17Marker, v18Marker, v19Marker, v20Marker, v21Marker, v22Marker, v23Marker, v24Marker, v25Marker}
 	if len(markers) != SchemaVersion-1 {
 		t.Fatalf("%d markers for schema version %d", len(markers), SchemaVersion)
 	}

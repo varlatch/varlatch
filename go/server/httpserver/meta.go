@@ -113,7 +113,8 @@ var Capabilities = []string{
 // And ADR-0075's installation.replication: the host's read-only replica health.
 // And account.notification-url: a person's notification URL, where their
 // machines' remote renewal requests are announced (GET, PUT and DELETE
-// /v1/me/notification-url).
+// /v1/me/notification-url). account.push: phone notifications, the same
+// alerts by web push to the browsers they choose (/v1/me/push).
 // And installation.release-check, in a launcher-managed container: an
 // Installation Admin can have the server look for a newer release now
 // (POST /v1/installation/release/check).
@@ -125,7 +126,7 @@ var Capabilities = []string{
 // …/connected-apps); apps.connect-tokens is the same for an app that signs in
 // with its own OIDC tokens (POST …/projects/{project}/connected-apps).
 // The TypeScript server lists none of them.
-var GoCapabilities = []string{"installation.upgrade", "installation.upgrade-plan", "installation.release-check", "installation.watcher", "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "values.entry-links-several", "values.entry-links-for-apps", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "audit.filters.types", "values.add-link", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65", "auth.remote-renewal.machine-name", "account.notification-url", "apps.connect", "apps.connect-tokens", "auth.session", "realtime.sse"}
+var GoCapabilities = []string{"installation.upgrade", "installation.upgrade-plan", "installation.release-check", "installation.watcher", "installation.replication", "capabilities.delegate", "capabilities.single-use", "auth.oidc.limits", "values.totp", "oauth.connections", "values.entry-links", "values.entry-links-several", "values.entry-links-for-apps", "capabilities.destination-kinds", "capabilities.target-kinds", "projects.permissions", "audit.filters.types", "values.add-link", "invitations.groups", "sync.coolify-exposure", "auth.remote-renewal.ml-dsa-65", "auth.remote-renewal.machine-name", "account.notification-url", "account.push", "apps.connect", "apps.connect-tokens", "auth.session", "realtime.sse"}
 
 // SemanticsVersions are the Contract Semantics versions the server
 // evaluates (packages/contract/src/semantics.ts SEMANTICS_VERSIONS).
@@ -175,6 +176,9 @@ func (o *operations) GetMeta(ctx context.Context, _ api.GetMetaRequestObject) (a
 	}
 	if s.opts.NotifyURL != nil {
 		caps = append(caps, "account.notification-url")
+	}
+	if s.opts.Push != nil {
+		caps = append(caps, "account.push")
 	}
 	if len(s.opts.ConnectApps) > 0 {
 		caps = append(caps, "apps.connect", "apps.connect-tokens")

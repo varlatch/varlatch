@@ -145,7 +145,7 @@ export function NotificationUrlCard() {
 
   return (
     <SectionCard
-      title="Tell your phone"
+      title="Tell your phone through ntfy"
       description="When a computer of yours asks for more time, Varlatch sends a message to this address."
       data-testid="notification-url"
     >

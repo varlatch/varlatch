@@ -39,10 +39,26 @@ const (
 // refusalURLMismatch is a challenge issued for another URL.
 const refusalURLMismatch = "url-mismatch"
 
-// notificationURLHash is the keyed hash a challenge binds the new URL with.
-func notificationURLHash(key []byte, identityID, url string) string {
+// alertChange is one way a person is told about their machines' requests,
+// whose change takes the ceremony below: a notification URL, or a browser
+// that gets phone notifications (ADR-0082 Decision 5). The challenge binds
+// its value under its own domain, so one never confirms the other.
+type alertChange struct {
+	domain, method   string
+	mismatch, really string // the refusal for another value, and its words
+}
+
+var (
+	notificationURLChange = alertChange{"varlatch:notification-url:v1", "notification-url", refusalURLMismatch,
+		"This confirmation was started for another URL; start it again"}
+	pushSubscriptionChange = alertChange{"varlatch:push-subscription:v1", "push-subscription", "subscription-mismatch",
+		"This confirmation was started for another browser; start it again"}
+)
+
+// hash is the keyed hash a challenge binds the new value with.
+func (c alertChange) hash(key []byte, identityID, url string) string {
 	m := hmac.New(sha256.New, key)
-	m.Write([]byte("varlatch:notification-url:v1\x00"))
+	m.Write([]byte(c.domain + "\x00"))
 	m.Write([]byte(identityID))
 	m.Write([]byte{0})
 	m.Write([]byte(url))
@@ -71,6 +87,17 @@ var errNoTrustedPasskey = &domainerr.Error{Code: "PERMISSION_DENIED",
 // url; an earlier unused challenge of the same person and session is
 // superseded. At most 10 per person per 10 minutes.
 func (s *Service) StartNotificationURLChange(ctx context.Context, identityID, sessionID, url string) (RequestOptions, error) {
+	return s.startAlertChange(ctx, notificationURLChange, identityID, sessionID, url)
+}
+
+// StartPushSubscription is the same for a browser that is to get the
+// person's phone notifications: value is its subscription. Both kinds count
+// together towards the limit.
+func (s *Service) StartPushSubscription(ctx context.Context, identityID, sessionID, value string) (RequestOptions, error) {
+	return s.startAlertChange(ctx, pushSubscriptionChange, identityID, sessionID, value)
+}
+
+func (s *Service) startAlertChange(ctx context.Context, change alertChange, identityID, sessionID, url string) (RequestOptions, error) {
 	release, gateErr := s.personGate(ctx, identityID, true)
 	if gateErr != nil {
 		return RequestOptions{}, gateErr
@@ -94,7 +121,7 @@ func (s *Service) StartNotificationURLChange(ctx context.Context, identityID, se
 		}
 		if window.Issued >= notificationURLStartsPerWindow {
 			retryAt := ISO(window.Oldest + notificationURLWindow.Microseconds())
-			return &domainerr.Error{Code: "RATE_LIMITED", Message: "Too many notification URL changes started; try again after " + retryAt,
+			return &domainerr.Error{Code: "RATE_LIMITED", Message: "Too many notification changes started; try again after " + retryAt,
 				Details: jsvalue.Object{{Key: "retryAt", Value: retryAt}}}
 		}
 		list, err := ownPasskeys(ctx, tx, identityID)
@@ -115,7 +142,7 @@ func (s *Service) StartNotificationURLChange(ctx context.Context, identityID, se
 		}
 		if err := q.InsertNotificationURLChallenge(ctx, query.InsertNotificationURLChallengeParams{
 			ID: ids.New(ids.NotificationURLChallenge), IdentityID: identityID, AuthSessionID: sessionID,
-			UrlHash: notificationURLHash(s.rootKeys.HMACWriteKey(), identityID, url), Challenge: options.Challenge,
+			UrlHash: change.hash(s.rootKeys.HMACWriteKey(), identityID, url), Challenge: options.Challenge,
 			CreatedAt: now, ExpiresAt: now + notificationURLChallengeLifetime.Microseconds(),
 		}); err != nil {
 			return err
@@ -141,6 +168,18 @@ type NotificationURLEvidence = Evidence
 // apply does not run.
 func (s *Service) ConfirmNotificationURLChange(ctx context.Context, identityID, sessionID, url string, response json.RawMessage, requestID string,
 	apply func(ctx context.Context, tx *storage.Tx, evidence NotificationURLEvidence) error) error {
+	return s.confirmAlertChange(ctx, notificationURLChange, identityID, sessionID, url, response, requestID, apply)
+}
+
+// ConfirmPushSubscription is the same for the subscription
+// StartPushSubscription began (method push-subscription).
+func (s *Service) ConfirmPushSubscription(ctx context.Context, identityID, sessionID, value string, response json.RawMessage, requestID string,
+	apply func(ctx context.Context, tx *storage.Tx, evidence Evidence) error) error {
+	return s.confirmAlertChange(ctx, pushSubscriptionChange, identityID, sessionID, value, response, requestID, apply)
+}
+
+func (s *Service) confirmAlertChange(ctx context.Context, change alertChange, identityID, sessionID, url string, response json.RawMessage, requestID string,
+	apply func(ctx context.Context, tx *storage.Tx, evidence Evidence) error) error {
 	release, gateErr := s.personGate(ctx, identityID, true)
 	if gateErr != nil {
 		return gateErr
@@ -171,9 +210,9 @@ func (s *Service) ConfirmNotificationURLChange(ctx context.Context, identityID, 
 					return err
 				}
 				if n > 0 {
-					reason = refusalURLMismatch
+					reason = change.mismatch
 					for _, k := range verifyKeys {
-						if hmac.Equal([]byte(row.UrlHash), []byte(notificationURLHash(k, identityID, url))) {
+						if hmac.Equal([]byte(row.UrlHash), []byte(change.hash(k, identityID, url))) {
 							consumed = true
 							break
 						}
@@ -197,7 +236,7 @@ func (s *Service) ConfirmNotificationURLChange(ctx context.Context, identityID, 
 			return record(ctx, tx, audit.Event{
 				Type: "authentication.failed", Decision: audit.Deny, ActorIdentityID: &identityID, RequestID: &requestID,
 				Resource: jsvalue.Object{{Key: "identityId", Value: identityID}},
-				Metadata: jsvalue.Object{{Key: "method", Value: "notification-url"}, {Key: "reason", Value: reason}},
+				Metadata: jsvalue.Object{{Key: "method", Value: change.method}, {Key: "reason", Value: reason}},
 			})
 		}
 		return apply(ctx, tx, *evidence)
@@ -210,8 +249,8 @@ func (s *Service) ConfirmNotificationURLChange(ctx context.Context, identityID, 
 		switch refusal {
 		case refusalChallenge:
 			msg = "This confirmation was not started in this session, or it was used or expired; start it again"
-		case refusalURLMismatch:
-			msg = "This confirmation was started for another URL; start it again"
+		case change.mismatch:
+			msg = change.really
 		case refusalUserVerification:
 			msg = "The passkey did not verify you with a PIN, fingerprint or face; confirm with a passkey that does"
 		}

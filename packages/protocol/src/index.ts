@@ -117,6 +117,9 @@ export type RenewalEnrollmentPage = components["schemas"]["RenewalEnrollmentPage
 export type RemoteRenewalSettings = components["schemas"]["RemoteRenewalSettings"];
 /** The caller's notification URL, host only (capability account.notification-url). */
 export type NotificationUrlState = components["schemas"]["NotificationUrlState"];
+/** The caller's phone notifications (capability account.push). */
+export type PushState = components["schemas"]["PushState"];
+export type PushBrowser = components["schemas"]["PushBrowser"];
 /** Security Controls (capability security.controls, ADR-0054 Decisions 1 and 2). */
 export type SecurityControlName = components["schemas"]["SecurityControlName"];
 export type SecurityControlMode = components["schemas"]["SecurityControlMode"];

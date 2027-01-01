@@ -7,6 +7,24 @@ fixes.
 
 ## Unreleased
 
+Your phone shows a message when a computer asks for more time, without another app.
+
+### Upgrading
+
+- **Database schema version 26, rollback-safe** (compatible from 18). It adds two
+  tables. After going back, nobody gets phone notifications; ntfy goes on working.
+- The server sends them over outgoing HTTPS to the browser makers' push services. See
+  [what is sent, and through whom](docs/reference/phone-notifications.md#what-is-sent-and-through-whom).
+
+### Added
+
+- **Phone notifications.** Open **Account → My computers** on your phone, tap **Allow
+  notifications** and confirm with your passkey. From then on, a message appears when
+  a computer asks, also while the phone is locked; tap it to answer. ntfy keeps
+  working beside it. Tried on Android; on an iPhone, Varlatch has to be on the Home
+  Screen first, and we have not tried a real one yet. See
+  [Get notified on your phone](docs/renew-from-your-phone.md#get-notified-on-your-phone).
+
 ### Fixed
 
 - **Ask on phone goes away as soon as a computer can no longer ask.** The desktop

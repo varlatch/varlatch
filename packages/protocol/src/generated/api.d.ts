@@ -1974,6 +1974,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's phone notifications (capability account.push): the browsers their machines' remote renewal requests are announced to by web push, never a browser's push address, and the key a browser subscribes with (applicationServerKey). The installation makes that key the first time anybody reads this. Requires a human's dashboard session bearer. Cache-Control no-store. */
+        get: operations["getMyPush"];
+        put?: never;
+        /** Announce the caller's renewal requests to this browser too (capability account.push): an assertion over the challenge startMyPushSubscription issued for this subscription and session, made with a trusted passkey of the caller with user verification. Stored sealed under the Root KEK. A browser belongs to one person: one that another account had chosen is theirs no longer. It goes with the dashboard session it was chosen in when that is signed out, not when it only expires. At most 10 per person (CONFLICT). identity.push_subscribed is recorded. A refused assertion is PERMISSION_DENIED with details.reason (subscription-mismatch for a challenge issued for another subscription) and is recorded as authentication.failed. Requires a human's dashboard session bearer. Cache-Control no-store. */
+        post: operations["addMyPushSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/push/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start announcing the caller's renewal requests to this browser (capability account.push): the subscription is checked (a public https address, VALIDATION_FAILED with details.reason otherwise; the host operator's outbound exceptions do not apply), then WebAuthn request options as startNotificationUrlChange answers them, with a challenge bound to the person, their dashboard session and this subscription. Both share one limit of 10 starts in 10 minutes. Requires a human's dashboard session bearer. Cache-Control no-store. */
+        post: operations["startMyPushSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/push/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** This browser still has its subscription after signing in again (capability account.push): it goes with the present session from now on, so that signing out ends it. kept is false when the server has none for this browser and person; the browser may drop its own. Requires a human's dashboard session bearer. Cache-Control no-store. */
+        put: operations["keepMyPushSubscription"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/push/{subscription}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Stop announcing the caller's renewal requests to one of their browsers (capability account.push); no passkey is needed. identity.push_unsubscribed is recorded; one that is already gone is not an error. Requires a human's dashboard session bearer. */
+        delete: operations["removeMyPushSubscription"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/push/{subscription}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send one of the caller's browsers a test notification now (capability account.push). delivered means that the push service took it, gone that the browser had taken its permission back and was removed. At most 10 in 10 minutes (RATE_LIMITED with details.retryAt). Requires a human's dashboard session bearer. */
+        post: operations["testMyPushSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/approvals/{approval}": {
         parameters: {
             query?: never;
@@ -5401,6 +5487,24 @@ export interface components {
              * @description When the URL was last set or changed; null when none is set.
              */
             updatedAt: string | null;
+        };
+        PushState: {
+            /** @description The installation's applicationServerKey, base64url. */
+            publicKey: string;
+            subscriptions: components["schemas"]["PushBrowser"][];
+        };
+        PushBrowser: {
+            id: string;
+            /** @description What the browser said it is when it was chosen, such as "Chrome on Android". */
+            name: string | null;
+            /** @description Chosen in, or kept by, the session that asks. */
+            current: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastSentAt: string | null;
+            /** @enum {string|null} */
+            lastResult: "delivered" | "failed" | null;
         };
         OrganizationPermissions: {
             organizationId: string;
@@ -11121,6 +11225,178 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PasskeyConfirmationOptions"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getMyPush: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's phone notifications */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushState"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    addMyPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters. */
+                    endpoint: string;
+                    /** @description The subscription's public key (keys.p256dh), base64url. */
+                    p256dh: string;
+                    /** @description The subscription's secret (keys.auth), base64url. */
+                    auth: string;
+                    /** @description WebAuthn authentication response (AuthenticationResponseJSON). */
+                    assertion: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description The caller's phone notifications */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushState"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    startMyPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters. */
+                    endpoint: string;
+                    /** @description The subscription's public key (keys.p256dh), base64url. */
+                    p256dh: string;
+                    /** @description The subscription's secret (keys.auth), base64url. */
+                    auth: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The confirmation challenge */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyConfirmationOptions"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    keepMyPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters. */
+                    endpoint: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Whether the caller has this subscription */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        kept: boolean;
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    removeMyPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subscription: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The browser gets no notifications */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    testMyPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subscription: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How it went */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        result: "delivered" | "failed" | "gone";
+                    };
                 };
             };
             429: components["responses"]["RequestWindow"];

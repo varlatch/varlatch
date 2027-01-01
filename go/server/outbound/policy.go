@@ -44,6 +44,8 @@ const (
 	// alerts), a Go-only purpose. Its policy has an empty allow list: the
 	// host operator's exceptions never apply to it.
 	NotificationURL Purpose = "notification_url"
+	// Push is a browser vendor's push service (phone notifications).
+	Push Purpose = "push"
 )
 
 // Answer is one DNS answer.

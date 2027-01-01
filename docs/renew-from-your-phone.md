@@ -172,9 +172,31 @@ under **Account → Sessions**.
 
 ## Get notified on your phone
 
-Varlatch sends no email. To get a push alert on your phone whenever a machine
-asks for more time, set a personal **Notification URL** on your account. Even
-without one, pending requests always appear in a banner at the top of the
+Your phone can show a message whenever a machine asks for more time, even while it
+is locked. From the release after **0.75.0**, Varlatch sends it itself:
+
+1. On your phone, sign in to your installation and open **Account → My computers**.
+2. Tap **Allow notifications**. Your browser asks whether Varlatch may send them:
+   say yes, then confirm with your passkey.
+3. Tap **Send a test**. The message shows up within a few seconds.
+
+Tap a message to open the request, then approve it with your passkey. Nobody can
+approve from the message itself.
+
+- **On an iPhone or iPad,** first add Varlatch to your Home Screen (**Share**, then
+  **Add to Home Screen**) and open it from there: Apple allows notifications only to
+  such an app. We have tried this on Android, but not yet on a real iPhone. Until
+  then, [ntfy](#worked-example-with-ntfy) is the safer choice there.
+- **Signing out ends it.** Signing in again after your sign-in merely ran out does
+  not: your phone is still told.
+- **Turn it off** in the same place, for the phone in your hand or for another
+  device in the list. You can have up to 10 devices.
+
+[Phone notifications](reference/phone-notifications.md) has what is sent, through
+whom, and what your server needs.
+
+The other way is a personal **Notification URL**, such as an ntfy topic's. You can
+have both, and then get both messages. Without either, pending requests still appear in a banner at the top of the
 dashboard and under **Account → My computers** (before **0.73.0**: **Your machines**;
 before **0.72.0**: **Account → Sessions → Renewal requests**).
 
@@ -202,14 +224,15 @@ and Android. You can use `ntfy.sh` or your own public ntfy server:
 2. **Subscribe on your phone.** Install the ntfy app and subscribe to that
    topic so alerts wake your phone.
 3. **Save the URL in Varlatch.** In the dashboard, open **Account → Sessions**
-   and scroll to **Tell your phone** (before **0.73.0**: **Renewal notifications**). Paste your topic URL (for example
+   and scroll to **Tell your phone through ntfy** (up to **0.75.0**: **Tell your phone**;
+   before **0.73.0**: **Renewal notifications**). Paste your topic URL (for example
    `https://ntfy.sh/your-long-random-topic`), click **Save with passkey**, and
    confirm with a trusted passkey.
 
 To change the URL later, choose **Change** (requires a trusted passkey). To
 stop receiving alerts, choose **Clear** (no passkey needed).
 
-### What the alert carries and what stays private
+### What the ntfy alert carries and what stays private
 
 - **No secrets in the alert.** The notification carries only the machine name,
   an estimate of the extra time, your account email, your installation's

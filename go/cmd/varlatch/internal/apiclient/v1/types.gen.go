@@ -3077,6 +3077,27 @@ func (e PublicListenerReportStatus) Valid() bool {
 	}
 }
 
+// Defines values for PushBrowserLastResult.
+const (
+	PushBrowserLastResultDelivered   PushBrowserLastResult = "delivered"
+	PushBrowserLastResultFailed      PushBrowserLastResult = "failed"
+	PushBrowserLastResultLessThannil PushBrowserLastResult = "<nil>"
+)
+
+// Valid indicates whether the value is a known member of the PushBrowserLastResult enum.
+func (e PushBrowserLastResult) Valid() bool {
+	switch e {
+	case PushBrowserLastResultDelivered:
+		return true
+	case PushBrowserLastResultFailed:
+		return true
+	case PushBrowserLastResultLessThannil:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RefusedDestinationScheme.
 const (
 	RefusedDestinationSchemeHttp  RefusedDestinationScheme = "http"
@@ -4520,6 +4541,27 @@ func (e RequestInstallationUpgradeJSONBodyReadCredentialKind) Valid() bool {
 	case RequestInstallationUpgradeJSONBodyReadCredentialKindKey:
 		return true
 	case RequestInstallationUpgradeJSONBodyReadCredentialKindToken:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TestMyPushSubscription200JSONResponseBodyResult.
+const (
+	TestMyPushSubscription200JSONResponseBodyResultDelivered TestMyPushSubscription200JSONResponseBodyResult = "delivered"
+	TestMyPushSubscription200JSONResponseBodyResultFailed    TestMyPushSubscription200JSONResponseBodyResult = "failed"
+	TestMyPushSubscription200JSONResponseBodyResultGone      TestMyPushSubscription200JSONResponseBodyResult = "gone"
+)
+
+// Valid indicates whether the value is a known member of the TestMyPushSubscription200JSONResponseBodyResult enum.
+func (e TestMyPushSubscription200JSONResponseBodyResult) Valid() bool {
+	switch e {
+	case TestMyPushSubscription200JSONResponseBodyResultDelivered:
+		return true
+	case TestMyPushSubscription200JSONResponseBodyResultFailed:
+		return true
+	case TestMyPushSubscription200JSONResponseBodyResultGone:
 		return true
 	default:
 		return false
@@ -7803,6 +7845,30 @@ type PublicListenerReportConfiguredChallenges string
 // PublicListenerReportStatus pending: no certificate yet (nothing is served over HTTPS until there is one); renewal-due: in the last third of its lifetime, renewal attempts are under way.
 type PublicListenerReportStatus string
 
+// PushBrowser defines model for PushBrowser.
+type PushBrowser struct {
+	CreatedAt time.Time `json:"createdAt"`
+
+	// Current Chosen in, or kept by, the session that asks.
+	Current    bool                                     `json:"current"`
+	Id         string                                   `json:"id"`
+	LastResult nullable.Nullable[PushBrowserLastResult] `json:"lastResult"`
+	LastSentAt nullable.Nullable[time.Time]             `json:"lastSentAt"`
+
+	// Name What the browser said it is when it was chosen, such as "Chrome on Android".
+	Name nullable.Nullable[string] `json:"name"`
+}
+
+// PushBrowserLastResult defines model for PushBrowser.LastResult.
+type PushBrowserLastResult string
+
+// PushState defines model for PushState.
+type PushState struct {
+	// PublicKey The installation's applicationServerKey, base64url.
+	PublicKey     string        `json:"publicKey"`
+	Subscriptions []PushBrowser `json:"subscriptions"`
+}
+
 // ReachAction defines model for ReachAction.
 type ReachAction struct {
 	Action Action `json:"action"`
@@ -9336,6 +9402,42 @@ type UpdateMyProfileJSONBody struct {
 	Name  *string                   `json:"name,omitempty"`
 }
 
+// AddMyPushSubscriptionJSONBody defines parameters for AddMyPushSubscription.
+type AddMyPushSubscriptionJSONBody struct {
+	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
+	Assertion map[string]interface{} `json:"assertion"`
+
+	// Auth The subscription's secret (keys.auth), base64url.
+	Auth string `json:"auth"`
+
+	// Endpoint The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters.
+	Endpoint string `json:"endpoint"`
+
+	// P256dh The subscription's public key (keys.p256dh), base64url.
+	P256dh string `json:"p256dh"`
+}
+
+// StartMyPushSubscriptionJSONBody defines parameters for StartMyPushSubscription.
+type StartMyPushSubscriptionJSONBody struct {
+	// Auth The subscription's secret (keys.auth), base64url.
+	Auth string `json:"auth"`
+
+	// Endpoint The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters.
+	Endpoint string `json:"endpoint"`
+
+	// P256dh The subscription's public key (keys.p256dh), base64url.
+	P256dh string `json:"p256dh"`
+}
+
+// KeepMyPushSubscriptionJSONBody defines parameters for KeepMyPushSubscription.
+type KeepMyPushSubscriptionJSONBody struct {
+	// Endpoint The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters.
+	Endpoint string `json:"endpoint"`
+}
+
+// TestMyPushSubscription200JSONResponseBodyResult defines parameters for TestMyPushSubscription.
+type TestMyPushSubscription200JSONResponseBodyResult string
+
 // ApproveSeveralRenewalsJSONBody defines parameters for ApproveSeveralRenewals.
 type ApproveSeveralRenewalsJSONBody struct {
 	// Assertion WebAuthn authentication response (AuthenticationResponseJSON).
@@ -10570,6 +10672,15 @@ type ConfirmMyPasskeyJSONRequestBody ConfirmMyPasskeyJSONBody
 
 // UpdateMyProfileJSONRequestBody defines body for UpdateMyProfile for application/json ContentType.
 type UpdateMyProfileJSONRequestBody UpdateMyProfileJSONBody
+
+// AddMyPushSubscriptionJSONRequestBody defines body for AddMyPushSubscription for application/json ContentType.
+type AddMyPushSubscriptionJSONRequestBody AddMyPushSubscriptionJSONBody
+
+// StartMyPushSubscriptionJSONRequestBody defines body for StartMyPushSubscription for application/json ContentType.
+type StartMyPushSubscriptionJSONRequestBody StartMyPushSubscriptionJSONBody
+
+// KeepMyPushSubscriptionJSONRequestBody defines body for KeepMyPushSubscription for application/json ContentType.
+type KeepMyPushSubscriptionJSONRequestBody KeepMyPushSubscriptionJSONBody
 
 // ApproveSeveralRenewalsJSONRequestBody defines body for ApproveSeveralRenewals for application/json ContentType.
 type ApproveSeveralRenewalsJSONRequestBody ApproveSeveralRenewalsJSONBody

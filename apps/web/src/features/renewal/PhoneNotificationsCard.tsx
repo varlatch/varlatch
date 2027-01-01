@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
+import { BellRing, CircleCheck, Smartphone } from "lucide-react";
+import { VarlatchApiError, type PushBrowser } from "@varlatch/sdk";
+import { useSession } from "../../lib/session";
+import { deviceWord, dropLocalSubscription, localSubscription, NotificationsBlocked, pushSupport, subscribeHere } from "../../lib/push";
+import { formatDate } from "../../lib/time";
+import { Button, SectionCard, Spinner } from "../../components/ui";
+import { useToast } from "../../components/Toast";
+import { errorMessage } from "../../shell/Shell";
+import { useCapability } from "../projects/hooks";
+import { passkeyRefusal, promptFailed, secureOrigin } from "./renewal";
+
+export const pushKey = ["me-push"] as const;
+
+const big = "max-sm:h-11";
+
+/**
+ * Phone notifications (ADR-0082 Decision 5): one button turns them on for
+ * the device in hand, with the browser's question and then the passkey.
+ */
+export function PhoneNotificationsCard() {
+  const { api } = useSession();
+  const supported = useCapability("account.push");
+  const qc = useQueryClient();
+  const toast = useToast();
+  const state = useQuery({
+    queryKey: pushKey,
+    queryFn: async () => {
+      const [push, here] = await Promise.all([api.getMyPush(), localSubscription().catch(() => null)]);
+      return { ...push, here: here !== null };
+    },
+    enabled: supported,
+    retry: false,
+  });
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (!supported) return null;
+
+  const device = deviceWord();
+  const support = secureOrigin() ? pushSupport() : "unsupported";
+  const data = state.isError ? undefined : state.data;
+  const mine = data?.here ? data.subscriptions.find((b) => b.current) : undefined;
+  const others = data?.subscriptions.filter((b) => b !== mine) ?? [];
+  const reload = () => qc.invalidateQueries({ queryKey: pushKey });
+
+  const turnOn = async (publicKey: string) => {
+    setBusy("on");
+    setError(null);
+    try {
+      const subscription = await subscribeHere(publicKey);
+      const { publicKey: options } = await api.startMyPushSubscription(subscription);
+      let assertion: unknown;
+      try {
+        assertion = await startAuthentication({ optionsJSON: options as unknown as PublicKeyCredentialRequestOptionsJSON });
+      } catch (err) {
+        throw new Error(`${promptFailed(err)} Notifications are still off. Tap the button again.`);
+      }
+      await api.addMyPushSubscription(subscription, assertion);
+      toast.success(`This ${device} gets a message when a computer asks`);
+    } catch (err) {
+      await dropLocalSubscription();
+      setError(
+        err instanceof NotificationsBlocked
+          ? `Your browser does not allow notifications from Varlatch. Allow them in the browser's settings for this site, then tap the button again.`
+          : err instanceof VarlatchApiError
+            ? (passkeyRefusal(err) ?? errorMessage(err))
+            : err instanceof Error && err.name === "AbortError"
+              ? "Your browser could not turn notifications on. Try again, or use ntfy."
+              : errorMessage(err),
+      );
+    } finally {
+      await reload();
+      setBusy(null);
+    }
+  };
+
+  const test = async (b: PushBrowser) => {
+    setBusy("test");
+    setError(null);
+    try {
+      const { result } = await api.testMyPushSubscription(b.id);
+      if (result === "delivered") toast.success("Test message sent", { description: "It should show up in a few seconds." });
+      else setError(result === "gone" ? `This ${device} no longer allows notifications. Turn them on again.` : "The test message could not be sent. Try again in a minute.");
+      if (result === "gone") await dropLocalSubscription();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      await reload();
+      setBusy(null);
+    }
+  };
+
+  const remove = async (b: PushBrowser) => {
+    setBusy(b.id);
+    setError(null);
+    try {
+      await api.removeMyPushSubscription(b.id);
+      if (b === mine) await dropLocalSubscription();
+      toast.success(b === mine ? `No more messages on this ${device}` : `No more messages on ${b.name ?? "that device"}`);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      await reload();
+      setBusy(null);
+    }
+  };
+
+  let body: ReactNode;
+  if (state.isLoading) body = <Spinner />;
+  else if (!data) body = <p className="text-[13px] text-deny">{errorMessage(state.error)}</p>;
+  else if (mine)
+    body = (
+      <>
+        <p className="flex items-center gap-2 text-[13.5px]" data-testid="push-on">
+          <CircleCheck size={16} className="shrink-0 text-allow" aria-hidden="true" />
+          On for this {device}.
+        </p>
+        <div className="flex gap-2">
+          <Button className={big} loading={busy === "test"} disabled={busy !== null} data-testid="push-test" onClick={() => void test(mine)}>
+            Send a test
+          </Button>
+          <Button variant="ghost" className={big} loading={busy === mine.id} disabled={busy !== null} data-testid="push-off" onClick={() => void remove(mine)}>
+            Turn off
+          </Button>
+        </div>
+      </>
+    );
+  else if (support === "home-screen")
+    body = (
+      <ol className="list-decimal space-y-1 pl-5 text-[13.5px]" data-testid="push-home-screen">
+        <li>Tap Share, then Add to Home Screen.</li>
+        <li>Open Varlatch from your Home Screen.</li>
+        <li>Come back to this page and tap Allow notifications.</li>
+      </ol>
+    );
+  else if (support === "unsupported")
+    body = (
+      <p className="text-[13.5px]" data-testid="push-unsupported">
+        This browser can't show them. Open this page on your phone.
+      </p>
+    );
+  else
+    body = (
+      <Button variant="primary" size="lg" className="w-full max-sm:h-12 sm:w-auto" icon={<BellRing size={17} />} loading={busy === "on"} disabled={busy !== null} data-testid="push-allow" onClick={() => void turnOn(data.publicKey)}>
+        Allow notifications
+      </Button>
+    );
+
+  return (
+    <SectionCard
+      title="Get a message when a computer asks"
+      description={device === "computer" ? "Open this page on your phone to get them there. Or get them on this computer." : `It shows on this ${device}, even when it is locked. Tap it to answer.`}
+      data-testid="phone-notifications"
+    >
+      <div className="space-y-3 px-5 py-4">
+        {body}
+        {error && (
+          <p className="text-[13px] text-deny" role="alert" data-testid="push-error">
+            {error}
+          </p>
+        )}
+        {!mine && data && (
+          <p className="text-[13px] text-muted">
+            Doesn't work on your phone?{" "}
+            <Link to="/account/sessions" className="link">
+              Use ntfy instead
+            </Link>
+            .
+          </p>
+        )}
+      </div>
+      {others.length > 0 && (
+        <ul className="border-t border-bd" data-testid="push-others">
+          {others.map((b) => (
+            <li key={b.id} className="flex items-center gap-3 px-5 py-3 text-[13px]">
+              <Smartphone size={15} className="shrink-0 text-muted" aria-hidden="true" />
+              <span className="min-w-0 flex-1">
+                {b.name ?? "Another device"} <span className="text-xs text-muted">· since {formatDate(b.createdAt)}</span>
+              </span>
+              <Button variant="ghost" className={big} loading={busy === b.id} disabled={busy !== null} data-testid={`push-remove-${b.id}`} onClick={() => void remove(b)}>
+                Turn off
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </SectionCard>
+  );
+}

@@ -53,6 +53,10 @@ const (
 	// varlatchd's own, since schema version 17: a person's notification URL
 	// (Root KEK), whose path can itself be a publishing secret.
 	PurposeNotificationURL = "notification-url"
+	// PurposePushKey is the installation's web push signing key, and
+	// PurposePushSubscription a browser's push subscription (ADR-0082).
+	PurposePushKey          = "push-key"
+	PurposePushSubscription = "push-subscription"
 )
 
 // OrgKEKContext binds an organization's KEK, wrapped by the Root KEK.
@@ -287,4 +291,14 @@ func NewCanary(rootKEK []byte, installationID string) (Envelope, error) {
 func VerifyCanary(rootKEK []byte, canary Envelope, installationID string) bool {
 	_, err := Open(rootKEK, canary, KEKCanaryContext(installationID))
 	return err == nil
+}
+
+// PushKeyContext binds the installation's web push signing key, sealed under
+// the Root KEK. There is one.
+func PushKeyContext() Context { return Context{"purpose": PurposePushKey} }
+
+// PushSubscriptionContext binds a browser's push subscription, sealed under
+// the Root KEK, to itself and its person.
+func PushSubscriptionContext(subscriptionID, identityID string) Context {
+	return Context{"purpose": PurposePushSubscription, "subscriptionId": subscriptionID, "identityId": identityID}
 }

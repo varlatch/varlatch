@@ -987,4 +987,36 @@ ALTER TABLE installation ADD COLUMN remembered_period INTEGER NOT NULL DEFAULT 7
 ALTER TABLE installation ADD COLUMN remembered_session_length INTEGER NOT NULL DEFAULT 43200
   CHECK (remembered_session_length BETWEEN 1800 AND 86400);
 `},
+	// 26: phone notifications (ADR-0082 Decision 5): two new tables,
+	// never read by schema 25's varlatchd: rollback-safe from 18. Its own Root KEK rotation would not
+	// rewrap them; what it leaves behind is unreadable, and made anew.
+	{To: 26, CompatibleFrom: 18, SQL: `
+CREATE TABLE push_keys (
+  id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+  public_key TEXT NOT NULL CHECK (length(public_key) = 87),
+  private_envelope TEXT NOT NULL CHECK (json_valid(private_envelope)),
+  root_kek_version INTEGER NOT NULL
+    CONSTRAINT push_keys_root_kek_version_check CHECK (root_kek_version > 0)
+    CONSTRAINT int4_root_kek_version CHECK (root_kek_version <= 2147483647),
+  created_at INTEGER NOT NULL
+) STRICT;
+CREATE TABLE push_subscriptions (
+  id TEXT NOT NULL PRIMARY KEY,
+  identity_id TEXT NOT NULL REFERENCES identities (id),
+  auth_session_id TEXT NOT NULL
+    CONSTRAINT push_subscriptions_auth_session_id_check CHECK (length(auth_session_id) BETWEEN 1 AND 200),
+  endpoint_hash TEXT NOT NULL UNIQUE,
+  subscription_envelope TEXT NOT NULL CHECK (json_valid(subscription_envelope)),
+  root_kek_version INTEGER NOT NULL
+    CONSTRAINT push_subscriptions_root_kek_version_check CHECK (root_kek_version > 0)
+    CONSTRAINT int4_root_kek_version CHECK (root_kek_version <= 2147483647),
+  name TEXT CHECK (name IS NULL OR length(name) BETWEEN 1 AND 64),
+  created_at INTEGER NOT NULL,
+  last_sent_at INTEGER,
+  last_result TEXT CHECK (last_result IN ('delivered', 'failed')),
+  CONSTRAINT push_subscriptions_last_check CHECK ((last_sent_at IS NULL) = (last_result IS NULL))
+) STRICT;
+CREATE INDEX push_subscriptions_identity ON push_subscriptions (identity_id, created_at);
+CREATE INDEX push_subscriptions_session ON push_subscriptions (auth_session_id);
+`},
 }

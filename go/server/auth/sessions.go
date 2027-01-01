@@ -129,9 +129,19 @@ func (s *Service) EndSession(ctx context.Context, token string) error {
 		if err != nil {
 			return err
 		}
-		_, err = q.DeleteAuthSession(ctx, row.ID)
-		return err
+		return deleteSession(ctx, q, row.ID)
 	})
+}
+
+// deleteSession ends a browser session that is signed out, with the phone
+// notifications chosen in it (ADR-0082 Decision 5). One that only expires
+// (DeleteExpiredAuthSessions) leaves them: the phone may still be told.
+func deleteSession(ctx context.Context, q *query.Queries, id string) error {
+	if _, err := q.DeletePushSubscriptionsOfSession(ctx, id); err != nil {
+		return err
+	}
+	_, err := q.DeleteAuthSession(ctx, id)
+	return err
 }
 
 // Bearer is the dashboard's /v1 bearer, minted from its session.

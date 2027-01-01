@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import { readFileSync } from "node:fs";
+import React from "react";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { VarlatchApiError, type PushBrowser, type PushState } from "@varlatch/sdk";
+
+/** Phone notifications (ADR-0082 Decision 5): the card, what keeps a browser's subscription with its session, and the service worker. */
+
+const fake = vi.hoisted(() => ({
+  api: {} as Record<string, ReturnType<typeof vi.fn>>,
+  startAuthentication: vi.fn(),
+  toast: { success: vi.fn(), error: vi.fn() },
+  capability: true,
+  browser: {} as Record<string, unknown>,
+  subscription: null as null | { endpoint: string; unsubscribe: () => Promise<boolean>; toJSON: () => object },
+  permission: "granted",
+}));
+vi.hoisted(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("location", { protocol: "https:", hostname: "varlatch.test" });
+});
+vi.mock("../src/lib/session", () => ({ useSession: () => ({ api: fake.api, identityId: "idn_a" }) }));
+vi.mock("@simplewebauthn/browser", () => ({ startAuthentication: fake.startAuthentication }));
+vi.mock("../src/shell/Shell", () => ({ errorMessage: (err: unknown) => (err instanceof Error ? err.message : String(err)) }));
+vi.mock("../src/components/Toast", () => ({ useToast: () => fake.toast }));
+vi.mock("../src/features/projects/hooks", () => ({ useCapability: () => fake.capability }));
+
+import { PhoneNotificationsCard } from "../src/features/renewal/PhoneNotificationsCard";
+import { PushKeeper } from "../src/features/renewal/PushKeeper";
+
+const ANDROID = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/143.0.0.0 Mobile Safari/537.36";
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 Version/26.0 Mobile/15E148 Safari/604.1";
+const ENDPOINT = "https://push.example.test/send/abc";
+const unsubscribe = vi.fn(async () => {
+  fake.subscription = null;
+  return true;
+});
+const subscribed = () => ({ endpoint: ENDPOINT, unsubscribe, toJSON: () => ({ endpoint: ENDPOINT, keys: { p256dh: "P", auth: "A" } }) });
+const subscribe = vi.fn(async (_: object) => (fake.subscription = subscribed()));
+const browser = (id: string, over: Partial<PushBrowser> = {}): PushBrowser => ({ id, name: "Chrome on Android", current: false, createdAt: "2027-01-01T00:00:00Z", lastSentAt: null, lastResult: null, ...over });
+const state = (...subscriptions: PushBrowser[]): PushState => ({ publicKey: "KEY", subscriptions });
+
+/** A browser with web push, or one without. */
+function device(userAgent: string, push = true) {
+  const registration = { pushManager: { getSubscription: async () => fake.subscription, subscribe } };
+  vi.stubGlobal("navigator", { userAgent, maxTouchPoints: 5, ...(push && { serviceWorker: { register: vi.fn(), ready: Promise.resolve(registration), getRegistration: async () => registration } }) });
+  const Notification = { requestPermission: vi.fn(async () => fake.permission) };
+  vi.stubGlobal("Notification", Notification);
+  vi.stubGlobal("window", push ? { PushManager: class {}, Notification } : {});
+}
+
+let root: ReactTestRenderer;
+async function mount(element: React.ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await act(async () => {
+    root = create(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>{element}</MemoryRouter>
+      </QueryClientProvider>,
+    );
+  });
+  await settle();
+}
+const settle = async () => {
+  for (let i = 0; i < 8; i++) await act(async () => new Promise((resolve) => globalThis.setTimeout(resolve, 0)));
+};
+const text = (node: ReactTestInstance | string): string => (typeof node === "string" ? node : node.children.map((c) => text(c as ReactTestInstance | string)).join(""));
+const all = (id: string) => root.root.findAll((n) => typeof n.type === "string" && n.props["data-testid"] === id);
+const one = (id: string) => {
+  const found = all(id);
+  expect(found, id).toHaveLength(1);
+  return found[0]!;
+};
+const click = async (id: string) => {
+  await act(async () => one(id).props.onClick());
+  await settle();
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  Object.assign(fake, { capability: true, subscription: null, permission: "granted" });
+  fake.startAuthentication.mockResolvedValue({ id: "cred" });
+  device(ANDROID);
+  fake.api = {
+    getMyPush: vi.fn(async () => state()),
+    startMyPushSubscription: vi.fn(async () => ({ publicKey: { challenge: "c" } })),
+    addMyPushSubscription: vi.fn(async () => {
+      fake.api.getMyPush = vi.fn(async () => state(browser("psh_1", { current: true })));
+      return state();
+    }),
+    testMyPushSubscription: vi.fn(async () => ({ result: "delivered" })),
+    removeMyPushSubscription: vi.fn(async () => undefined),
+    keepMyPushSubscription: vi.fn(async () => ({ kept: true })),
+  };
+});
+
+it("turns on with one button: the browser's question, then the passkey", async () => {
+  await mount(<PhoneNotificationsCard />);
+  expect(text(one("push-allow"))).toBe("Allow notifications");
+  await click("push-allow");
+  expect(subscribe).toHaveBeenCalledWith({ userVisibleOnly: true, applicationServerKey: "KEY" });
+  const sub = { endpoint: ENDPOINT, p256dh: "P", auth: "A" };
+  expect(fake.api.startMyPushSubscription).toHaveBeenCalledWith(sub);
+  expect(fake.api.addMyPushSubscription).toHaveBeenCalledWith(sub, { id: "cred" });
+  expect(text(one("push-on"))).toBe("On for this phone.");
+  expect(all("push-allow")).toHaveLength(0);
+});
+
+it("says what to do when notifications are blocked, and when the passkey is not given", async () => {
+  fake.permission = "denied";
+  await mount(<PhoneNotificationsCard />);
+  await click("push-allow");
+  expect(text(one("push-error"))).toContain("Allow them in the browser's settings");
+  expect(fake.api.startMyPushSubscription).not.toHaveBeenCalled();
+
+  fake.permission = "granted";
+  fake.startAuthentication.mockRejectedValueOnce(new DOMException("no", "NotAllowedError"));
+  await click("push-allow");
+  expect(text(one("push-error"))).toContain("Notifications are still off. Tap the button again.");
+  expect(fake.api.addMyPushSubscription).not.toHaveBeenCalled();
+  expect(fake.subscription).toBeNull();
+
+  fake.api.startMyPushSubscription!.mockRejectedValueOnce(new VarlatchApiError(403, { code: "PERMISSION_DENIED" as never, message: "no", requestId: "r", details: { reason: "no-trusted-passkey" } }));
+  await click("push-allow");
+  expect(text(one("push-error"))).toContain("You have no trusted passkey");
+});
+
+it("tests and turns off this device, and turns off another", async () => {
+  fake.subscription = subscribed();
+  fake.api.getMyPush = vi.fn(async () => state(browser("psh_1", { current: true }), browser("psh_2", { name: "Safari on iPhone" })));
+  await mount(<PhoneNotificationsCard />);
+  expect(text(one("push-others"))).toContain("Safari on iPhone");
+  expect(text(one("push-others"))).not.toContain("Chrome on Android");
+  await click("push-test");
+  expect(fake.api.testMyPushSubscription).toHaveBeenCalledWith("psh_1");
+  await click("push-remove-psh_2");
+  expect(fake.api.removeMyPushSubscription).toHaveBeenLastCalledWith("psh_2");
+  expect(unsubscribe).not.toHaveBeenCalled();
+  await click("push-off");
+  expect(fake.api.removeMyPushSubscription).toHaveBeenLastCalledWith("psh_1");
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+});
+
+it("offers the button again when this browser lost its permission", async () => {
+  fake.api.getMyPush = vi.fn(async () => state(browser("psh_1", { current: true })));
+  await mount(<PhoneNotificationsCard />);
+  one("push-allow");
+  expect(all("push-on")).toHaveLength(0);
+});
+
+it("explains the Home Screen on an iPhone, and sends other browsers to a phone", async () => {
+  device(IPHONE, false);
+  await mount(<PhoneNotificationsCard />);
+  expect(text(one("push-home-screen"))).toContain("Add to Home Screen");
+  expect(all("push-allow")).toHaveLength(0);
+  device("Mozilla/5.0 (X11; Linux x86_64) Old/1.0", false);
+  await mount(<PhoneNotificationsCard />);
+  expect(text(one("push-unsupported"))).toContain("Open this page on your phone");
+  fake.capability = false;
+  await mount(<PhoneNotificationsCard />);
+  expect(root.toJSON()).toBeNull();
+});
+
+it("keeps this browser's subscription with the session, and drops one the server does not know", async () => {
+  await mount(<PushKeeper />);
+  expect(fake.api.keepMyPushSubscription).not.toHaveBeenCalled();
+  fake.subscription = subscribed();
+  await mount(<PushKeeper />);
+  expect(fake.api.keepMyPushSubscription).toHaveBeenCalledWith(ENDPOINT);
+  expect(unsubscribe).not.toHaveBeenCalled();
+  fake.api.keepMyPushSubscription = vi.fn(async () => Promise.reject(new Error("offline")));
+  await mount(<PushKeeper />);
+  expect(unsubscribe).not.toHaveBeenCalled();
+  fake.api.keepMyPushSubscription = vi.fn(async () => ({ kept: false }));
+  await mount(<PushKeeper />);
+  expect(unsubscribe).toHaveBeenCalledTimes(1);
+});
+
+describe("the service worker", () => {
+  const handlers: Record<string, (event: object) => void> = {};
+  const showNotification = vi.fn(async (_title: string, _options: { data: { page: string } }) => undefined);
+  const openWindow = vi.fn(async (_url: string) => null);
+  const self = { location: { origin: "https://varlatch.test" }, registration: { showNotification }, clients: { openWindow }, addEventListener: (name: string, handle: (event: object) => void) => void (handlers[name] = handle) };
+  new Function("self", readFileSync(new URL("../public/sw.js", import.meta.url), "utf8"))(self);
+  const push = (json: () => unknown) => {
+    handlers.push!({ data: { json }, waitUntil: () => undefined });
+    return showNotification.mock.lastCall!;
+  };
+
+  it("shows a push and opens its page", () => {
+    const [title, options] = push(() => ({ web_push: 8030, notification: { title: "box asks for more time", body: "b", tag: "rnr_1", navigate: "https://varlatch.test/me/renewals/rnr_1" } }));
+    expect(title).toBe("box asks for more time");
+    handlers.notificationclick!({ notification: { close: () => undefined, data: options.data }, waitUntil: () => undefined });
+    expect(openWindow).toHaveBeenCalledWith("https://varlatch.test/me/renewals/rnr_1");
+  });
+
+  it("opens only this dashboard, shows what it cannot read, and handles no page request", () => {
+    for (const navigate of ["https://evil.test/", "javascript:alert(1)", "//evil.test"]) {
+      expect(push(() => ({ notification: { title: "t", navigate } }))[1].data.page).toBe("https://varlatch.test/account/machines");
+    }
+    const [title] = push(() => {
+      throw new SyntaxError("not JSON");
+    });
+    expect(title).toBe("A computer asks for more time");
+    expect(Object.keys(handlers).sort()).toEqual(["notificationclick", "push"]);
+  });
+});

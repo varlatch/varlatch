@@ -226,6 +226,10 @@ func (s *Service) CompletePublicURLChange(ctx context.Context, fromURL, toURL st
 		if err := q.EndEntryLinksOfBrowsers(ctx, now); err != nil {
 			return err
 		}
+		// A browser's subscription belongs to the old address.
+		if _, err := q.DeleteAllPushSubscriptions(ctx); err != nil {
+			return err
+		}
 		ended, err := q.DeleteAllAuthSessions(ctx)
 		if err != nil {
 			return err

@@ -72,6 +72,7 @@ import type {
   OwnCredential,
   OwnPasskey,
   NotificationUrlState,
+  PushState,
   MyMachine,
   MyMachineRemembering,
   MyMachineSession,
@@ -394,7 +395,13 @@ export type { Approval, ApprovalChange, ApprovalOptions, CredentialLifetimeConfi
 export type { SecurityControlCounts, SecurityControlReport, SecurityReportEntry, SecurityReportReason } from "@varlatch/protocol";
 export type { AuditCredential, AuditEventFilters, DeviceSignInLookup, DeviceSignInStarted, ExposureConfirmation, ExposureReport, Invitation, InvitationGroup, MachineReach, OrgRole, ReachAction, MemberRemoval, MemberReview, OrganizationDeletion, IncidentFreeze, IncidentFreezeLift, IncidentFreezeState, ResumingTarget, OwnCredential, OwnPasskey, PasskeyConfirmationOptions, IssuedCliCredential, Profile, TailnetDevice, TailnetEndpoint, WhoAmI } from "@varlatch/protocol";
 /** Remote renewal (ADR-0074) and the notification URL its requests are announced at. */
-export type { ChosenRenewal, RenewalResult, MyMachine, MyMachineRemembering, MyMachineSession, NotificationUrlState, PendingRenewal, RemoteRenewalSettings, RenewalEnrollment, RenewalEnrollmentPage, RenewalPage, RenewalState } from "@varlatch/protocol";
+/** A browser's web push subscription, as PushSubscription.toJSON() gives it. */
+export interface PushSubscriptionInput {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+export type { ChosenRenewal, RenewalResult, MyMachine, MyMachineRemembering, MyMachineSession, NotificationUrlState, PendingRenewal, PushBrowser, PushState, RemoteRenewalSettings, RenewalEnrollment, RenewalEnrollmentPage, RenewalPage, RenewalState } from "@varlatch/protocol";
 
 const AUDIT_FILTERS = [
   "decision",
@@ -2462,6 +2469,36 @@ export class VarlatchClient {
   /** Clear the notification URL; no passkey. */
   clearMyNotificationUrl(): Promise<void> {
     return this.request("DELETE", "/v1/me/notification-url");
+  }
+
+  /** The caller's phone notifications: the browsers they go to, and the key a browser subscribes with (capability account.push). */
+  getMyPush(): Promise<PushState> {
+    return this.request("GET", "/v1/me/push");
+  }
+
+  /** Start notifying this browser: a challenge over the caller's trusted passkeys, bound to this subscription. */
+  startMyPushSubscription(subscription: PushSubscriptionInput): Promise<ApprovalOptions> {
+    return this.request("POST", "/v1/me/push/options", subscription);
+  }
+
+  /** Notify this browser, with an assertion over the challenge started for it. */
+  addMyPushSubscription(subscription: PushSubscriptionInput, assertion: unknown): Promise<PushState> {
+    return this.request("POST", "/v1/me/push", { ...subscription, assertion });
+  }
+
+  /** This browser signed in again with its subscription. kept is false when the server has none for it. */
+  keepMyPushSubscription(endpoint: string): Promise<{ kept: boolean }> {
+    return this.request("PUT", "/v1/me/push/session", { endpoint });
+  }
+
+  /** Stop notifying one of the caller's browsers; no passkey. */
+  removeMyPushSubscription(id: string): Promise<void> {
+    return this.request("DELETE", `/v1/me/push/${encodeURIComponent(id)}`);
+  }
+
+  /** Send one of the caller's browsers a test notification now. */
+  testMyPushSubscription(id: string): Promise<{ result: "delivered" | "failed" | "gone" }> {
+    return this.request("POST", `/v1/me/push/${encodeURIComponent(id)}/test`);
   }
 
   /** Installation Admin only: the remote renewal settings (ADR-0074 Decisions 4 and 7). */
