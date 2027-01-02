@@ -372,7 +372,7 @@ function MachineDetails({ org, identity, lifecycle }: { org: string; identity: O
   // Reach (ADR-0054 Decision 8): what its grants allow, with conditions.
   const reach = useCapability("identity.reach");
   return (
-    <div className="grid gap-4 pt-1 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 pt-1 lg:grid-cols-2">
       {reach && (
         <div className="lg:col-span-2">
           <MachineReachPanel org={org} identity={identity} />
@@ -518,7 +518,7 @@ export function OidcBindings({ org, identity }: { org: string; identity: OrgIden
             if (issuer && audience && subject && !(required instanceof Error)) create.mutate();
           }}
         >
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Field label="Issuer">
               <Input data-testid="oidc-issuer" mono className="w-full" value={issuer} placeholder="https://token.actions.githubusercontent.com" onChange={(e) => setIssuer(e.target.value)} />
             </Field>
@@ -1011,7 +1011,7 @@ function NewMachineDialog({
         </Field>
         {asksAccess && (
           <Field label="What may it read?" hint={projectId === "none" ? "You can give it access later." : "It can read names and values there, secrets too, and change nothing."}>
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <Select
                 data-testid="machine-project"
                 aria-label="Project it may read"

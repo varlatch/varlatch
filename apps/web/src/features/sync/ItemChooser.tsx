@@ -180,7 +180,7 @@ export function ItemChooser({
   const secrets = now.filter((i) => i.sensitive).length;
   return (
     <div className="space-y-3">
-      <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Values to send">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Values to send">
         <ModeCard
           selected={mode === "explicit"}
           onSelect={() => onChange({ ...choice, mode: "explicit" })}

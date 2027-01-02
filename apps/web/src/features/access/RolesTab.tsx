@@ -32,7 +32,7 @@ export function RolesTab({ org }: { org: string }) {
   // policy manager without policy.read still gets New in every column.
   const canRead = policyRead !== "denied";
   return (
-    <div className="grid gap-5 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
       <RolesColumn org={org} canRead={canRead} canManage={mayManagePolicy} />
       <GroupsColumn org={org} kind="group" canRead={canRead} canManage={mayManagePolicy} />
       <GroupsColumn org={org} kind="team" canRead={canRead} canManage={mayManagePolicy} />
@@ -468,7 +468,7 @@ function OwnedProjectsPreview({ org, teamId }: { org: string; teamId: string }) 
   return (
     <div className="mt-2 flex flex-wrap gap-1.5">
       {slugs.map((s) => (
-        <Badge key={s} className="font-mono">
+        <Badge key={s} long className="font-mono">
           {s}
         </Badge>
       ))}

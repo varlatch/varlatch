@@ -127,7 +127,7 @@ export function OAuthPanel({
           {c.retryAt && c.status === "failing" ? ` Tried again ${timeUntil(c.retryAt, now)}, when it is used.` : ""}
         </Callout>
       )}
-      <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-[13px]">
+      <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[13px]">
         <dt className="text-muted">Account</dt>
         <dd data-testid="oauth-account">{c.account?.label ?? (personal ? "Not known" : "The client's own")}</dd>
         <dt className="text-muted">{c.grantedScopes ? "It may" : "Asks for"}</dt>
@@ -201,7 +201,7 @@ export function OAuthPanel({
       )}
       {/* Open before it is connected: the provider has to be given the redirect URI. */}
       <Fold title="Technical details" open={c.status === "not_connected"} data-testid="oauth-details">
-        <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-[13px]">
+        <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[13px]">
           <dt className="text-muted">Provider's hosts</dt>
           <dd className="min-w-0 break-words font-mono text-[12.5px]" data-testid="oauth-endpoint-hosts">
             {c.provider.endpointHosts.join(" ")}

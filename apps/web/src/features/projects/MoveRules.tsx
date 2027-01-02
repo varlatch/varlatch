@@ -106,6 +106,7 @@ export function RulesCard({
           </p>
           {movable && canMove && (
             <Button
+              long
               className="mt-3"
               data-testid="move-rules"
               loading={push.isPending}

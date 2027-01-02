@@ -102,6 +102,7 @@ function PlanButton({ versions, running, managed, offsite }: { versions: string[
               Cancel
             </Button>
             <Button
+              long
               variant="primary"
               icon={<Fingerprint size={16} />}
               loading={ask.isPending}

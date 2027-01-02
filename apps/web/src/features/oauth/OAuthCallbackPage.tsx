@@ -45,7 +45,7 @@ export function OAuthCallbackPage() {
   const to = pending ? `/o/${encodeURIComponent(pending.org)}/p/${encodeURIComponent(pending.project)}/e/${encodeURIComponent(pending.env)}?item=${encodeURIComponent(pending.item)}` : "/";
   const back = (
     <Link
-      className="inline-flex h-10 items-center rounded-lg bg-accent px-4 text-sm font-semibold text-accent-fg hover:bg-accent-strong"
+      className="inline-flex min-h-10 max-w-full items-center rounded-lg bg-accent px-4 py-1 [overflow-wrap:anywhere] text-sm font-semibold text-accent-fg hover:bg-accent-strong"
       to={to}
       data-testid="oauth-back"
     >

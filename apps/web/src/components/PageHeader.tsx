@@ -64,14 +64,14 @@ export function PageHeader({
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <h1 className={cn("text-[26px] font-semibold leading-tight tracking-[-0.015em] text-fg", titleClassName)}>
+            <h1 className={cn("min-w-0 text-[26px] font-semibold leading-tight tracking-[-0.015em] text-fg", titleClassName)}>
               {title}
             </h1>
             {badges}
           </div>
           {subtitle && <div className="mt-1.5 text-sm text-muted">{subtitle}</div>}
         </div>
-        {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+        {actions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
       </div>
       {tabs && <div className="mt-5">{tabs}</div>}
     </header>

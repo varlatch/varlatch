@@ -123,7 +123,7 @@ export function SecurityPage() {
             <Spinner />
           </div>
         ) : (
-          <div className="grid gap-3 p-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
             {items.map((p) => (
               <div key={p.id} data-passkey={p.id} data-trust={p.trust} className="flex items-start gap-3.5 rounded-lg border border-bd bg-raised p-4">
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-bd bg-inset text-muted">
@@ -151,6 +151,7 @@ export function SecurityPage() {
                   </span>
                   {p.trust !== "trusted" && trusted.length > 0 && (
                     <Button
+                      long
                       size="sm"
                       className="mt-2"
                       icon={<ShieldCheck size={14} />}

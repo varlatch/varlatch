@@ -296,6 +296,7 @@ export function UpgradeButton({
               Cancel
             </Button>
             <Button
+              long
               variant="primary"
               icon={<Fingerprint size={16} />}
               loading={ask.isPending}
@@ -553,6 +554,7 @@ export function UpgradeProgress({
             )}
             <div className="pt-1">
               <Button
+                long
                 variant="primary"
                 icon={<Fingerprint size={16} />}
                 loading={confirm.isPending}

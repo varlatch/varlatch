@@ -327,12 +327,14 @@ export function outcomeText(st: UpgradeRequestState, tooLate = false, isManaged 
   const v = st.request?.version ?? "the release";
   if (isManaged) {
     const detail = st.reasonDetail ? `: ${st.reasonDetail}` : "";
-    const snapParts = [
+    const snapshot = [
       st.snapshotArchiveId ? `Snapshot archive: ${st.snapshotArchiveId}` : "",
       st.snapshotSha256 ? `SHA-256 ${st.snapshotSha256}` : "",
-      st.snapshotPath ? `path ${st.snapshotPath}` : "",
-    ].filter(Boolean);
-    const snap = snapParts.length > 0 ? ` ${snapParts.join(" (").replace(" (", " — ")}.` : "";
+    ]
+      .filter(Boolean)
+      .join(" — ");
+    const path = st.snapshotPath ? (snapshot ? ` (path ${st.snapshotPath})` : `Snapshot path: ${st.snapshotPath}`) : "";
+    const snap = snapshot || path ? ` ${snapshot}${path}.` : "";
     const warn = st.warning ? ` Warning: ${st.warning}` : "";
     if (tooLate && !isOver(st.state)) {
       return { tone: "warn", text: "Too late to cancel: the launcher has already begun stopping Varlatch. It finishes or undoes automatically." };

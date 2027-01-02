@@ -114,7 +114,7 @@ export function MovePlanView({
                     .filter((r) => r.name)
                     .map((r, i) => (
                       <li key={`${r.name}-${i}`} title={r.observed ? `Coolify gave ${OBSERVED_LABEL[r.observed]}` : undefined}>
-                        <Badge className="font-mono">{r.name}</Badge>
+                        <Badge long className="font-mono">{r.name}</Badge>
                       </li>
                     ))}
                 </ul>

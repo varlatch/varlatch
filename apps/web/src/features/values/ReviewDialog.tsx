@@ -113,17 +113,17 @@ export function ReviewDialog({
             )}
             <ul className="divide-y divide-bd overflow-hidden rounded-lg border border-bd bg-inset/40">
               {g.rows.map((r) => (
-                <li key={r.name} data-review-item={r.name} className="flex min-h-12 items-center gap-3 px-4 py-2.5">
+                <li key={r.name} data-review-item={r.name} className="flex min-h-12 items-center gap-3 px-4 py-2.5 max-sm:flex-wrap max-sm:gap-y-1">
                   <Badge tone={OP[r.op].tone} className="w-[68px] justify-center font-mono tracking-wide">
                     {OP[r.op].label}
                   </Badge>
                   <span className="flex w-5 shrink-0 justify-center text-muted">
                     {r.sensitive && <Lock size={13} aria-label="Secret" />}
                   </span>
-                  <span className="w-48 shrink-0 truncate font-mono text-[13px] text-fg" title={r.name}>
+                  <span className="truncate font-mono text-[13px] text-fg max-sm:flex-1 sm:w-48 sm:shrink-0" title={r.name}>
                     {r.name}
                   </span>
-                  <span className="min-w-0 flex-1">
+                  <span className="min-w-0 max-sm:w-full sm:flex-1">
                     <ChangeText row={r} />
                   </span>
                 </li>

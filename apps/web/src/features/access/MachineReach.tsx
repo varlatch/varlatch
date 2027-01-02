@@ -16,6 +16,7 @@ import { errorMessage } from "../../shell/Shell";
 function ActionBadge({ action, conditioned }: { action: ReachAction; conditioned: boolean }) {
   return (
     <Badge
+      long
       tone={conditioned ? "info" : "mono"}
       className="font-mono"
       data-reach-action={action.action}
@@ -129,7 +130,7 @@ export function MachineReachPanel({ org, identity }: { org: string; identity: Or
                       {conditions.length > 0 && (
                         <span className="mt-1 flex flex-wrap gap-1" data-testid="reach-conditions">
                           {conditions.map((id) => (
-                            <Badge key={id} tone="info" data-reach-condition={id} title="Value reads here need a device that meets this">
+                            <Badge key={id} long tone="info" data-reach-condition={id} title="Value reads here need a device that meets this">
                               {condition(id)}
                             </Badge>
                           ))}

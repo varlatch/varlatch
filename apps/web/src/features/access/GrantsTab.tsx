@@ -554,7 +554,7 @@ export function ActionPicker({
   testId?: string;
 }) {
   return (
-    <div data-testid={testId} className="mt-3 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
+    <div data-testid={testId} className="mt-3 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
       {ACTION_GROUPS.map((group) => {
         const actions = ALL_ACTIONS.filter((a) => ACTION_INFO[a]?.group === group);
         if (actions.length === 0) return null;

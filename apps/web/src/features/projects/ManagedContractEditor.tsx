@@ -570,7 +570,7 @@ function SettingForm({
       }}
     >
       {!nameable && <p className="mb-4 break-all font-mono text-[13px] font-semibold text-fg">{item.name}</p>}
-      <div className="grid gap-x-4 gap-y-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">
         {nameable && (
           <Field label="What is it called?" htmlFor={`${uid}-name`} className="sm:col-span-2">
             <Input
@@ -648,7 +648,7 @@ function SettingForm({
         More: default value, how to replace it
       </button>
       {more && (
-        <div className="mt-3 grid gap-x-4 gap-y-4 sm:grid-cols-2">
+        <div className="mt-3 grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">
           <Field label="Default value" htmlFor={`${uid}-default`} helpId={`${uid}-default-help`} hint="Used where nothing is set. Everyone who may read the contract sees it.">
             <Input
               id={`${uid}-default`}

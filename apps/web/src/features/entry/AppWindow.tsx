@@ -125,7 +125,7 @@ export function AppForm({
         <Callout tone="warn" title="This window was open too long">
           Nothing more can be saved here. Go back and start again.
         </Callout>
-        <Button size="lg" className="w-full" onClick={onCancel}>
+        <Button long size="lg" className="w-full" onClick={onCancel}>
           Back to {host}
         </Button>
       </div>

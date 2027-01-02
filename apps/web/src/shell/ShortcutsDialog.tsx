@@ -40,7 +40,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
   const mod = modKey();
   return (
     <Dialog open={open} onClose={onClose} title="Keyboard shortcuts" size="md" data-testid="shortcuts-dialog">
-      <div className="grid gap-x-8 gap-y-6 pb-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-8 gap-y-6 pb-4 sm:grid-cols-2">
         {GROUPS.map((g) => (
           <section key={g.title}>
             <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-subtle">{g.title}</h3>

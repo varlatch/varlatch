@@ -231,7 +231,7 @@ export function AuditExportCard({ org, status, problem = null }: { org: string; 
 
 function Row({ label, children, testId }: { label: string; children: React.ReactNode; testId?: string }) {
   return (
-    <div className="grid grid-cols-[150px_1fr] gap-3 px-5 py-2 text-[13px]" data-testid={testId}>
+    <div className="grid grid-cols-[150px_minmax(0,1fr)] gap-3 px-5 py-2 text-[13px]" data-testid={testId}>
       <dt className="text-muted">{label}</dt>
       <dd className="min-w-0 break-words">{children}</dd>
     </div>
@@ -485,7 +485,7 @@ function ExportDialog({ org, current, onClose }: { org: string; current: AuditEx
           if (ready) save.mutate();
         }}
       >
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Bucket">
             <Input mono className="w-full" value={bucket} onChange={(ev) => setBucket(ev.target.value)} data-testid="audit-export-bucket" data-autofocus />
           </Field>

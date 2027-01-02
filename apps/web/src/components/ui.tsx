@@ -36,6 +36,7 @@ export function Button({
   variant = "secondary",
   size = "md",
   loading = false,
+  long = false,
   icon,
   className,
   children,
@@ -45,6 +46,8 @@ export function Button({
   variant?: ButtonVariant | undefined;
   size?: ButtonSize | undefined;
   loading?: boolean | undefined;
+  /** The label is a sentence or holds a name: on a phone it takes more lines. */
+  long?: boolean | undefined;
   /** Leading icon. */
   icon?: React.ReactNode | undefined;
 }) {
@@ -55,10 +58,11 @@ export function Button({
       data-danger={variant.startsWith("danger") ? "" : undefined}
       disabled={disabled || loading}
       className={cn(
-        "inline-flex shrink-0 cursor-pointer select-none items-center justify-center whitespace-nowrap transition-colors",
+        "inline-flex shrink-0 cursor-pointer select-none items-center justify-center transition-colors",
+        long ? "max-w-full py-1 [overflow-wrap:anywhere]" : "whitespace-nowrap",
         "disabled:cursor-not-allowed disabled:opacity-45",
         BUTTON_VARIANTS[variant],
-        BUTTON_SIZES[size],
+        long ? BUTTON_SIZES[size].replace(/^h-/, "min-h-") : BUTTON_SIZES[size],
         className,
       )}
       {...props}
@@ -305,7 +309,7 @@ export function SectionCard({
           <h2 className="text-[15px] font-semibold text-fg">{title}</h2>
           {description && <p className="mt-0.5 text-[13px] text-muted">{description}</p>}
         </div>
-        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+        {actions && <div className="flex max-w-full shrink-0 items-center gap-2">{actions}</div>}
       </header>
       <div className={bodyClassName}>{children}</div>
     </section>
@@ -359,13 +363,19 @@ const BADGE_TONES: Record<BadgeTone, string> = {
 /** Small outlined label: kinds, types, statuses. */
 export function Badge({
   tone = "neutral",
+  long = false,
   className,
   ...props
-}: React.ComponentProps<"span"> & { tone?: BadgeTone }) {
+}: React.ComponentProps<"span"> & {
+  tone?: BadgeTone;
+  /** It holds a name, not a word of ours: one wider than the screen breaks. */
+  long?: boolean | undefined;
+}) {
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-px text-[11px] font-medium leading-4",
+        "inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-px text-[11px] font-medium leading-4",
+        long ? "max-w-full [overflow-wrap:anywhere]" : "whitespace-nowrap",
         BADGE_TONES[tone],
         className,
       )}
@@ -591,7 +601,7 @@ export function EmptyState({
   actions?: React.ReactNode | undefined;
 }) {
   return (
-    <div className={cn("flex flex-col items-center px-6 py-12 text-center", className)} {...props}>
+    <div className={cn("flex flex-col items-center px-6 py-12 text-center [overflow-wrap:anywhere]", className)} {...props}>
       {icon && (
         <div className="mb-4 flex size-12 items-center justify-center rounded-xl border border-bd bg-inset text-muted">
           {icon}
@@ -634,7 +644,7 @@ export function Callout({
     neutral: "text-muted",
   } as const;
   return (
-    <div className={cn("flex flex-wrap items-start gap-3 rounded-lg border px-4 py-3 text-[13px]", tones[tone], className)} {...props}>
+    <div className={cn("flex flex-wrap items-start gap-3 rounded-lg border px-4 py-3 text-[13px] [overflow-wrap:anywhere]", tones[tone], className)} {...props}>
       {/* Wide enough to read: on a phone the actions go below it. */}
       <div className="flex min-w-0 flex-1 basis-56 items-start gap-3">
         {icon && <span className={cn("mt-0.5 shrink-0", iconTone[tone])}>{icon}</span>}

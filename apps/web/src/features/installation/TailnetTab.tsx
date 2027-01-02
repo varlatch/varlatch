@@ -78,7 +78,7 @@ function Report({ report, now, deployment }: { report: TailnetListenerReport; no
   return (
     <>
       <SectionCard title="What is set" description="From varlatchd.conf on the server. Whether it works is below." data-testid="tailnet-configured">
-        <dl className="grid gap-x-8 gap-y-3 px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]">
+        <dl className="grid grid-cols-1 gap-x-8 gap-y-3 px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]">
           <dt className="text-muted">Tailnet</dt>
           <dd className="font-mono text-[13px]">{configured.tailnet}</dd>
           <dt className="text-muted">Control server</dt>
@@ -183,7 +183,7 @@ function NodeDetails({ node }: { node: ObservedNode | undefined }) {
     ["Node ID", node.nodeId ? <span className="font-mono text-[13px]">{node.nodeId}</span> : null],
   ];
   return (
-    <dl className="grid gap-x-8 gap-y-2 border-b border-bd px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]" data-testid="tailnet-node">
+    <dl className="grid grid-cols-1 gap-x-8 gap-y-2 border-b border-bd px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]" data-testid="tailnet-node">
       {rows
         .filter(([, value]) => value !== null)
         .map(([label, value]) => (

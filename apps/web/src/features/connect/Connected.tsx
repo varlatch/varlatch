@@ -59,7 +59,7 @@ export function Connected({
             Add {many === 1 ? "it" : "them"} now
           </Button>
         )}
-        <Button variant={kept ? "secondary" : "primary"} size="lg" data-testid="connect-back" onClick={() => goBack(address)}>
+        <Button long variant={kept ? "secondary" : "primary"} size="lg" data-testid="connect-back" onClick={() => goBack(address)}>
           Back to {host}
         </Button>
       </div>

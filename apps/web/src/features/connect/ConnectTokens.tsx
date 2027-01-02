@@ -204,7 +204,7 @@ export function ChooseForTokens({ request, access }: { request: ConnectRequest; 
         </p>
       )}
       <p className="mt-5 text-[13px] font-medium">Continue only if you just started this in {host} yourself.</p>
-      <div className="mt-4 flex gap-2">
+      <div className="mt-4 flex flex-wrap gap-2">
         <Button variant="primary" size="lg" className="flex-1" icon={<Fingerprint size={18} />} loading={busy} disabled={!ready || busy} data-testid="connect-approve" onClick={() => void connect()}>
           Continue with passkey
         </Button>

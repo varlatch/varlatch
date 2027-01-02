@@ -174,7 +174,7 @@ export function ExposureDialog({
                       <span className="font-mono text-xs text-muted" data-testid="version-id" title="Version">
                         {v.versionId}
                       </span>
-                      <span className="text-xs text-muted">in {envLabel(v.owningEnvironmentId)}</span>
+                      <span className="min-w-0 text-xs text-muted [overflow-wrap:anywhere]">in {envLabel(v.owningEnvironmentId)}</span>
                       <Badge tone={state.tone} data-testid="version-state">
                         {state.label}
                       </Badge>
@@ -321,7 +321,7 @@ export function ExposureButton({ org, person }: { org: string; person: MemberRef
         type="button"
         data-testid="audit-exposure"
         onClick={() => setOpen(true)}
-        className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-md border border-bd bg-raised px-3 text-sm text-fg hover:border-bd-strong hover:bg-hover"
+        className="inline-flex min-h-8 max-w-full cursor-pointer items-center gap-2 rounded-md border border-bd bg-raised px-3 py-1 text-left text-sm [overflow-wrap:anywhere] text-fg hover:border-bd-strong hover:bg-hover"
       >
         What {person.name} received
       </button>

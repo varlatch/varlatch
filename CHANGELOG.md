@@ -5,6 +5,14 @@ release may change the `/v1` API, the CLI, configuration, or the database
 schema, and its entry says what to do. Only the latest release receives
 fixes.
 
+## Unreleased
+
+### Fixed
+
+- **The result of an upgrade fits a phone's screen.** The snapshot's SHA-256 ran out of its
+  box and made the whole page scroll sideways. The same went for other long names, addresses,
+  IDs and buttons across the dashboard, which now take more lines.
+
 ## 0.76.4 (2027-01-01)
 
 The devices that get a message have clear names. Only the server needs the update. No

@@ -422,7 +422,7 @@ export function TargetCard({
         {mapping.renames > 0 && <span>· {mapping.renames} renamed</span>}
         {there > 0 && <span>· {there} there now</span>}
         {options.map((o) => (
-          <span key={o}>· {o}</span>
+          <span key={o} className="min-w-0 [overflow-wrap:anywhere]">· {o}</span>
         ))}
         <ChevronDown size={14} className={cn("ml-auto shrink-0 transition-transform", open && "rotate-180")} />
       </button>
