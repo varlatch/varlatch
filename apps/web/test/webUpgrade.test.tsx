@@ -110,7 +110,7 @@ describe("the result of an upgrade the launcher made", () => {
   const snapshot = { snapshotArchiveId: "arc_1", snapshotSha256: "ab12", snapshotPath: "snapshots/op_1/snapshot.vltbak" };
   const said = (over: Partial<UpgradeRequestState>) => outcomeText(state({ state: "done", ...over }), false, true)?.text;
   it("says where the snapshot is, in whole sentences", () => {
-    expect(said(snapshot)).toMatch(/ Snapshot archive: arc_1 — SHA-256 ab12 \(path snapshots\/op_1\/snapshot\.vltbak\)\.$/);
+    expect(said(snapshot)).toMatch(/ Snapshot archive: arc_1, SHA-256 ab12 \(path snapshots\/op_1\/snapshot\.vltbak\)\.$/);
     expect(said({ snapshotArchiveId: "arc_1" })).toMatch(/ Snapshot archive: arc_1\.$/);
     expect(said({ snapshotPath: snapshot.snapshotPath })).toMatch(/ Snapshot path: snapshots\/op_1\/snapshot\.vltbak\.$/);
   });

@@ -332,7 +332,7 @@ export function outcomeText(st: UpgradeRequestState, tooLate = false, isManaged 
       st.snapshotSha256 ? `SHA-256 ${st.snapshotSha256}` : "",
     ]
       .filter(Boolean)
-      .join(" — ");
+      .join(", ");
     const path = st.snapshotPath ? (snapshot ? ` (path ${st.snapshotPath})` : `Snapshot path: ${st.snapshotPath}`) : "";
     const snap = snapshot || path ? ` ${snapshot}${path}.` : "";
     const warn = st.warning ? ` Warning: ${st.warning}` : "";
