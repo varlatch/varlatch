@@ -39,7 +39,7 @@ export function MovePlanView({
           </span>
         )}
         {move.environmentName && (
-          <span className="inline-flex items-center gap-1.5">
+          <span className="inline-flex flex-wrap items-center gap-1.5">
             into a new environment <Mono className="text-fg">{move.environmentName}</Mono>
             {move.environmentTier && <TierChip tier={move.environmentTier as Tier} />}
           </span>

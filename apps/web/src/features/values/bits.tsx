@@ -114,14 +114,14 @@ export function SaveBar({
       <div
         role="region"
         aria-label="Unsaved changes"
-        className="pointer-events-auto flex animate-pop-in items-center gap-3 rounded-full border border-bd bg-raised py-1.5 pl-5 pr-1.5 shadow-pop"
+        className="pointer-events-auto flex max-w-full animate-pop-in items-center gap-3 rounded-full border border-bd bg-raised py-1.5 pl-5 pr-1.5 shadow-pop max-sm:gap-1.5 max-sm:rounded-3xl max-sm:pl-4"
       >
-        <span aria-hidden="true" className="size-2 rounded-full bg-warn" />
-        <span className="text-[13px] text-fg" data-testid="dirty-count">
+        <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-warn" />
+        <span className="min-w-0 text-[13px] text-fg" data-testid="dirty-count">
           {plural(count, "unsaved change")} in <span className="font-mono">{envs.join(", ")}</span>
         </span>
-        <span aria-hidden="true" className="h-5 w-px bg-bd" />
-        <Button variant="ghost" onClick={onDiscard} data-testid="discard-drafts">
+        <span aria-hidden="true" className="h-5 w-px bg-bd max-sm:hidden" />
+        <Button variant="ghost" className="max-sm:px-2" onClick={onDiscard} data-testid="discard-drafts">
           Discard
         </Button>
         <Button variant="primary" className="rounded-full pr-2" data-testid="review-save" onClick={onReview}>
