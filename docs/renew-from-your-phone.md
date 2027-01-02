@@ -491,10 +491,11 @@ varlatch session renew --remote --server https://vault.example.com --wait --json
 - `--json` prints one version-1 JSON object on stdout with `outcome`,
   `requestId`, `url`, `expiresAt`, `credentialExpiresAt`, `rule`, `retryAfter`,
   and `message`. Diagnostics stay on stderr.
-- **Early failures produce no JSON:** running inside an agent-safe run (exit
+- **Early failures have another shape:** running inside an agent-safe run (exit
   `78`), passing invalid flags (exit `64`), or having `VARLATCH_TOKEN` set
-  (exit `1`) exits with a plain-text message on stderr before any JSON is
-  written.
+  (exit `1`) prints the general
+  [error document](reference/scripting.md#when-a-command-fails), with an `error`
+  object and no `outcome`.
 
 ### Exit codes (`session renew --remote`)
 
@@ -504,7 +505,7 @@ varlatch session renew --remote --server https://vault.example.com --wait --json
 | `69` | The server cannot be reached (`unreachable`). The request is kept locally; run the command again to resume. |
 | `75` | `--wait` reached its 10-minute limit while the request is still waiting (`pending`), or another `varlatch` process is handling the request. Run again to keep waiting. |
 | `77` | The request was denied (`denied`). |
-| `78` | Refused because the command ran inside an agent-safe run (`varlatch run --agent-safe`). Nothing was read or sent; no JSON is written. |
+| `78` | Refused because the command ran inside an agent-safe run (`varlatch run --agent-safe`). Nothing was read or sent; `--json` prints the general error document. |
 | `79` | Refused by the server (`refused`, `capped`) or locally (`not-enrolled`, `enrollment-unconfirmed`, `chain-end-pending`, `not-signed-in`, or from **0.59.0** `refused` with the rule `disabled`); the machine must sign in again (`lapsed`, `chain-ended`, `sign-in-again`); or `replaced` (this machine already signed in again or signed out while the approval was in flight, so the old chain is being ended and another sign-in may be unnecessary). Check `rule` and `retryAfter` in `--json` output. |
 | `80` | The request expired before anyone answered it (`expired`). |
 | `81` | The request was cancelled (`cancelled`), either by `--cancel` or because remote renewal was turned off. |
