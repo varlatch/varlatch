@@ -36,6 +36,7 @@ through your context: the CLI keeps them out as long as you follow these rules.
 4. **Work in the environment the human named, else in the project's default**
    (`varlatch --assisted context --json`). Never switch environment or server
    to get around something missing, and never change the default server.
+   Outside a repository, pass `--server` with the server the human named.
 5. **Changing something that exists needs the human's approval for that named
    item, in that environment**: replacing, overriding an inherited value, or
    deleting a value, and making an item not secret (which applies to every
@@ -76,6 +77,10 @@ Only what the command prints through `run` is masked. To keep the output,
 redirect the run itself (`varlatch --assisted run -- <command> > out.txt`),
 never inside it. Never print, encode, or compare the environment.
 
+When `run` says that no values are stored in Varlatch, the command got only
+what it already had. Check what it needs before you call the run a success or a
+failure.
+
 Exit 78 means that the configuration cannot run as it is, and the error lists
 the remedies. You may leave an item out (`--omit <NAME>`) without asking only
 when the command's code or documentation shows that it does not use the item;
@@ -90,11 +95,12 @@ approve a link for them, and never wait in a loop. Continue after they say they
 did it.
 
 - **Session ran out** (exit 77, and the error offers `session renew --remote`):
-  run `varlatch --assisted session renew --remote --json`, give them the `url`,
-  and afterwards run your own command again. Do not sign in: that ends the
+  run the command in the error, `--server` included, with `--json`. Give them
+  the `url`, and afterwards run your own command again. Do not sign in: that ends the
   approval from their phone.
 - **Not signed in:** `varlatch --assisted login --server <url> --start` prints an
-  address and a code. After they approved, run the same with `--wait`.
+  address and a code. After they approved, run it with `--wait` in place
+  of `--start`.
 - **A change needs approval** (exit 75, with an address): afterwards run the
   command it printed, with `--approval <id>`.
 

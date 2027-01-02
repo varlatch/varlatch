@@ -120,6 +120,20 @@ func TestAssistedRenewalAdvice(t *testing.T) {
 	}
 }
 
+// A session that can no longer ask: the sign-in that returns at once, not the
+// one that waits for a browser here.
+func TestAssistedSignInAdvice(t *testing.T) {
+	for _, canAsk := range []string{"false", ""} {
+		srv := refusingServer(t, canAsk)
+		f := newRRFixture(t, srv.URL, remoterenewal.SignInBrowser)
+		f.enroll(t)
+		f.expire(t)
+		if _, _, errs := f.run(t, "--assisted", "whoami", "--server", srv.URL); strings.Count(errs, " login") != 1 || !strings.Contains(errs, "varlatch --assisted login --start --json --server "+srv.URL) {
+			t.Fatalf("canAsk %q: %q", canAsk, errs)
+		}
+	}
+}
+
 func TestErrorDocuments(t *testing.T) {
 	f := newRRFixture(t, "https://varlatch.example", remoterenewal.SignInBrowser)
 	// A usage error: the problem without the usage text.
@@ -133,6 +147,33 @@ func TestErrorDocuments(t *testing.T) {
 	if code != ExitDenied || doc.Error.Code != "NOT_AUTHENTICATED" || doc.Error.Next == nil || *doc.Error.Next.Run != "varlatch login --start --json --server https://other.example" {
 		t.Fatalf("exit %d, %q", code, out)
 	}
+	// A failure that is said on stderr before the command ends.
+	for _, c := range []struct {
+		args []string
+		code int
+	}{
+		{[]string{"login", "--server", "http://127.0.0.1:1", "--start", "--json"}, ExitUnavailable},
+		{[]string{"login", "--server", "http://example.com", "--start", "--json"}, ExitUsage},
+		{[]string{"login", "--server", "http://127.0.0.1:1", "--wait", "--json"}, ExitUsage},
+	} {
+		code, out, errs := f.run(t, c.args...)
+		if doc := errorOf(t, out); code != c.code || doc.Error.ExitCode != code || !strings.Contains(errs, strings.SplitN(doc.Error.Message, "\n", 2)[0]) {
+			t.Fatalf("%q: exit %d, %q, %q", c.args, code, out, errs)
+		}
+	}
+	// A server whose address holds a password: a place to fill in, never
+	// the command for another server.
+	_, out, _ = f.run(t, "org", "list", "--json", "--server", "http://u:hunter2pass@other.example")
+	if doc := errorOf(t, out); !strings.HasSuffix(*doc.Error.Next.Run, " --server <url>") || strings.Contains(out, "hunter2pass") {
+		t.Fatalf("%q", out)
+	}
+	// Inside an agent-safe run there is no sign-in to start.
+	f.env["VARLATCH_AGENT_RUN"] = "run_1"
+	_, out, _ = f.run(t, "org", "list", "--json", "--server", "https://other.example")
+	if doc := errorOf(t, out); doc.Error.Next != nil {
+		t.Fatalf("%q", out)
+	}
+	delete(f.env, "VARLATCH_AGENT_RUN")
 	// Without --json, and where --json means something else: nothing.
 	for _, args := range [][]string{{"whoami", "--nosuch"}, {"run", "--nosuch", "--", "x", "--json"}, {"request", "--json"}} {
 		if _, out, _ := f.run(t, args...); out != "" {

@@ -107,10 +107,18 @@ func (r *Run) sayWhatHelps(err error) {
 	r.next = r.signInStep(server)
 	answer := r.checkCanAsk(server)
 	if answer == nil {
+		if held != "" && r.Assisted.On {
+			r.saySignIn()
+			return
+		}
 		r.warnExpiryOnce(held)
 		return
 	}
 	at := atServer(server)
+	if !answer.CanAsk && r.Assisted.On {
+		r.saySignIn()
+		return
+	}
 	if !answer.CanAsk {
 		_ = r.warn("This computer can no longer ask for a new session. Sign in again:\n  varlatch login" + at)
 		return
@@ -122,6 +130,15 @@ func (r *Run) sayWhatHelps(err error) {
 		return
 	}
 	_ = r.warn("You don't have to sign in again. Run this, then approve on your phone:\n  varlatch session renew --remote --wait" + at)
+}
+
+// saySignIn tells a coding agent to start the sign-in of r.next, which does
+// not wait for a browser here.
+func (r *Run) saySignIn() {
+	if r.next != nil {
+		_ = r.warn("Coding agent: this session is over, and the person has to sign in again. Run this yourself; it returns at once with an address and a code:\n  " +
+			r.next.run + "\nGive them both, and stop until they say they approved.")
+	}
 }
 
 // sayResumed says on stderr what a resume pass changed.

@@ -122,7 +122,7 @@ the [error document](scripting.md#when-a-command-fails) instead).
 `--wait --timeout <s>` waits for 1 to 600 seconds. In
 [assisted mode](assisted-mode.md#when-a-session-runs-out), a new request returns
 at once with its link, `--wait` or not, and a later `--wait` takes at most 60
-seconds. For `session renew --remote`,
+seconds, unless you pass `--timeout`. For `session renew --remote`,
 the exit status tells the outcomes apart: `0` renewed (or, without `--wait`,
 the request was sent), `75` still waiting at the end of `--wait` (or another
 process is handling it), `77` denied, `78` refused inside an agent-safe run,

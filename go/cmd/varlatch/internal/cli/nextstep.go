@@ -54,17 +54,22 @@ func (r *Run) cliName() string {
 	return "varlatch"
 }
 
-// atServer is the --server option of a suggested command, "" for a server
-// whose address cannot be shown whole (it holds a password).
+// atServer is the --server option of a suggested command, with a place to
+// fill in for a server whose address cannot be shown whole (it holds a
+// password): a command without it would act on another server.
 func atServer(server string) string {
 	if shown := clientctx.DisplayServer(server); shown == server {
 		return " --server " + shellWord(shown)
 	}
-	return ""
+	return " --server <url>"
 }
 
-// signInStep starts a sign-in that returns at once.
+// signInStep starts a sign-in that returns at once, nil inside an
+// agent-safe run, which has none.
 func (r *Run) signInStep(server string) *nextStep {
+	if clientctx.AgentRunOf(r.Env) != "" {
+		return nil
+	}
 	return &nextStep{
 		who: agentDoes,
 		do:  "Start a sign-in. It returns at once with an address and a code: give both to the person, and stop until they say they approved.",

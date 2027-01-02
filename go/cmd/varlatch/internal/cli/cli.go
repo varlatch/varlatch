@@ -96,6 +96,9 @@ type Run struct {
 	next *nextStep
 	// printed is whether anything went to stdout.
 	printed bool
+	// warned is the last line warn wrote, for a command with --json: the
+	// failure of one that says it there and ends with ExitWith.
+	warned string
 }
 
 // Environ is every variable of the run's environment, when its Env can
@@ -295,6 +298,7 @@ func (r *Run) finish(err error) int {
 	if !e.silent {
 		fmt.Fprintln(r.Stderr, jsval.NodeText(RedactDiagnostic(e.message, r.inFlight...)+e.constant+e.usage))
 	}
+	failure := r.warned
 	r.sayEnvironments(cause)
 	r.sayWhatHelps(cause)
 	// A failure of scan is 1 (main.ts's fail()); a status scan sets itself
@@ -304,11 +308,13 @@ func (r *Run) finish(err error) int {
 	if r.everyFailureIsOne && !e.silent {
 		code = ExitFailure
 	}
-	if !e.silent {
-		message := e.message
-		if message == "" {
-			message = strings.TrimSpace(e.usage) // the usage alone says what is missing
-		}
+	message := e.message
+	if e.silent {
+		message = failure
+	} else if message == "" {
+		message = strings.TrimSpace(e.usage) // the usage alone says what is missing
+	}
+	if code != ExitOK && message != "" {
 		r.printError(cause, message, code)
 	}
 	return code
@@ -335,6 +341,9 @@ func RedactDiagnostic(text string, values ...string) string {
 // (RedactDiagnostic). Every line the CLI writes on stderr outside
 // Run.finish goes through it.
 func (r *Run) warn(text string) error {
+	if r.asksJSON() { // never for run, whose goroutines warn too
+		r.warned = text
+	}
 	_, err := fmt.Fprintln(r.Stderr, jsval.NodeText(RedactDiagnostic(text, r.inFlight...)))
 	return err
 }

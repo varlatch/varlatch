@@ -149,7 +149,7 @@ These keep the meanings they always had:
   agent-safe run; 75 when `--timeout` passed without a confirmation; 79 when
   refused (including `disabled` from 0.59.0); 80 when
   the enrollment expired; 81 when it was cancelled. It has no 77 denial status, and early failures (64, 78, or 1 when `VARLATCH_TOKEN`
-  is set) exit before any `--json` document is written.
+  is set) print the [error document](#when-a-command-fails) instead of their own.
 - `varlatch upgrade` and `varlatch self-update`: 69 when GitHub cannot be
   reached in 30 seconds or answers with a server error (5xx); 1 for any
   other failed release lookup, such as a release that does not exist.
