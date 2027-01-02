@@ -217,7 +217,11 @@ func (r *Run) startDeviceLogin(server string, ttl *float64, io deviceIO) error {
 	}
 	wait := io.cli + " login --server " + commandServer(server) + " --wait"
 	if io.json {
-		return r.printJSON(jsjson.Object{{Key: "version", Value: statusSchemaVersion}, {Key: "verificationUri", Value: verificationURI}, {Key: "userCode", Value: userCode}, {Key: "expiresAt", Value: expiresAt}})
+		return r.printJSON(jsjson.Object{{Key: "version", Value: statusSchemaVersion}, {Key: "verificationUri", Value: verificationURI}, {Key: "userCode", Value: userCode}, {Key: "expiresAt", Value: expiresAt},
+			{Key: "next", Value: (&nextStep{
+				who: humanDoes, do: "Give the person the address and the code. They sign in with their passkey, in a browser on any device. Stop until they say they approved it, then run the command here.",
+				url: shownValue(verificationURI.(string)), code: jsTemplate(userCode, true), expiresAt: expiresAt, run: wait + " --json",
+			}).document()}})
 	}
 	lines := []string{"Open this address in a browser, on any device, sign in with your passkey, and enter the code:"}
 	if io.assisted {

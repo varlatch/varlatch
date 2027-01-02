@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
@@ -15,16 +16,17 @@ import (
 // sessionUsage is `varlatch session`'s help, and its entries in the whole
 // usage (after logout's). Only the Go CLI has the group (ADR-0074).
 const sessionUsage = `Usage:
-  varlatch session renew --remote [--server <url>] [--wait] [--json]
+  varlatch session renew --remote [--server <url>] [--wait [--timeout <s>]] [--json]
                (asks another signed-in device to approve a renewed session for this machine, or resumes the
                 request already sent: approve it on the request page it prints. --wait waits for the answer, up
-                to 10 minutes from the request. Needs remote-renewal enable first)
+                to 10 minutes from the request, or --timeout seconds (exit 75 while it is pending). In assisted
+                mode a new request returns at once. Needs remote-renewal enable first)
   varlatch session renew --remote --cancel [--server <url>] [--json]
                (cancels the outstanding request: exits 81 once cancelled, 0 with outcome "none" when no request
                 is outstanding, 0 with outcome "approved" when the approval came first)
-  varlatch session remote-renewal enable [--server <url>] [--no-wait] [--json]
+  varlatch session remote-renewal enable [--server <url>] [--no-wait | --timeout <s>] [--json]
                (enrolls this machine's session for remote renewal: confirm it with a passkey on the page it
-                prints. Only for a session signed in at this machine in the browser or with a device code)
+                prints. Assisted mode does not wait: run it again after the person confirmed. Only for a session signed in at this machine in the browser or with a device code)
   varlatch session remote-renewal disable [--server <url>]
                                                        # no more remote renewal requests for this machine's session
   varlatch session cleanup [--json]
@@ -127,7 +129,7 @@ func (r *Run) sessionServer(command, flag string) (string, error) {
 // [--wait] [--cancel] [--json]` (Decision 5 and 9): the pending chain ends
 // first, then the outstanding request resumes, or a new one starts.
 func (r *Run) sessionRenew(args []string) error {
-	parsed, err := strictOptions("session renew", args, OptionSpec{Values: []string{"--server"}, Booleans: []string{"--remote", "--wait", "--cancel", "--json"}}, sessionUsage)
+	parsed, err := strictOptions("session renew", args, OptionSpec{Values: []string{"--server", "--timeout"}, Booleans: []string{"--remote", "--wait", "--cancel", "--json"}}, sessionUsage)
 	if err != nil {
 		return err
 	}
@@ -136,6 +138,13 @@ func (r *Run) sessionRenew(args []string) error {
 	}
 	if parsed.Has("--cancel") && parsed.Has("--wait") {
 		return UsageErrorWithUsage("varlatch session renew: --cancel does not wait; pass --cancel or --wait, not both", "\n"+sessionUsage)
+	}
+	timeout, err := waitTimeout("session renew", parsed)
+	if err != nil {
+		return err
+	}
+	if timeout > 0 && !parsed.Has("--wait") {
+		return UsageErrorWithUsage("varlatch session renew: --timeout is for --wait", "\n"+sessionUsage)
 	}
 	if r.Getenv("VARLATCH_TOKEN") != "" {
 		return Fail("varlatch session renew: VARLATCH_TOKEN is set: remote renewal renews the stored session only. Nothing was sent.", ExitFailure)
@@ -158,6 +167,7 @@ func (r *Run) sessionRenew(args []string) error {
 	}
 	ctx, cancel = context.WithTimeout(context.Background(), renewalContactTimeout)
 	var res remoterenewal.Result
+	started := false
 	switch outstanding, oerr := m.Outstanding(); {
 	case oerr != nil:
 		err = oerr
@@ -178,6 +188,7 @@ func (r *Run) sessionRenew(args []string) error {
 	case outstanding != nil:
 		res, err = m.Resume(ctx)
 	default:
+		started = true
 		res, err = m.Start(ctx)
 	}
 	cancel()
@@ -192,10 +203,16 @@ func (r *Run) sessionRenew(args []string) error {
 		return err
 	}
 	if parsed.Has("--wait") && res.Outcome == remoterenewal.OutcomePending || res.Outcome == remoterenewal.OutcomeUnreachable && parsed.Has("--wait") {
-		if !asJSON {
-			_ = r.warn(pendingText(server, res) + " Waiting for the answer…")
+		if r.Assisted.On && timeout == 0 {
+			// A coding agent shows what it read only once the command ends:
+			// the link comes back at once, and a later --wait is short.
+			timeout = assistedWait
+			if started && res.Outcome == remoterenewal.OutcomePending {
+				return r.renewResult(server, asJSON, res, true)
+			}
 		}
-		res, err = r.waitRenewal(m)
+		_ = r.warn(pendingText(server, res) + " Waiting for the answer…")
+		res, err = r.waitRenewal(m, timeout)
 		if err != nil {
 			return err
 		}
@@ -209,14 +226,35 @@ func (r *Run) sessionRenew(args []string) error {
 	return r.renewResult(server, asJSON, res, parsed.Has("--wait"))
 }
 
+// assistedWait is how long a coding agent's --wait waits for a request that
+// was already sent.
+const assistedWait = 60 * time.Second
+
+// waitTimeout is --timeout: 1 to 600 seconds, 0 when it is not given.
+func waitTimeout(command string, parsed *ParsedOptions) (time.Duration, error) {
+	given, ok := parsed.Value("--timeout")
+	if !ok {
+		return 0, nil
+	}
+	seconds, err := strconv.Atoi(given)
+	if err != nil || seconds < 1 || seconds > 600 {
+		return 0, UsageErrorWithUsage("varlatch "+command+": --timeout is a number of seconds, 1 to 600", "\n"+sessionUsage)
+	}
+	return time.Duration(seconds) * time.Second, nil
+}
+
 // waitRenewal polls until the request is answered or --wait's limit,
-// counted from the request's first send, passes.
-func (r *Run) waitRenewal(m *remoterenewal.Machine) (remoterenewal.Result, error) {
+// counted from the request's first send, passes, or timeout if that is given
+// and sooner.
+func (r *Run) waitRenewal(m *remoterenewal.Machine, timeout time.Duration) (remoterenewal.Result, error) {
 	deadline := time.Now().Add(renewWaitLimit)
 	if out, err := m.Outstanding(); err == nil && out != nil {
 		if first, err := time.Parse(time.RFC3339Nano, out.FirstSentAt); err == nil {
 			deadline = first.Add(renewWaitLimit)
 		}
+	}
+	if sooner := time.Now().Add(timeout); timeout > 0 && sooner.Before(deadline) {
+		deadline = sooner
 	}
 	wait := sessionPoll
 	var last remoterenewal.Result
@@ -317,14 +355,17 @@ func pendingText(server string, res remoterenewal.Result) string {
 // renewResult prints a renew's result and exits with its status.
 func (r *Run) renewResult(server string, asJSON bool, res remoterenewal.Result, waited bool) error {
 	shown := shownServer(server)
+	if res.Outcome == remoterenewal.OutcomePending {
+		r.next = &nextStep{who: humanDoes, do: renewApprovalText, url: renewalPageURL(server, res.RequestID), expiresAt: res.ExpiresAt}
+	}
 	switch res.Outcome {
 	case remoterenewal.OutcomeApproved:
 		return r.renewDone(server, asJSON, res, "Renewed session for "+shown+" stored"+untilText(res.CredentialExpiresAt)+".", ExitOK)
 	case remoterenewal.OutcomePending:
 		if waited {
-			return r.renewDone(server, asJSON, res, "The renewal request for "+shown+" is still waiting for approval; run the command again to keep waiting. "+pendingText(server, res), ExitTempfail)
+			return r.renewDone(server, asJSON, res, "The renewal request for "+shown+" is still waiting for approval; run the command again to keep waiting. "+pendingText(server, res)+r.agentNote(renewApprovalText), ExitTempfail)
 		}
-		return r.renewDone(server, asJSON, res, pendingText(server, res), ExitOK)
+		return r.renewDone(server, asJSON, res, pendingText(server, res)+r.agentNote(renewApprovalText), ExitOK)
 	case remoterenewal.OutcomeDenied:
 		return r.renewDone(server, asJSON, res, "The renewal request for "+shown+" was denied.", ExitDenied)
 	case remoterenewal.OutcomeExpired:
@@ -355,6 +396,14 @@ func (r *Run) renewResult(server string, asJSON bool, res remoterenewal.Result, 
 	return r.renewDone(server, asJSON, res, "The renewal request for "+shown+" failed ("+errText(res.Err)+"); the request is kept: run the command again.", ExitFailure)
 }
 
+// agentNote is a line for the coding agent, in assisted mode.
+func (r *Run) agentNote(text string) string {
+	if !r.Assisted.On {
+		return ""
+	}
+	return "\nCoding agent: " + text
+}
+
 // renewDone prints the result: with --json one document on stdout, else
 // the text (on stdout for success, on stderr otherwise).
 func (r *Run) renewDone(server string, asJSON bool, res remoterenewal.Result, text string, code int) error {
@@ -374,6 +423,7 @@ func (r *Run) renewDone(server string, asJSON bool, res remoterenewal.Result, te
 			{Key: "rule", Value: nullIfEmpty(res.Rule)},
 			{Key: "retryAfter", Value: nullIfEmpty(res.RetryAfter)},
 			{Key: "message", Value: text},
+			{Key: "next", Value: r.next.document()},
 		}
 		if err := r.printJSON(doc); err != nil {
 			return err
@@ -392,9 +442,16 @@ func (r *Run) renewDone(server string, asJSON bool, res remoterenewal.Result, te
 // remoteRenewalEnable is `varlatch session remote-renewal enable
 // [--server <url>] [--no-wait] [--json]` (Decision 1).
 func (r *Run) remoteRenewalEnable(args []string) error {
-	parsed, err := strictOptions("session remote-renewal enable", args, OptionSpec{Values: []string{"--server"}, Booleans: []string{"--no-wait", "--json"}}, sessionUsage)
+	parsed, err := strictOptions("session remote-renewal enable", args, OptionSpec{Values: []string{"--server", "--timeout"}, Booleans: []string{"--no-wait", "--json"}}, sessionUsage)
 	if err != nil {
 		return err
+	}
+	timeout, err := waitTimeout("session remote-renewal enable", parsed)
+	if err != nil {
+		return err
+	}
+	if timeout > 0 && parsed.Has("--no-wait") {
+		return UsageErrorWithUsage("varlatch session remote-renewal enable: pass --no-wait or --timeout, not both", "\n"+sessionUsage)
 	}
 	if r.Getenv("VARLATCH_TOKEN") != "" {
 		return Fail("varlatch session remote-renewal enable: VARLATCH_TOKEN is set: remote renewal enrolls the stored session only. Nothing was sent.", ExitFailure)
@@ -434,17 +491,26 @@ func (r *Run) remoteRenewalEnable(args []string) error {
 	if err != nil {
 		return err
 	}
-	if res.Status == remoterenewal.EnrollmentPending && !parsed.Has("--no-wait") {
-		if !asJSON {
-			_ = r.warn(confirmText(res) + " Waiting for the confirmation…")
-		}
-		res, err = r.waitEnrollment(m, res)
+	// A coding agent gets the link at once, and runs the command again.
+	waits := !parsed.Has("--no-wait") && (!r.Assisted.On || timeout > 0)
+	if res.Status == remoterenewal.EnrollmentPending && waits {
+		_ = r.warn(confirmText(res) + " Waiting for the confirmation…")
+		res, err = r.waitEnrollment(m, res, timeout)
 		if err != nil {
 			return err
 		}
 	}
-	return r.enrollResult(server, asJSON, res)
+	if res.Status == remoterenewal.EnrollmentPending {
+		r.next = &nextStep{
+			who: humanDoes, do: enrollConfirmText, url: res.ConfirmURL, expiresAt: res.ExpiresAt,
+			run: r.cliName() + " session remote-renewal enable --json" + atServer(server),
+		}
+	}
+	return r.enrollResult(server, asJSON, res, waits)
 }
+
+// enrollConfirmText is what an agent does with an enrollment's link.
+const enrollConfirmText = "Give the person this link, and stop until they say they confirmed it with their passkey. Then run the same command again."
 
 func confirmText(res remoterenewal.EnrollResult) string {
 	text := "Confirm remote renewal for this machine with a passkey: " + res.ConfirmURL
@@ -455,11 +521,14 @@ func confirmText(res remoterenewal.EnrollResult) string {
 }
 
 // waitEnrollment polls the staged enrollment until it is settled or
-// expires.
-func (r *Run) waitEnrollment(m *remoterenewal.Machine, res remoterenewal.EnrollResult) (remoterenewal.EnrollResult, error) {
+// expires, or for timeout if that is given and sooner.
+func (r *Run) waitEnrollment(m *remoterenewal.Machine, res remoterenewal.EnrollResult, timeout time.Duration) (remoterenewal.EnrollResult, error) {
 	deadline := time.Now().Add(renewWaitLimit)
 	if at, err := time.Parse(time.RFC3339Nano, res.ExpiresAt); err == nil {
 		deadline = at.Add(5 * time.Second)
+	}
+	if sooner := time.Now().Add(timeout); timeout > 0 && sooner.Before(deadline) {
+		deadline = sooner
 	}
 	wait := sessionPoll
 	last := res
@@ -488,13 +557,17 @@ func (r *Run) waitEnrollment(m *remoterenewal.Machine, res remoterenewal.EnrollR
 	}
 }
 
-func (r *Run) enrollResult(server string, asJSON bool, res remoterenewal.EnrollResult) error {
+func (r *Run) enrollResult(server string, asJSON bool, res remoterenewal.EnrollResult, waited bool) error {
 	shown := shownServer(server)
 	switch res.Status {
 	case remoterenewal.EnrollmentConfirmed:
 		return r.enrollDone(server, asJSON, res, "Remote renewal is on for this machine's session on "+shown+".", ExitOK)
 	case remoterenewal.EnrollmentPending:
-		return r.enrollDone(server, asJSON, res, confirmText(res), ExitOK)
+		code := ExitOK
+		if waited {
+			code = ExitTempfail
+		}
+		return r.enrollDone(server, asJSON, res, confirmText(res)+r.agentNote(enrollConfirmText), code)
 	case remoterenewal.EnrollmentCancelled:
 		return r.enrollDone(server, asJSON, res, "The enrollment on "+shown+" was cancelled; nothing is enrolled.", ExitRenewalCancelled)
 	case remoterenewal.EnrollmentExpired:
@@ -534,6 +607,7 @@ func (r *Run) enrollDone(server string, asJSON bool, res remoterenewal.EnrollRes
 			{Key: "expiresAt", Value: nullIfEmpty(res.ExpiresAt)},
 			{Key: "rule", Value: nullIfEmpty(res.Rule)},
 			{Key: "message", Value: text},
+			{Key: "next", Value: r.next.document()},
 		}
 		if err := r.printJSON(doc); err != nil {
 			return err

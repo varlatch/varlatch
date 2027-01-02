@@ -7,8 +7,21 @@ fixes.
 
 ## Unreleased
 
+### Added
+
+- **Errors that a coding agent or a script can read.** A command with `--json` that fails now prints
+  a JSON document with a `code` and, when there is a way on, `next`: who acts, what to do, the link
+  to open and the command to run. Sign-ins, renewals and approvals all use it. See
+  [Scripting the CLI](docs/reference/scripting.md#when-a-command-fails). **If a script takes any
+  output as success, have it check the exit status.**
+- **`--timeout <s>`** for `varlatch session renew --remote --wait` and
+  `varlatch session remote-renewal enable`.
+
 ### Changed
 
+- **Coding agents no longer wait ten minutes for your phone.** When your session runs out, they get
+  one clear instruction: ask for a renewal, give you the link, and stop. Before, they were told to
+  sign in and not to sign in at once, and the command that asks showed its link only after the wait.
 - **Setup only asks about backups you can use:** on this server, or in your own bucket. It no
   longer lists Varlatch Cloud, which isn't offered. To keep encrypted backups off your server,
   [send them to your own bucket](docs/operations/backup-b2.md).
@@ -17,6 +30,8 @@ fixes.
 
 ### Fixed
 
+- **`varlatch org list`, `org create` and `project create` pick up a renewal you approved.** They
+  kept saying you weren't signed in until you ran another command.
 - **The result of an upgrade fits a phone's screen.** The snapshot's SHA-256 ran out of its
   box and made the whole page scroll sideways. The same went for other long names, addresses,
   IDs and buttons across the dashboard, which now take more lines.

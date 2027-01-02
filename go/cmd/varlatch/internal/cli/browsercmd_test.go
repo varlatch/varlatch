@@ -19,6 +19,7 @@ import (
 
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/browsers"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/transcript"
 )
 
 // rootFS is the real filesystem under root, seen as a Linux one ("/bin"
@@ -171,7 +172,7 @@ func TestBrowserRefusedForAgents(t *testing.T) {
 	for name, m := range modes {
 		for _, c := range commands {
 			code, out, errs := f.runEnv(t, m.env, "https://vl.example.com/\n", append(slices.Clone(m.prefix), c...)...)
-			if code != ExitConfig || out != "" || !strings.Contains(errs, "Nothing was looked up or opened") {
+			if code != ExitConfig || transcript.WithoutErrorDocument(out, code) != "" || !strings.Contains(errs, "Nothing was looked up or opened") {
 				t.Errorf("%s %q: exit %d, stdout %q, stderr %q", name, c, code, out, errs)
 			}
 		}

@@ -90,6 +90,10 @@ type Run struct {
 	// (ADR-0074: the `varlatch run` parent renews them while its command
 	// runs).
 	stored []*storedBearer
+	// next is what gets a command that failed going again, nil for none.
+	next *nextStep
+	// printed is whether anything went to stdout.
+	printed bool
 }
 
 // Environ is every variable of the run's environment, when its Env can
@@ -258,7 +262,7 @@ func (r *Run) finish(err error) int {
 	if err == nil {
 		return ExitOK
 	}
-	defer r.sayWhatHelps(err) // after the error itself
+	cause := err
 	err = r.mapClientError(err)
 	// No home directory to find the configuration in: the command line (or
 	// the environment) must give one, as in main.ts's catch.
@@ -284,13 +288,18 @@ func (r *Run) finish(err error) int {
 	if !e.silent {
 		fmt.Fprintln(r.Stderr, jsval.NodeText(RedactDiagnostic(e.message, r.inFlight...)+e.constant+e.usage))
 	}
+	r.sayWhatHelps(cause)
 	// A failure of scan is 1 (main.ts's fail()); a status scan sets itself
 	// (process.exitCode: ExitWith, silent), such as --find-files' 2, is
 	// kept.
+	code := e.code
 	if r.everyFailureIsOne && !e.silent {
-		return ExitFailure
+		code = ExitFailure
 	}
-	return e.code
+	if !e.silent {
+		r.printError(cause, e.message, code)
+	}
+	return code
 }
 
 // RedactDiagnostic is the fail-safe every diagnostic goes through before it
@@ -596,6 +605,7 @@ func (r *Run) println(text string) error {
 // out is the one place the CLI writes stdout: through the fail-safe
 // (RedactOutput). TestEveryWriteGoesThroughTheFailSafe fails on any other.
 func (r *Run) out(text string) error {
+	r.printed = true
 	_, err := io.WriteString(r.Stdout, jsval.NodeText(RedactOutput(text, r.inFlight...)))
 	return err
 }
@@ -605,6 +615,7 @@ func (r *Run) out(text string) error {
 // `invite`'s enrollment link, a move's re-enrollment links, setup's first
 // administrator's and `values ask`'s. A value in flight is still redacted.
 func (r *Run) outShowing(text, shown string) error {
+	r.printed = true
 	_, err := io.WriteString(r.Stdout, jsval.NodeText(redactOutputShowing(text, shown, r.inFlight...)))
 	return err
 }
@@ -630,6 +641,7 @@ func redactJSON(doc any, values ...string) (redactedJSON, error) {
 // outJSON writes a redacted --json document and a newline, as it is: the
 // text redactor never touches it.
 func (r *Run) outJSON(doc redactedJSON) error {
+	r.printed = true
 	_, err := io.WriteString(r.Stdout, jsval.NodeText(doc.document)+"\n")
 	return err
 }

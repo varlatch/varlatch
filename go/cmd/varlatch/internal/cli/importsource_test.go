@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/transcript"
 )
 
 // import --delete-source removes only the regular file it read, named
@@ -51,7 +53,7 @@ func TestDeleteSourceRemovesOnlyTheFileRead(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, func(t *testing.T, repo string, code int, stdout, stderr string) {
-			if code != 1 || !strings.Contains(stderr, "is a symbolic link") || stdout != "" {
+			if code != 1 || !strings.Contains(stderr, "is a symbolic link") || transcript.WithoutErrorDocument(stdout, code) != "" {
 				t.Errorf("status %d, %q %q", code, stdout, stderr)
 			}
 			for _, f := range []string{".env", "real.env"} {

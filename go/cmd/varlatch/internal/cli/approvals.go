@@ -255,10 +255,12 @@ func (r *Run) stepUpHandler(polling func() *apiclient.Client) func(approval any)
 	return func(approval any) (bool, error) {
 		id := approvalIDOf(approval)
 		if r.Assisted.On {
-			lines, err := r.assistedStopLines(approval, rerunCommand(r.argv, id, true))
+			rerun := rerunCommand(r.argv, id, true)
+			lines, err := r.assistedStopLines(approval, rerun)
 			if err != nil {
 				return false, err
 			}
+			r.next = r.approvalStep(approval, rerun)
 			for _, line := range lines {
 				_ = r.warn(line)
 			}

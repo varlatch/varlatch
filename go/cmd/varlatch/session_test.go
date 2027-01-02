@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/transcript"
 )
 
 // sessionRun runs the CLI under test with a configuration directory of its
@@ -216,8 +218,8 @@ func TestSessionCommandsNeverShowUserinfo(t *testing.T) {
 				s.repo()
 			}
 			status, stdout, stderr := s.run("", c.args...)
-			// The whole output, exactly.
-			if status != c.status || stdout != c.stdout || stderr != c.stderr {
+			// The whole output, exactly, but for --json's error document.
+			if status != c.status || stdout != c.stdout && transcript.WithoutErrorDocument(stdout, status) != c.stdout || stderr != c.stderr {
 				t.Fatalf("status %d\nstdout %q\nstderr %q\nwant %d,\nstdout %q\nstderr %q", status, stdout, stderr, c.status, c.stdout, c.stderr)
 			}
 			if strings.Contains(stdout+stderr, "hunter2pass") || strings.Contains(stdout+stderr, "user:") {

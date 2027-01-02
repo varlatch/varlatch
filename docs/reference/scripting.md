@@ -44,10 +44,50 @@ human formats do not change either: scripts that parse them keep working.
 | `varlatch sync check --json` | `result` (`match`, `drift`, `incomplete`, `unchecked`), `platform`, `base`, `destination`, `environment`, `keySet`, `counts`, `keys` (name, destination, status, reason), `exitCode` (never a value); see [sync check](sync-check.md) |
 | `varlatch doctor --json` | the installation health report |
 | `varlatch self-update --check --json` | the available release |
-| `varlatch login --start --json` | `verificationUri`, `userCode`, `expiresAt` (never the sign-in's private device code) |
+| `varlatch login --start --json` | `verificationUri`, `userCode`, `expiresAt`, [`next`](#when-a-command-fails) (never the sign-in's private device code) |
 | `varlatch login --wait --json` | `state`: `signed-in` (with `credentialId`, `expiresAt`), `pending`, `denied`, `expired`, or `consumed` (with `credentialId`) |
 
 `varlatch audit export` always prints NDJSON.
+
+### When a command fails
+
+A command with `--json` that fails before it printed anything prints one
+document about the failure, and the same text on stderr as without
+`--json`:
+
+```json
+{
+  "version": 1,
+  "error": {
+    "code": "INVALID_CREDENTIAL",
+    "message": "Error INVALID_CREDENTIAL: Invalid credential",
+    "exitCode": 77,
+    "requestId": "req_0b41bbd1-3bac-47e8-8781-3e96e6c0635d",
+    "next": {
+      "who": "agent",
+      "do": "Ask for a renewed session. Do not sign in again. ...",
+      "url": null,
+      "code": null,
+      "expiresAt": null,
+      "run": "varlatch session renew --remote --json --server https://vault.example.com"
+    }
+  }
+}
+```
+
+- `code` is the server's, or `USAGE` (64), `SERVER_UNREACHABLE` (69),
+  `WAITING` (75), `NOT_AUTHENTICATED` (77), or `FAILED`. New codes may come:
+  treat one you do not know by its exit status.
+- `next` is what gets the command going again, or null when there is nothing
+  to suggest. `who` is who acts: `agent` is whoever ran the command, `human`
+  is the person, who opens `url` (and enters `code`) before `expiresAt`. `run`
+  is the command to run: at once when `who` is `agent`, after the person says
+  they are done when it is `human`.
+
+The same `next` is in the documents of `login --start --json`,
+`session renew --remote --json`, and `session remote-renewal enable --json`
+while they wait for a person. `varlatch run`, `varlatch request` and
+`varlatch mcp` never print the error document: their stdout is not theirs.
 
 ## Exit statuses
 
@@ -84,8 +124,8 @@ These keep the meanings they always had:
   collected; 69 when the server cannot be reached (the sign-in is kept). It
   never exits 0 before a credential is stored.
 - `varlatch session renew --remote`: 0 when renewed (or, without `--wait`,
-  when the request was sent); 75 when `--wait` ends with the request still
-  waiting (or another process is handling it); 77 when it was denied; 78 when
+  when the request was sent); 75 when `--wait`, or its `--timeout`, ends with the request still
+  waiting, in assisted mode as soon as a new request is sent (or another process is handling it); 77 when it was denied; 78 when
   run inside an agent-safe run; 79 when the server refused it, it was refused
   locally (from 0.59.0 including outcome `refused` with rule `disabled`), the machine must sign in again,
   or `replaced` (signed in again or out while approval was in flight); 80 when
@@ -96,15 +136,16 @@ These keep the meanings they always had:
   approval came first, or the server's final outcome if it already
   closed the request (such as 77 `denied` or 80 `expired`). Early
   failures (exit 78 in an agent-safe run, 64 usage error, or 1 when
-  `VARLATCH_TOKEN` is set) exit before any `--json` document is written. See
+  `VARLATCH_TOKEN` is set) have no `outcome`: with `--json` they print the
+  [error document](#when-a-command-fails). See
   [Renew from your phone](../renew-from-your-phone.md#scripting) and
   [Passkeys and sessions](passkeys-and-sessions.md#renewing-from-your-phone).
 - `varlatch session remote-renewal enable`: 0 when confirmed, already
   enrolled, or still pending confirmation (such as with `--no-wait`); 69 when
   the server cannot be reached (the enrollment is kept); 78 inside an
-  agent-safe run; 79 when refused (including `disabled` from 0.59.0); 80 when
-  the enrollment expired; 81 when it was cancelled. It has no 75 wait-timeout
-  or 77 denial status, and early failures (64, 78, or 1 when `VARLATCH_TOKEN`
+  agent-safe run; 75 when `--timeout` passed without a confirmation; 79 when
+  refused (including `disabled` from 0.59.0); 80 when
+  the enrollment expired; 81 when it was cancelled. It has no 77 denial status, and early failures (64, 78, or 1 when `VARLATCH_TOKEN`
   is set) exit before any `--json` document is written.
 - `varlatch upgrade` and `varlatch self-update`: 69 when GitHub cannot be
   reached in 30 seconds or answers with a server error (5xx); 1 for any

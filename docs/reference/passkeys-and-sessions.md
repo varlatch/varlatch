@@ -91,8 +91,8 @@ the confirmation and finalize the key (otherwise `session renew --remote`
 refuses with `enrollment-unconfirmed`). For `remote-renewal enable`, exit `0`
 means confirmed, already enrolled, or pending confirmation (with `--no-wait`);
 `69` unreachable; `78` refused inside an agent-safe run; `79` refused; `80`
-expired; `81` cancelled; `64` usage error; `1` other failure (there is no `75`
-wait-timeout or `77` denial).
+expired; `81` cancelled; `75` not confirmed within `--timeout <s>`; `64` usage
+error; `1` other failure (there is no `77` denial).
 
 The machine keeps its own key for this in `remote-renewal/` next to
 `credentials.json`, readable by you only
@@ -117,8 +117,12 @@ the renewed session the next time any command contacts the server, so you
 do not have to wait for the command: `varlatch run` also checks every
 minute while its command runs. `--json` prints one document with the
 `outcome` (early failures before a command runs, such as exit `78` inside an
-agent-safe run, exit `64` usage errors, or `VARLATCH_TOKEN` being set, exit
-with plain text on stderr and write no JSON). For `session renew --remote`,
+agent-safe run, exit `64` usage errors, or `VARLATCH_TOKEN` being set, print
+the [error document](scripting.md#when-a-command-fails) instead).
+`--wait --timeout <s>` waits for 1 to 600 seconds. In
+[assisted mode](assisted-mode.md#when-a-session-runs-out), a new request returns
+at once with its link, `--wait` or not, and a later `--wait` takes at most 60
+seconds. For `session renew --remote`,
 the exit status tells the outcomes apart: `0` renewed (or, without `--wait`,
 the request was sent), `75` still waiting at the end of `--wait` (or another
 process is handling it), `77` denied, `78` refused inside an agent-safe run,
