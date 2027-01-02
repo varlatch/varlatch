@@ -348,9 +348,9 @@ function CapabilitiesSection({ org }: { org: string }) {
                 data-capability={c.id}
                 className={cn("flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-bd px-5 py-3 last:border-b-0", !live && "opacity-55")}
               >
-                <span className="flex min-w-48 items-center gap-2.5">
+                <span className="flex min-w-48 max-w-full items-center gap-2.5">
                   <Sparkles size={16} className={live ? "text-info" : "text-muted"} />
-                  <span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
                     <span className={cn("font-medium", revoked && "line-through")}>{nameOf(c.agentIdentityId)}</span>
                     <span className="block text-xs text-muted">
                       via {nameOf(c.brokerIdentityId)} · run <span className="font-mono">{c.runId ?? "none"}</span>
@@ -359,7 +359,7 @@ function CapabilitiesSection({ org }: { org: string }) {
                 </span>
                 <span className="flex flex-wrap gap-1.5">
                   {c.items.map((i) => (
-                    <Badge key={i} className="font-mono">
+                    <Badge key={i} long className="font-mono">
                       {i}
                     </Badge>
                   ))}

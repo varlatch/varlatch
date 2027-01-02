@@ -6,7 +6,7 @@ import type { Grant, MemberReview } from "@varlatch/protocol";
 import type { OrgRole } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { dropLostOrganizations } from "../../lib/membership";
-import { Badge, Button, Callout, Checkbox, Field, Segmented } from "../../components/ui";
+import { Badge, Button, Callout, Checkbox, Field, Segmented, cn } from "../../components/ui";
 import { Dialog } from "../../components/Dialog";
 import { useSessionToast, useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
@@ -139,8 +139,8 @@ export function ReviewList({ review, names }: { review: MemberReview; names: Nam
           <ul className="mt-1 space-y-1">
             {s.items.map((item) => (
               <li key={item.key} data-review-item={item.key} className="flex flex-wrap items-center gap-2 text-[13px]">
-                <span className={item.muted ? "text-muted" : undefined}>{item.label}</span>
-                {item.detail && <span className="text-xs text-muted">{item.detail}</span>}
+                <span className={cn("min-w-0 [overflow-wrap:anywhere]", item.muted && "text-muted")}>{item.label}</span>
+                {item.detail && <span className="min-w-0 text-xs text-muted [overflow-wrap:anywhere]">{item.detail}</span>}
                 {item.state && (
                   <Badge tone={item.muted ? "mono" : item.state === "valid" || item.state === "active" ? "warn" : "mono"} className="font-mono">
                     {item.state}
@@ -233,6 +233,7 @@ export function RemoveMemberDialog({
             Cancel
           </Button>
           <Button
+            long
             variant="danger"
             data-testid="confirm-remove-member"
             loading={remove.isPending}

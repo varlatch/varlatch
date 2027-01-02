@@ -123,7 +123,7 @@ export function ItemPanelBody({
         <p className="-mt-2 text-[13px] text-muted">Not in the contract. Values outside the contract are treated as secrets.</p>
       ) : null}
 
-      <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-[13px]">
+      <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[13px]">
         {contractKnown && (
           <>
             <dt className="text-muted">Type</dt>

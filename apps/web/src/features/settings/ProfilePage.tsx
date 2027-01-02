@@ -186,7 +186,7 @@ export function ProfilePage() {
 
 function FormRow({ label, hint, children }: { label: string; hint?: string | undefined; children: React.ReactNode }) {
   return (
-    <div className="grid items-center gap-x-6 gap-y-2 px-5 py-4 sm:grid-cols-[160px_1fr]">
+    <div className="grid grid-cols-1 items-center gap-x-6 gap-y-2 px-5 py-4 sm:grid-cols-[160px_1fr]">
       <div>
         <p className="text-[13px] font-medium">{label}</p>
         {hint && <p className="text-xs text-muted">{hint}</p>}

@@ -136,9 +136,9 @@ export function WatcherReport({ watcher: st }: { watcher: InstallationWatcher })
         </div>
       </SectionCard>
       {st.enabled && (
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <SectionCard title="What this server sent" data-testid="watcher-host">
-            <dl className="grid gap-x-8 gap-y-3 px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]">
+            <dl className="grid grid-cols-1 gap-x-8 gap-y-3 px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]">
               <dt className="text-muted">Watcher service</dt>
               <dd className="font-mono text-[13px]">{st.endpoint}</dd>
               <dt className="text-muted">Ready</dt>
@@ -160,7 +160,7 @@ export function WatcherReport({ watcher: st }: { watcher: InstallationWatcher })
             </dl>
           </SectionCard>
           <SectionCard title="What the watcher answered" description="The last answer that was accepted." data-testid="watcher-service">
-            <dl className="grid gap-x-8 gap-y-3 px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]">
+            <dl className="grid grid-cols-1 gap-x-8 gap-y-3 px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]">
               <dt className="text-muted">Monitoring</dt>
               <dd data-testid="watcher-service-said">{serviceSaid(st)}</dd>
               {st.warning && (

@@ -613,7 +613,7 @@ export function EditorPage() {
         </Callout>
       )}
 
-      <div className={cn("grid items-start gap-5", wide && selectedRow && "grid-cols-[minmax(0,1fr)_440px]")}>
+      <div className={cn("grid items-start gap-5", wide && selectedRow ? "grid-cols-[minmax(0,1fr)_440px]" : "grid-cols-1")}>
         <div className="min-w-0 overflow-hidden rounded-xl border border-bd bg-raised">
           <div
             ref={listRef}

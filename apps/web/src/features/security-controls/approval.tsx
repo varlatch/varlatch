@@ -236,7 +236,7 @@ function requesterText(approval: Approval): string {
 function ChangeRow({ change }: { change: ApprovalChange }) {
   return (
     <li
-      className={cn("grid gap-x-3 sm:grid-cols-[9rem_minmax(0,1fr)]", change.loosens && "text-warn")}
+      className={cn("grid grid-cols-1 gap-x-3 sm:grid-cols-[9rem_minmax(0,1fr)]", change.loosens && "text-warn")}
       data-testid="approval-change"
       data-loosens={change.loosens ? "true" : "false"}
     >

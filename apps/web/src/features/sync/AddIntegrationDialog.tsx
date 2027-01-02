@@ -441,7 +441,7 @@ export function AddIntegrationDialog({
                             setPlatform(a);
                           }}
                           className={cn(
-                            "flex cursor-pointer items-center gap-2.5 rounded-lg border bg-raised px-3 py-2.5 text-left text-sm font-medium transition-colors",
+                            "flex cursor-pointer items-center gap-2.5 rounded-lg border bg-raised px-3 py-2.5 text-left text-sm font-medium transition-colors max-sm:flex-col max-sm:gap-1.5 max-sm:px-1 max-sm:text-xs",
                             platform === a ? "border-accent ring-2 ring-accent/20" : "border-bd hover:border-bd-strong",
                           )}
                         >
@@ -451,7 +451,7 @@ export function AddIntegrationDialog({
                       ))}
                     </div>
                     {platform && meta && (
-                      <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <Field label={meta.identityLabel} hint={`Fixed once created: another ${meta.identityNoun} is another connection.`}>
                           <Input
                             data-testid="base-identity"
@@ -499,7 +499,7 @@ export function AddIntegrationDialog({
               <>
                 <StepTitle title={`Where in ${meta.shortLabel}?`} hint={effectivePlatform === "coolify" ? "Pick the app that needs the values." : meta.description} />
                 {effectivePlatform === "github-actions" && (
-                  <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <Field label="Repository" error={repoError} hint={owner ? `In ${owner}.` : undefined}>
                       <Input
                         data-testid="dest-repo"
@@ -603,7 +603,7 @@ export function AddIntegrationDialog({
                 )}
                 {effectivePlatform === "coolify" && coolifyKind === "application" && (
                   <Fold title="Build options" open={Boolean(expandsError || exposureError.runtime || exposureError.build)} startOpen={Boolean(buildTime || expandsText || runtimeOnlyText || buildOnlyText)} data-testid="dest-options">
-                  <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <Field
                       label="Build time"
                       hint="Values baked into a build (VITE_*, NEXT_PUBLIC_*) need it. Build-time values end up in image layers."
@@ -786,7 +786,7 @@ export function AddIntegrationDialog({
                   <div className="rounded-xl border border-bd bg-inset/40 px-3 py-2">
                     <ul className="divide-y divide-bd">
                       {shown.map((i) => (
-                        <li key={i.name} className="flex items-center gap-2.5 py-1.5">
+                        <li key={i.name} className="flex flex-wrap items-center gap-x-2.5 py-1.5">
                           <span className="flex w-4 justify-center">
                             {i.sensitive && <Lock size={13} className="text-tier-production" aria-label="secret" />}
                           </span>
@@ -864,7 +864,7 @@ function StepTitle({ title, hint }: { title: string; hint?: string }) {
 }
 
 function Chip({ children, title }: { children: React.ReactNode; title?: string | undefined }) {
-  return <span title={title} className="whitespace-nowrap rounded-md border border-bd bg-inset px-1.5 py-0.5 font-mono text-[13px] text-fg">{children}</span>;
+  return <span title={title} className="rounded-md border border-bd bg-inset box-decoration-clone px-1.5 py-0.5 font-mono text-[13px] text-fg">{children}</span>;
 }
 
 function ChoiceCard({

@@ -186,7 +186,7 @@ export function ConnectionsPage() {
       )}
 
       {connections.isLoading ? (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {[0, 1, 2].map((i) => (
             <Skeleton key={i} className="h-64 rounded-xl" />
           ))}
@@ -236,7 +236,7 @@ export function ConnectionsPage() {
           />
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {list.map((c) => (
             <ConnectionCard
               key={c.id}
@@ -654,7 +654,7 @@ export function NewConnectionDialog({
           })}
         </div>
         {platform === "github-actions" && (
-          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="How Varlatch signs in to GitHub">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="How Varlatch signs in to GitHub">
             {[
               { token: false, id: "connection-via-app", title: "With a GitHub App", hint: "Nothing to renew, and it is not tied to one person. An owner of the GitHub account sets it up once." },
               { token: true, id: "connection-via-token", title: "With an access token", hint: "Quick to try. It stops when the token expires." },

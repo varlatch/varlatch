@@ -162,7 +162,7 @@ export function MoveFields({
           onRetry={() => runListing()}
         />
       )}
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label="New environment" htmlFor={id("environment")} helpId={id("environment-help")} error={nameError} hint="The move creates this root environment and fills it.">
           <Input
             id={id("environment")}

@@ -187,7 +187,7 @@ export function MoveReview({
 
       {groups.some((g) => g.names.length > 0) && (
         <Fold title="How Coolify uses them" data-testid="move-review-forms">
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {groups
             .filter((g) => g.names.length > 0)
             .map((g) => (
@@ -199,7 +199,7 @@ export function MoveReview({
                 <ul className="mt-1.5 flex flex-wrap gap-1.5">
                   {g.names.map((n) => (
                     <li key={n}>
-                      <Badge className="font-mono">{n}</Badge>
+                      <Badge long className="font-mono">{n}</Badge>
                     </li>
                   ))}
                 </ul>

@@ -134,8 +134,8 @@ export function NewEnvironmentDialog({
         >
           <div className="flex items-center">
             {derived && parent && (
-              <span className="flex h-8 items-center rounded-l-md border border-r-0 border-bd bg-hover px-2.5 font-mono text-[13px] text-muted">
-                {parent.name}/
+              <span className="flex h-8 shrink-0 max-sm:max-w-[60%] items-center rounded-l-md border border-r-0 border-bd bg-hover px-2.5 font-mono text-[13px] text-muted" title={`${parent.name}/`}>
+                <span className="truncate">{parent.name}</span>/
               </span>
             )}
             <Input

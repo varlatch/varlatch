@@ -119,9 +119,27 @@
     font-family: var(--font-sans);
     font-size: 14px;
     line-height: 1.5;
+    /* A hash, id, path or URL wider than a phone breaks instead of widening
+       the page. Not "anywhere": that would also squeeze table columns. */
+    overflow-wrap: break-word;
     font-feature-settings: "cv11", "ss01", "ss03";
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+  /* Names, ids and hashes may also shrink below their longest word, so the
+     row or grid they are in fits. In a table, which scrolls, they stay whole. */
+  :where(.font-mono, dd) {
+    overflow-wrap: anywhere;
+  }
+  :where(table, table .font-mono) {
+    overflow-wrap: break-word;
+  }
+  /* A browser never makes one narrower than its longest word otherwise. */
+  fieldset {
+    min-width: 0;
+  }
+  button {
+    max-width: 100%;
   }
   a {
     color: inherit;

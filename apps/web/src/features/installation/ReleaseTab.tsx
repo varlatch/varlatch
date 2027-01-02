@@ -165,7 +165,7 @@ export function ReleaseReport({
             </div>
           )}
         </div>
-        <dl className="grid gap-x-8 gap-y-3 px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]">
+        <dl className="grid grid-cols-1 gap-x-8 gap-y-3 px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]">
           <dt className="text-muted">Running</dt>
           <dd className="font-mono text-[13px]" data-testid="release-running">{release.running}</dd>
           <dt className="text-muted">Latest release</dt>

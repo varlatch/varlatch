@@ -12,7 +12,7 @@ import type { AddLink } from "./addLink";
 
 function BackToApp({ host, primary, onClick }: { host: string; primary: boolean; onClick: () => void }) {
   return (
-    <Button variant={primary ? "primary" : "secondary"} icon={<ArrowLeft size={14} />} data-testid="back-to-app" onClick={onClick}>
+    <Button long variant={primary ? "primary" : "secondary"} icon={<ArrowLeft size={14} />} data-testid="back-to-app" onClick={onClick}>
       Back to {host}
     </Button>
   );

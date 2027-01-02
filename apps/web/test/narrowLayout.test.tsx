@@ -5,7 +5,7 @@ import { act } from "react";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { table } from "../src/components/ui";
+import { Callout, table } from "../src/components/ui";
 import { SentenceText } from "../src/features/audit/parts";
 
 vi.hoisted(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true));
@@ -33,6 +33,19 @@ describe("a table that scrolls sideways", () => {
   });
 });
 
+describe("a grid that is one column on a phone", () => {
+  it("says so: a column nobody named is as wide as its longest word", () => {
+    const files = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith(".tsx") ? [join(dir, e.name)] : []));
+    for (const file of files(join(__dirname, "../src")))
+      for (const [, classes] of readFileSync(file, "utf8").matchAll(/"([^"\n]*)"/g)) {
+        const words = classes!.split(" ");
+        if (!words.includes("grid") || !words.some((w) => /^(sm|md|lg|xl|2xl):grid-cols-/.test(w))) continue;
+        expect(words.some((w) => w.startsWith("grid-cols-")), `${file}: ${classes}`).toBe(true);
+      }
+  });
+});
+
 describe("the Audit page's fields", () => {
   it("may shrink to the width there is: no smallest width of their own", () => {
     const src = join(__dirname, "../src/features/audit");
@@ -52,5 +65,15 @@ describe("an event's sentence", () => {
     const place = spans.find((s) => s.children.includes("api / development"))!;
     expect(place.props.className.split(" ")).toContain("@3xl:whitespace-nowrap");
     expect(place.props.className.split(" ")).not.toContain("whitespace-nowrap");
+  });
+});
+
+describe("a callout", () => {
+  it("breaks a long word, such as the SHA-256 of an upgrade's snapshot", async () => {
+    let root!: ReturnType<typeof create>;
+    await act(async () => {
+      root = create(<Callout tone="success">{"a".repeat(64)}</Callout>);
+    });
+    expect(root.root.findAllByType("div")[0]!.props.className.split(" ")).toContain("[overflow-wrap:anywhere]");
   });
 });

@@ -87,7 +87,7 @@ export function OutboundReport({ outbound }: { outbound: InstallationOutbound })
             <ul className="flex flex-wrap gap-1.5" data-testid="outbound-allow-entries">
               {outbound.allow.map((entry) => (
                 <li key={entry}>
-                  <Badge className="font-mono">{entry}</Badge>
+                  <Badge long className="font-mono">{entry}</Badge>
                 </li>
               ))}
             </ul>

@@ -421,7 +421,7 @@ function ControlRow({
   const action = mode === control.mode ? "Save" : mode === "enforce" ? "Turn on" : mode === "report" ? "Only count" : "Turn off";
   return (
     <div className="border-b border-bd px-5 py-4 last:border-b-0" data-testid={`security-control-${control.control}`} data-mode={control.mode}>
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex items-start justify-between gap-4 max-sm:flex-wrap max-sm:gap-y-3">
         <div className="min-w-0">
           <p className="text-[14px] font-medium">{text.label}</p>
           <p className="mt-0.5 text-[13px] text-muted">{text.line}</p>
@@ -433,7 +433,7 @@ function ControlRow({
           )}
         </div>
         {admin ? (
-          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+          <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
             {lifetime && control.mode !== "off" && !editing && (
               <Button size="sm" variant="secondary" onClick={() => setChanging(true)} data-testid="security-control-days">
                 Change days

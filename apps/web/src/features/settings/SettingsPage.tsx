@@ -69,7 +69,7 @@ export function SettingsPage() {
   return (
     <>
       <PageHeader breadcrumbs={[{ label: orgName, to: `/o/${org}/projects` }, { label: "Settings" }]} title="Settings" />
-      <div className="grid gap-8 lg:grid-cols-[200px_1fr]">
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-[200px_1fr]">
         <nav className="hidden lg:block" aria-label="Settings sections">
           <ul className="sticky top-6 space-y-0.5">
             {sections.map(({ id, label, icon: Icon }) => (
@@ -107,7 +107,7 @@ export function SettingsPage() {
 
 function Row({ label, hint, children }: { label: string; hint?: string | undefined; children: React.ReactNode }) {
   return (
-    <div className="grid items-center gap-x-6 gap-y-1.5 border-b border-bd px-5 py-3.5 last:border-b-0 sm:grid-cols-[180px_1fr]">
+    <div className="grid grid-cols-1 items-center gap-x-6 gap-y-1.5 border-b border-bd px-5 py-3.5 last:border-b-0 sm:grid-cols-[180px_1fr]">
       <div>
         <p className="text-[13px] font-medium">{label}</p>
         {hint && <p className="text-xs text-muted">{hint}</p>}
@@ -236,7 +236,7 @@ function ServerCard({ backups, showReplica }: { backups: InstallationBackups | u
           <p className="mb-3 text-[13px] text-muted">API {meta.data ? `v${meta.data.apiMajor}` : "…"}, with these capabilities:</p>
           <div className="flex flex-wrap gap-1.5">
             {caps.map((c) => (
-              <Badge key={c} className="font-mono">
+              <Badge key={c} long className="font-mono">
                 {c}
               </Badge>
             ))}

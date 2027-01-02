@@ -138,7 +138,7 @@ export function Dialog({
         </div>
         {children && <div className="px-6 pb-2 pt-4">{children}</div>}
         {footer && (
-          <div data-dialog-footer className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-bd px-6 py-4 max-sm:px-5 max-sm:[&>button]:h-11">
+          <div data-dialog-footer className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-bd px-6 py-4 max-sm:px-5 max-sm:[&>button]:min-h-11">
             {footer}
           </div>
         )}
@@ -303,6 +303,7 @@ function ConfirmDialog({ options, onDone }: { options: ConfirmOptions; onDone: (
             {options.cancelLabel ?? "Cancel"}
           </Button>
           <Button
+            long
             variant={danger ? "danger-solid" : "primary"}
             disabled={!ready}
             onClick={() => onDone(true)}

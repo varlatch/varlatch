@@ -98,7 +98,7 @@ function ReplicaFacts({ data }: { data: InstallationReplication }) {
     ["Last self-check", checkAt ? `${check} · ${checkAt}` : check],
   ];
   return (
-    <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
       {facts.map(([label, fact]) => (
         <div key={label}>
           <dt className="text-xs text-muted">{label}</dt>

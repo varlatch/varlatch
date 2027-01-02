@@ -39,7 +39,7 @@ export function MovePlanView({
           </span>
         )}
         {move.environmentName && (
-          <span className="inline-flex items-center gap-1.5">
+          <span className="inline-flex flex-wrap items-center gap-1.5">
             into a new environment <Mono className="text-fg">{move.environmentName}</Mono>
             {move.environmentTier && <TierChip tier={move.environmentTier as Tier} />}
           </span>
@@ -114,7 +114,7 @@ export function MovePlanView({
                     .filter((r) => r.name)
                     .map((r, i) => (
                       <li key={`${r.name}-${i}`} title={r.observed ? `Coolify gave ${OBSERVED_LABEL[r.observed]}` : undefined}>
-                        <Badge className="font-mono">{r.name}</Badge>
+                        <Badge long className="font-mono">{r.name}</Badge>
                       </li>
                     ))}
                 </ul>

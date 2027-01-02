@@ -221,7 +221,7 @@ function Choose({ request }: { request: ConnectRequest }) {
         </p>
       )}
       <p className="mt-5 text-[13px] font-medium">Continue only if you just started this in {host} yourself.</p>
-      <div className="mt-4 flex gap-2">
+      <div className="mt-4 flex flex-wrap gap-2">
         <Button
           variant="primary"
           size="lg"

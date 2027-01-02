@@ -126,7 +126,7 @@ export function ContractPage() {
         );
       }
       return (
-        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
           <ContractTable items={items} />
           <div className="space-y-4">{side}</div>
         </div>
@@ -146,7 +146,7 @@ export function ContractPage() {
           newest={newest}
           onPublished={refresh}
         />
-        {side && <div className="grid items-start gap-4 lg:grid-cols-2">{side}</div>}
+        {side && <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">{side}</div>}
       </div>
     );
   }
@@ -165,7 +165,7 @@ export function ContractPage() {
           />
         </div>
       ) : (
-        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
           <ContractTable items={items} />
           <div className="space-y-4">{side}</div>
         </div>

@@ -485,7 +485,7 @@ function EntryForm({
         {view.requestedBy?.kind === "human" ? "asks" : "(an application of this organization) asks"} for {several ? `these ${links.length} values` : "this value"}.{" "}
         {several ? "They go to Varlatch and not through whoever asked, and they cannot be read back here." : "It goes to Varlatch and not through whoever asked, and it cannot be read back here."}
       </p>
-      <dl className="grid grid-cols-[104px_1fr] gap-x-3 gap-y-1.5 text-[13px]" data-testid="entry-place">
+      <dl className="grid grid-cols-[104px_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[13px]" data-testid="entry-place">
         <dt className="text-muted">Organization</dt>
         <dd className="min-w-0 break-words">{view.organization}</dd>
         <dt className="text-muted">Project</dt>

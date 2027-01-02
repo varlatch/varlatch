@@ -263,7 +263,7 @@ export function RotateDialog({
               Varlatch could not check which integrations push this item. Running consumers pick up the new value on their next start.
             </p>
           ) : targets.length > 0 ? (
-            <p>
+            <p className="min-w-0 [overflow-wrap:anywhere]">
               <span className="text-fg">{listNames(targets)}</span> {targets.length === 1 ? "receives" : "receive"} the
               new value on {targets.length === 1 ? "its" : "their"} next sync.
             </p>
