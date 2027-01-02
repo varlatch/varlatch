@@ -12,9 +12,6 @@ import { useCapability } from "../projects/hooks";
 
 export const installationWatcherKey = ["installation-watcher"] as const;
 
-/** Where to hear when Varlatch Cloud opens. */
-const CLOUD_URL = "https://varlatch.com/cloud";
-
 /** The one command that pairs this host, run by root on it. */
 export const PAIR_COMMAND = "sudo varlatch admin watcher pair";
 
@@ -182,13 +179,7 @@ export function WatcherReport({ watcher: st }: { watcher: InstallationWatcher })
             st.enabled ? (
               "Get a Watcher Pairing Code in the watcher service's portal, then run this as root on the host. The credential it writes stays on the host."
             ) : (
-              <>
-                Offline monitoring is part of Varlatch Cloud. Varlatch Cloud, our hosted off-site backup, is coming soon.{" "}
-                <a className="link" href={CLOUD_URL} target="_blank" rel="noreferrer" data-testid="watcher-cloud-link">
-                  Hear when it opens
-                </a>
-                . Once it is open, get a Watcher Pairing Code there, then run this as root on the host. The credential it writes stays on the host.
-              </>
+              "There is no watcher service to sign up for. If you have a Watcher Pairing Code from one, run this as root on the host. The credential it writes stays on the host."
             )
           }
           data-testid="watcher-pair"

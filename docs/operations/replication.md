@@ -1,6 +1,6 @@
 # Replication
 
-> Varlatch Cloud, our hosted off-site backup, is coming soon. [Hear when it opens](https://varlatch.com/cloud).
+> There is no hosted service to sign up for. To keep backups off your server, use [your own bucket](backup-b2.md). This page is for a server that is already connected to one.
 
 Replication sends changes to the hosted service as your server makes them.
 If you lose the server, you can recover what happened since the last full

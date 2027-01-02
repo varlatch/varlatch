@@ -788,13 +788,13 @@ func TestCloudRefusalWords(t *testing.T) {
 	}
 }
 
-// While Varlatch Cloud is not open, the default service that cannot be
+// While there is no Varlatch Cloud, the default service that cannot be
 // reached, or answers with something other than the service, is said to be
-// coming soon instead of the network's words. Another service keeps them.
-func TestCloudConnectComingSoon(t *testing.T) {
+// not offered instead of in the network's words. Another service keeps them.
+func TestCloudConnectNotOffered(t *testing.T) {
 	c := newConnecting(t, false)
-	old := comingSoonEndpoint
-	t.Cleanup(func() { comingSoonEndpoint = old })
+	old := notOfferedEndpoint
+	t.Cleanup(func() { notOfferedEndpoint = old })
 	serve := c.cloud.srv.Config.Handler
 	answer := func(w http.ResponseWriter, r *http.Request) { serve.ServeHTTP(w, r) }
 	c.cloud.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -807,7 +807,7 @@ func TestCloudConnectComingSoon(t *testing.T) {
 	placeholder := func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		w.WriteHeader(http.StatusNotFound)
-		_, _ = io.WriteString(w, "<html>coming soon</html>")
+		_, _ = io.WriteString(w, "<html>a page</html>")
 	}
 	lost := func(w http.ResponseWriter, _ *http.Request) {
 		conn, _, _ := w.(http.Hijacker).Hijack()
@@ -816,42 +816,42 @@ func TestCloudConnectComingSoon(t *testing.T) {
 	code := connectCode(t)
 	for name, h := range map[string]http.HandlerFunc{"a placeholder page": placeholder, "no answer": lost} {
 		answer = h
-		comingSoonEndpoint = c.cloud.srv.URL
+		notOfferedEndpoint = c.cloud.srv.URL
 		status, out, errOut := c.connect(code)
-		if status != ExitFailure || !strings.Contains(errOut, cloudComingSoon) || strings.Contains(errOut, "HTTP 404") || strings.Contains(errOut, "request (redemption) failed") {
+		if status != ExitFailure || !strings.Contains(errOut, cloudNotOffered) || strings.Contains(errOut, "HTTP 404") || strings.Contains(errOut, "request (redemption) failed") {
 			t.Fatalf("%s: %d %q %q", name, status, out, errOut)
 		}
 		if name == "no answer" && !strings.Contains(errOut, "(Details: ") {
 			t.Fatalf("%s: the closed reason is missing: %q", name, errOut)
 		}
 		// Another service's failure keeps its own words.
-		comingSoonEndpoint = old
-		if status, _, errOut := c.connect(code); status != ExitFailure || strings.Contains(errOut, cloudComingSoon) || !strings.Contains(errOut, "failed") {
+		notOfferedEndpoint = old
+		if status, _, errOut := c.connect(code); status != ExitFailure || strings.Contains(errOut, cloudNotOffered) || !strings.Contains(errOut, "failed") {
 			t.Fatalf("%s, another service: %d %q", name, status, errOut)
 		}
 	}
 	if _, watches := c.sent(); watches != 0 {
 		t.Fatal("monitoring was paired without backups")
 	}
-	// A refusal from the service is not "coming soon".
-	comingSoonEndpoint = c.cloud.srv.URL
+	// A refusal from the service is not "not offered".
+	notOfferedEndpoint = c.cloud.srv.URL
 	answer = func(w http.ResponseWriter, r *http.Request) { serve.ServeHTTP(w, r) }
 	c.cloud.mu.Lock()
 	c.cloud.refuse = "server_limit"
 	c.cloud.mu.Unlock()
-	if status, _, errOut := c.connect(code); status != ExitFailure || strings.Contains(errOut, cloudComingSoon) || !strings.Contains(errOut, "all the servers in your plan are in use") {
+	if status, _, errOut := c.connect(code); status != ExitFailure || strings.Contains(errOut, cloudNotOffered) || !strings.Contains(errOut, "all the servers in your plan are in use") {
 		t.Fatalf("refused: %d %q", status, errOut)
 	}
 	c.cloud.mu.Lock()
 	c.cloud.refuse = ""
 	c.cloud.mu.Unlock()
 	// And when it works, nothing changes.
-	if status, out, errOut := c.connect(code); status != ExitOK || strings.Contains(out+errOut, cloudComingSoon) {
+	if status, out, errOut := c.connect(code); status != ExitOK || strings.Contains(out+errOut, cloudNotOffered) {
 		t.Fatalf("connected: %d %q %q", status, out, errOut)
 	}
 }
 
-func TestCloudComingSoonFailures(t *testing.T) {
+func TestCloudNotOfferedFailures(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
 		want bool
@@ -867,11 +867,11 @@ func TestCloudComingSoonFailures(t *testing.T) {
 		{&hosted.Failure{Kind: hosted.KindError, Route: hosted.RouteRedeem, Code: hosted.PairingInvalid, Status: 400}, false},
 		{errors.New("varlatchd is not running"), false},
 	} {
-		if got := cloudNotOpen(tc.err, comingSoonEndpoint); got != tc.want {
+		if got := cloudUnavailable(tc.err, notOfferedEndpoint); got != tc.want {
 			t.Errorf("%v: %v", tc.err, got)
 		}
-		if cloudNotOpen(tc.err, "https://other.example") {
-			t.Errorf("%v: coming soon for another service", tc.err)
+		if cloudUnavailable(tc.err, "https://other.example") {
+			t.Errorf("%v: not offered for another service", tc.err)
 		}
 	}
 }

@@ -289,8 +289,8 @@ func runCloudConnect(cfg *config.Config, configPath string, rest []string, stdou
 		}
 		if err != nil {
 			undoRefused(dir, pairing, before, err)
-			if cloudNotOpen(err, o.endpoint) {
-				return fail(errors.New(cloudNotOpenMessage(err)))
+			if cloudUnavailable(err, o.endpoint) {
+				return fail(errors.New(cloudUnavailableMessage(err)))
 			}
 			return fail(fmt.Errorf("backups are not connected: %s\nReplication and offline monitoring need backups, so they were not tried.", why(err)))
 		}
@@ -628,21 +628,21 @@ func cloudBackup(cfg *config.Config, configPath, name string) (state string, ok 
 	return "failed: " + why, false
 }
 
-// cloudComingSoon is what connect says while Varlatch Cloud is not open.
-const cloudComingSoon = "Varlatch Cloud, our hosted off-site backup, isn't open yet. See https://varlatch.com/cloud to hear when it opens."
+// cloudNotOffered is what connect says while there is no Varlatch Cloud.
+const cloudNotOffered = "Varlatch Cloud is not offered, so nothing was connected. To keep backups off this server, send them to your own bucket (https://docs.varlatch.com/operations/backup-b2/)."
 
-// comingSoonEndpoint is the service that is not open yet (a variable for
+// notOfferedEndpoint is the service that is not offered (a variable for
 // tests).
-var comingSoonEndpoint = backup.DefaultHostedEndpoint
+var notOfferedEndpoint = backup.DefaultHostedEndpoint
 
-// cloudNotOpen (remove when Cloud opens) is whether a failed pairing with the service at endpoint
-// means Varlatch Cloud is not open: it is the default service, and it could
+// cloudUnavailable is whether a failed pairing with the service at endpoint
+// means there is no Varlatch Cloud: it is the default service, and it could
 // not be reached or answered as something other than the service (a page,
 // a redirect, another protocol). A refusal in the service's own words is
 // not, and another service keeps its own error.
-func cloudNotOpen(err error, endpoint string) bool {
+func cloudUnavailable(err error, endpoint string) bool {
 	var h *hosted.Failure
-	if endpoint != comingSoonEndpoint || !errors.As(err, &h) {
+	if endpoint != notOfferedEndpoint || !errors.As(err, &h) {
 		return false
 	}
 	switch h.Kind {
@@ -654,14 +654,13 @@ func cloudNotOpen(err error, endpoint string) bool {
 	return false
 }
 
-// cloudNotOpenMessage is cloudComingSoon with the closed reason the service
-// could not be reached for, so a server whose own network is down gets a
-// hint. Remove it, with cloudNotOpen, in the release that opens Cloud.
-func cloudNotOpenMessage(err error) string {
-	msg := cloudComingSoon + " Nothing was connected."
+// cloudUnavailableMessage is cloudNotOffered with the closed reason the service
+// could not be reached for.
+func cloudUnavailableMessage(err error) string {
+	msg := cloudNotOffered
 	var h *hosted.Failure
 	if errors.As(err, &h) && h.Reason != "" {
-		msg += " (Details: " + h.Reason + ". If this server's network is down, fix that first.)"
+		msg += " (Details: " + h.Reason + ".)"
 	}
 	return msg
 }
