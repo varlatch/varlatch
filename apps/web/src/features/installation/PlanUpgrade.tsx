@@ -182,7 +182,7 @@ export function PlanProgress({ plan, state, running, managed }: { plan: UpgradeP
               ) : (
                 <Circle size={15} aria-hidden="true" />
               )}
-              <span className="font-mono">{step.version}</span>
+              <span className="shrink-0 font-mono">{step.version}</span>
               {current && !underway && isOver(state.state) && <span className="text-muted">{managed ? "Checking and downloading" : "Checking"}</span>}
               <span className="sr-only">{done ? "(done)" : failed ? "(not done)" : ""}</span>
             </li>

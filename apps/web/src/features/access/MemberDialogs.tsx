@@ -233,6 +233,7 @@ export function RemoveMemberDialog({
             Cancel
           </Button>
           <Button
+            long
             variant="danger"
             data-testid="confirm-remove-member"
             loading={remove.isPending}

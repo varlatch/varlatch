@@ -252,7 +252,7 @@ function FreezeDialog({ org, orgName, pending, onClose, onFreeze }: { org: strin
           <Button variant="secondary" disabled={pending} onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="danger-solid" disabled={!ready} loading={pending} onClick={submit} data-testid="freeze-org">
+          <Button long variant="danger-solid" disabled={!ready} loading={pending} onClick={submit} data-testid="freeze-org">
             Freeze {orgName}
           </Button>
         </>

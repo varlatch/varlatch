@@ -81,6 +81,7 @@ export function ReviewDialog({
             Back to editing
           </Button>
           <Button
+            long
             variant="primary"
             data-testid="commit-changes"
             disabled={!ready}

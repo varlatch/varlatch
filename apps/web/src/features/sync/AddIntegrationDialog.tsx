@@ -786,7 +786,7 @@ export function AddIntegrationDialog({
                   <div className="rounded-xl border border-bd bg-inset/40 px-3 py-2">
                     <ul className="divide-y divide-bd">
                       {shown.map((i) => (
-                        <li key={i.name} className="flex items-center gap-2.5 py-1.5">
+                        <li key={i.name} className="flex flex-wrap items-center gap-x-2.5 py-1.5">
                           <span className="flex w-4 justify-center">
                             {i.sensitive && <Lock size={13} className="text-tier-production" aria-label="secret" />}
                           </span>
