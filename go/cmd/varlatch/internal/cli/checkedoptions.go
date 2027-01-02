@@ -85,15 +85,17 @@ func (r *Run) checkOptions() error {
 	if r.Command == "invite" && mentionsGroups(r.Args) {
 		return nil // inviteCommand parses it strictly itself
 	}
-	if r.Command == "audit" && hasArg(r.Args, "--deleted-org") {
+	if r.Command == "audit" && len(r.Args) > 0 && r.Args[0] == "export" && hasArg(r.Args, "--deleted-org") {
 		return nil // auditExportEvents parses it strictly itself
 	}
 	name := r.Command
 	spec, ok := checkedOptions[name]
+	first := 0 // where the command's own arguments begin
 	if !ok && len(r.Args) > 0 {
 		name += " " + r.Args[0]
 		spec, ok = checkedOptions[name]
 		spec.Positionals++ // the subcommand
+		first = 1
 	}
 	if !ok {
 		return nil
@@ -108,6 +110,11 @@ func (r *Run) checkOptions() error {
 		return err
 	}
 	ordered := slices.Clone(parsed.Positionals)
+	if spec.Positionals > first && len(ordered) == first && len(r.Args) > first {
+		// The first argument is always required; the command would take an
+		// option for it. With nothing after its name it says so itself.
+		return UsageErrorWithUsage("varlatch "+name+": what it acts on is missing; an option is not a name", "\n"+help)
+	}
 	for _, option := range parsed.ValueOrder {
 		ordered = append(ordered, option, parsed.Values[option])
 	}

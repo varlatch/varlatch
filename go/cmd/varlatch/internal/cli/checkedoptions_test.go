@@ -104,6 +104,42 @@ func TestCheckedArgumentsComeFirst(t *testing.T) {
 	}
 }
 
+// An option is never read as the name a command line leaves out: `invite
+// --role admin` invited somebody called "--role". Every command of the table
+// that takes an argument says its usage and sends nothing.
+func TestAMissingNameIsNeverAnOption(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+	lines := [][]string{{"invite", "--role", "admin"}, {"audit", "list", "--deleted-org", "org_x"}}
+	for name, spec := range checkedOptions {
+		if spec.Positionals == 0 {
+			continue
+		}
+		for _, option := range spec.Values {
+			lines = append(lines, append(strings.Fields(name), option, srv.URL))
+		}
+		for _, option := range spec.Booleans {
+			lines = append(lines, append(strings.Fields(name), option))
+		}
+	}
+	for _, line := range lines {
+		code, out, errs := checkedRun(t, srv.URL, line...)
+		if code != ExitUsage || !strings.Contains(errs, "sage") {
+			t.Errorf("%q: exit %d, %q, %q", line, code, out, errs)
+		}
+		if slices.Contains(line, "--json") != strings.Contains(out, `"USAGE"`) {
+			t.Errorf("%q: %q on stdout", line, out)
+		}
+	}
+	if n := requests.Load(); n != 0 {
+		t.Errorf("%d requests were sent", n)
+	}
+}
+
 // Each "command sub" in the table is a command line that exists.
 func TestCheckedOptionsNameCommands(t *testing.T) {
 	for name := range checkedOptions {
