@@ -5,6 +5,7 @@ package mcp
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -109,7 +110,11 @@ func toolsFor(allowWrites bool) []tool {
 					if err != nil {
 						return nil, err
 					}
-					return s.client(ctx).ValidateEnvironment(ctx, names[0], names[1], names[2])
+					report, err := s.client(ctx).ValidateEnvironment(ctx, names[0], names[1], names[2])
+					if err != nil {
+						return nil, err
+					}
+					return withoutContract(report), nil
 				})
 			}},
 		{name: "varlatch_get_active_contract", title: "Get active contract", description: "Get the active configuration-contract revision for a project.",
@@ -631,4 +636,16 @@ func (s *Server) deleteValue(ctx context.Context, args jsjson.Object) jsjson.Obj
 		return errorResult(err)
 	}
 	return ok(jsjson.Object{{Key: "deleted", Value: item}, {Key: "environment", Value: environment}})
+}
+
+// withoutContract is the validation report, except when the server says the
+// project has no active contract (a null contractRevisionId): nothing was
+// checked then, and its "valid" would tell an agent the environment is ready.
+func withoutContract(report any) any {
+	r, ok := report.(jsjson.Object)
+	if id, given := r.Get("contractRevisionId"); !ok || !given || id != nil {
+		return report
+	}
+	return slices.Clone(r).Set("valid", false).Set("complete", false).Set("result", "no-contract").
+		Set("message", "This project has no active contract, so nothing was checked. Push one and activate it first.")
 }

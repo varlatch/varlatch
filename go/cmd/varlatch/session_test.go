@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/transcript"
 )
 
 // sessionRun runs the CLI under test with a configuration directory of its
@@ -216,8 +218,8 @@ func TestSessionCommandsNeverShowUserinfo(t *testing.T) {
 				s.repo()
 			}
 			status, stdout, stderr := s.run("", c.args...)
-			// The whole output, exactly.
-			if status != c.status || stdout != c.stdout || stderr != c.stderr {
+			// The whole output, exactly, but for --json's error document.
+			if status != c.status || stdout != c.stdout && transcript.WithoutErrorDocument(stdout, status) != c.stdout || stderr != c.stderr {
 				t.Fatalf("status %d\nstdout %q\nstderr %q\nwant %d,\nstdout %q\nstderr %q", status, stdout, stderr, c.status, c.stdout, c.stderr)
 			}
 			if strings.Contains(stdout+stderr, "hunter2pass") || strings.Contains(stdout+stderr, "user:") {
@@ -241,15 +243,15 @@ func TestUsageErrorsNeverEchoACredential(t *testing.T) {
 		args []string
 		want string // the first line of stderr
 	}{
-		{[]string{"login", "--server", "https://a.example", "--token=vlt_cli_secretCANARY"}, "varlatch login: unknown option --token=[redacted]"},
-		{[]string{"login", "--server", "https://a.example", "--token=plainCANARY"}, "varlatch login: unknown option --token=[redacted]"},
-		{[]string{"login", "--server", "https://a.example", "--oidc", "--org", "acme", "--oidc-token=eyJCANARY"}, "varlatch login: unknown option --oidc-token=[redacted]"},
+		{[]string{"login", "--server", "https://a.example", "--token=vlt_cli_secretCANARY"}, "varlatch login: unknown option --token=[redacted] (write --token <value>, without \"=\")"},
+		{[]string{"login", "--server", "https://a.example", "--token=plainCANARY"}, "varlatch login: unknown option --token=[redacted] (write --token <value>, without \"=\")"},
+		{[]string{"login", "--server", "https://a.example", "--oidc", "--org", "acme", "--oidc-token=eyJCANARY"}, "varlatch login: unknown option --oidc-token=[redacted] (write --oidc-token <value>, without \"=\")"},
 		{[]string{"login", "--server", "https://a.example", "--token-stdin", "vlt_cli_secretCANARY"}, "varlatch login: unexpected argument [redacted]"},
 		{[]string{"whoami", "vlt_cli_secretCANARY"}, "varlatch whoami: unexpected argument [redacted]"},
 		{[]string{"vlt_cli_secretCANARY"}, "varlatch: unknown command [redacted]"},
 		{[]string{"run-vlt_cli_secretCANARY"}, "varlatch: unknown command run-[redacted]"},
 		{[]string{"agents", "install", "--agent", "vlt_cli_secretCANARY"}, ""},
-		{[]string{"agents", "install", "--agent=vlt_cli_secretCANARY"}, "varlatch agents install: unknown option --agent=[redacted]"},
+		{[]string{"agents", "install", "--agent=vlt_cli_secretCANARY"}, "varlatch agents install: unknown option --agent=[redacted] (write --agent <value>, without \"=\")"},
 	} {
 		s := newSessionRun(t)
 		status, stdout, stderr := s.run("", c.args...)

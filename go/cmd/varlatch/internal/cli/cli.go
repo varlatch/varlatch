@@ -90,6 +90,15 @@ type Run struct {
 	// (ADR-0074: the `varlatch run` parent renews them while its command
 	// runs).
 	stored []*storedBearer
+	// used is the repository context the command resolved, nil for none.
+	used *clientctx.Context
+	// next is what gets a command that failed going again, nil for none.
+	next *nextStep
+	// printed is whether anything went to stdout.
+	printed bool
+	// warned is the last line warn wrote, for a command with --json: the
+	// failure of one that says it there and ends with ExitWith.
+	warned string
 }
 
 // Environ is every variable of the run's environment, when its Env can
@@ -182,7 +191,7 @@ func Main(args []string, env Env, streams IO) int {
 	run.Approval = approval
 	run.argv = resumed
 	if len(resumed) > 0 {
-		run.Command, run.Args = resumed[0], resumed[1:]
+		run.Command, run.Args = resumed[0], withEnvironmentAlias(resumed[0], resumed[1:])
 	}
 	run.everyFailureIsOne = run.Command == "scan"
 	return run.finish(run.dispatch(len(resumed) > 0))
@@ -203,12 +212,18 @@ func (r *Run) dispatch(hasCommand bool) error {
 				// Its own --help tells its converter's from the rest.
 				help, ok = migrateUsage, true
 			}
+			if topic == "--all" || topic == "all" {
+				help, ok = Usage, true
+			}
 			if !ok {
-				return UsageErrorWithUsage("varlatch: no help for "+shownArgument(topic)+": not a command", "\n\n"+Usage)
+				return unknownWord(topic, "varlatch: no help for ", "not a command")
 			}
 			return r.println(help)
 		}
-		return r.println(Usage)
+		if len(r.Args) > 0 && r.Args[0] == "--all" {
+			return r.println(Usage)
+		}
+		return r.println(Overview)
 	}
 	if hasCommand {
 		own := r.Args
@@ -228,19 +243,18 @@ func (r *Run) dispatch(hasCommand bool) error {
 		}
 	}
 	if !hasCommand {
-		// No command prints the usage (0).
-		return r.println(Usage)
+		// No command prints the overview (0).
+		return r.println(Overview)
 	}
 	c := lookup(r.Command)
 	if run, ok := goOnlyCommands[r.Command]; c == nil && ok {
 		return run(r)
 	}
 	if c == nil {
-		shown := shownArgument(r.Command)
-		if clientctx.HasAtSign(shown) {
-			return UsageErrorWithUsage("varlatch: "+shown+": unknown command", "\n\n"+Usage) // the explanation follows the URL
-		}
-		return UsageErrorWithUsage("varlatch: unknown command "+shown, "\n\n"+Usage)
+		return unknownWord(r.Command, "varlatch: unknown command ", "unknown command")
+	}
+	if err := r.checkOptions(); err != nil {
+		return err
 	}
 	if c.run == nil {
 		if c.partial != nil {
@@ -258,7 +272,7 @@ func (r *Run) finish(err error) int {
 	if err == nil {
 		return ExitOK
 	}
-	defer r.sayWhatHelps(err) // after the error itself
+	cause := err
 	err = r.mapClientError(err)
 	// No home directory to find the configuration in: the command line (or
 	// the environment) must give one, as in main.ts's catch.
@@ -284,13 +298,26 @@ func (r *Run) finish(err error) int {
 	if !e.silent {
 		fmt.Fprintln(r.Stderr, jsval.NodeText(RedactDiagnostic(e.message, r.inFlight...)+e.constant+e.usage))
 	}
+	failure := r.warned
+	r.sayEnvironments(cause)
+	r.sayWhatHelps(cause)
 	// A failure of scan is 1 (main.ts's fail()); a status scan sets itself
 	// (process.exitCode: ExitWith, silent), such as --find-files' 2, is
 	// kept.
+	code := e.code
 	if r.everyFailureIsOne && !e.silent {
-		return ExitFailure
+		code = ExitFailure
 	}
-	return e.code
+	message := e.message
+	if e.silent {
+		message = failure
+	} else if message == "" {
+		message = strings.TrimSpace(e.usage) // the usage alone says what is missing
+	}
+	if code != ExitOK && message != "" {
+		r.printError(cause, message, code)
+	}
+	return code
 }
 
 // RedactDiagnostic is the fail-safe every diagnostic goes through before it
@@ -314,6 +341,9 @@ func RedactDiagnostic(text string, values ...string) string {
 // (RedactDiagnostic). Every line the CLI writes on stderr outside
 // Run.finish goes through it.
 func (r *Run) warn(text string) error {
+	if r.asksJSON() { // never for run, whose goroutines warn too
+		r.warned = text
+	}
 	_, err := fmt.Fprintln(r.Stderr, jsval.NodeText(RedactDiagnostic(text, r.inFlight...)))
 	return err
 }
@@ -596,6 +626,7 @@ func (r *Run) println(text string) error {
 // out is the one place the CLI writes stdout: through the fail-safe
 // (RedactOutput). TestEveryWriteGoesThroughTheFailSafe fails on any other.
 func (r *Run) out(text string) error {
+	r.printed = true
 	_, err := io.WriteString(r.Stdout, jsval.NodeText(RedactOutput(text, r.inFlight...)))
 	return err
 }
@@ -605,6 +636,7 @@ func (r *Run) out(text string) error {
 // `invite`'s enrollment link, a move's re-enrollment links, setup's first
 // administrator's and `values ask`'s. A value in flight is still redacted.
 func (r *Run) outShowing(text, shown string) error {
+	r.printed = true
 	_, err := io.WriteString(r.Stdout, jsval.NodeText(redactOutputShowing(text, shown, r.inFlight...)))
 	return err
 }
@@ -630,6 +662,7 @@ func redactJSON(doc any, values ...string) (redactedJSON, error) {
 // outJSON writes a redacted --json document and a newline, as it is: the
 // text redactor never touches it.
 func (r *Run) outJSON(doc redactedJSON) error {
+	r.printed = true
 	_, err := io.WriteString(r.Stdout, jsval.NodeText(doc.document)+"\n")
 	return err
 }

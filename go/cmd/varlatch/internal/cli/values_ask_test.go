@@ -85,7 +85,7 @@ func TestValuesAskRefuses(t *testing.T) {
 		"too long":                {[]string{"values", "ask", "A_KEY", "--ttl", "3601"}, nil, "60 to 3600", 0},
 		"no number":               {[]string{"values", "ask", "A_KEY", "--ttl", "1e2"}, nil, "60 to 3600", 0},
 		"a value":                 {[]string{"values", "ask", "A_KEY", "made-up-value"}, nil, "", 0},
-		"an unknown option":       {[]string{"values", "ask", "A_KEY", "--env", "production"}, nil, "unknown option at argument 2", 0},
+		"an unknown option":       {[]string{"values", "ask", "A_KEY", "--evn", "production"}, nil, "unknown option at argument 2", 0},
 		"anyone, in assisted":     {[]string{"--assisted", "values", "ask", "A_KEY", "--anyone"}, nil, "No link was made", 0},
 		"an older server":         {[]string{"values", "ask", "A_KEY"}, func(s *askServer) { s.capabilities = `"values.totp"` }, "has no entry links", 0},
 		"another token":           {[]string{"values", "ask", "A_KEY"}, func(s *askServer) { s.answer = strings.ReplaceAll(s.answer, "vlt_entry_", "vlt_cli_") }, "no link is printed", 1},

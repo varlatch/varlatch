@@ -1,0 +1,40 @@
+varlatch: self-host-first secrets and configuration
+
+Usage: varlatch <command> [options]
+
+Start here
+  varlatch login --server <url>                sign in with a passkey
+  varlatch init                                connect this repository to a project
+  varlatch import <file>                       store a .env file's values, without printing them
+  varlatch run [-e <env>] -- <command>         start a command with its configuration and Secrets
+
+Every day
+  varlatch status                              the sign-in and project in use here
+  varlatch validate [-e <env>]                 does the environment have what the Contract needs?
+  varlatch values list|set|rotate|delete       an environment's values; list never prints a Secret
+  varlatch contract show|push|activate         which items the project needs, and their types
+  varlatch env list|use                        the project's environments, and the one used here
+  varlatch types, scan, sync                   typed config, a search for leaked Secrets, a push to a platform
+
+Coding agents
+  varlatch agents guide                        the instructions for a coding agent; agents install writes them
+  varlatch --assisted <command>                a coding agent drives the CLI (on by itself where one is detected)
+  varlatch mcp                                 a Model Context Protocol server
+  varlatch run --agent-safe                    a command that never holds the Secrets; varlatch request sends its calls
+
+Sign-in
+  varlatch whoami, context, server, logout     who and where you are, and the end of it
+  varlatch session                             renew this sign-in, also from a phone
+  varlatch browser                             the browser Varlatch opens
+
+Organization
+  varlatch org, project, env-create, env-delete
+  varlatch member, invite, identity, credential
+  varlatch security, tailnet, integrations, audit, audit-export
+
+This installation's host
+  varlatch setup, doctor, upgrade, move, migrate, admin, adopt
+  varlatch self-update, version
+
+Options of most commands: -e <env> (or --environment, --env), --server <url>, --json.
+One command: varlatch <command> --help. Every command in full: varlatch help --all.

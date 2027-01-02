@@ -7,16 +7,48 @@ fixes.
 
 ## Unreleased
 
+### Added
+
+- **Errors that a coding agent or a script can read.** A command with `--json` that fails now prints
+  a JSON document with a `code` and, when there is a way on, `next`: who acts, what to do, the link
+  to open and the command to run. Sign-ins, renewals and approvals all use it. See
+  [Scripting the CLI](docs/reference/scripting.md#when-a-command-fails). **If a script takes any
+  output as success, have it check the exit status.**
+- **`--timeout <s>`** for `varlatch session renew --remote --wait` and
+  `varlatch session remote-renewal enable`.
+- **The documentation has an [`llms.txt`](https://docs.varlatch.com/llms.txt):** a list of every page
+  with its Markdown address, for coding agents.
+
 ### Changed
 
+- **The skill for coding agents is half as long.** It costs an agent 7 KB to read, not 14 KB: what only
+  some tasks need is in its reference files. Run `varlatch agents install` to update yours.
+  [Agents did the same six tasks](docs/reference/coding-agents.md#evaluated-coding-agents) with both.
+- **Coding agents no longer wait ten minutes for your phone.** When your session runs out, they get
+  one clear instruction: ask for a renewal, give you the link, and stop. Before, they were told to
+  sign in and not to sign in at once, and the command that asks showed its link only after the wait.
 - **Setup only asks about backups you can use:** on this server, or in your own bucket. It no
   longer lists Varlatch Cloud, which isn't offered. To keep encrypted backups off your server,
   [send them to your own bucket](docs/operations/backup-b2.md).
+- **Every command refuses an option it doesn't know.** `varlatch validate --enviroment production`
+  used to check the default environment and say it was valid. So did `--env production`, which
+  now works as `--environment`. About twenty commands read options this loosely, some of
+  which make changes, such as `env-create`, `tailnet require` and `sync push`. They now exit 64
+  before they contact the server, and name the option you probably meant. **If a script
+  passes an option twice, or one that was ignored, take it out.**
+- **`varlatch validate` no longer says "valid" when there is no Contract to check against.** It
+  exits 2 and says so; with `--json`, `result` is `no-contract`. The MCP tool says the same. **If a
+  pipeline runs `validate` on a project without a Contract, activate one or drop the step.**
+- **`varlatch --help` fits on a screen.** It lists every command in a line or less. The whole text is
+  in `varlatch help --all`. A mistyped command gets a suggestion, not 41 KB of help.
+- **An environment that doesn't exist gets you the names of the ones that do.**
 - **The browser tab icon is larger.** The Varlatch mark filled two thirds of it and looked smaller
   than other sites' icons.
 
 ### Fixed
 
+- **`varlatch org list`, `org create` and `project create` pick up a renewal you approved.** They
+  kept saying you weren't signed in until you ran another command.
 - **The result of an upgrade fits a phone's screen.** The snapshot's SHA-256 ran out of its
   box and made the whole page scroll sideways. The same went for other long names, addresses,
   IDs and buttons across the dashboard, which now take more lines.

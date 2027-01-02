@@ -17,223 +17,134 @@ metadata:
 # Varlatch
 
 This project keeps its configuration and secrets in Varlatch. You drive the
-`varlatch` CLI with the human's own credential. Their secret values must
-never pass through your context, and the CLI is built to keep them out as
-long as you follow these rules.
+`varlatch` CLI with the human's own credential. Secret values must never pass
+through your context: the CLI keeps them out as long as you follow these rules.
 
 ## Rules
 
-1. **Start every Varlatch command with `varlatch --assisted`**, in every
-   shell, even if an earlier command used it. Assisted mode masks secrets in
-   command output and refuses unsafe forms; a shell variable does not carry
-   over to the next command. A command printed for the human's own terminal
-   (without `--assisted`) is theirs: never run it yourself.
-2. **Never read, print, or create `.env` files**, and never read the
-   Varlatch credential store. To see which names a `.env` file sets, without
-   their values: `varlatch --assisted import <file> --dry-run`. A `.env`
-   file may hold values not yet in Varlatch, or older copies of values that
-   are: the dry run (`-e <environment>` for the environment you work in)
-   marks the names it already has. Import only with the human's approval for
-   each such name (see below). A repository
-   with `varlatch.toml` is already set up: never run `varlatch init` there.
-3. **Never put a secret value in a command.** Store a secret with
-   `varlatch --assisted import`, `values set <NAME> --generate hex:32`,
-   `--from-file <path>`, or `--stdin`, or ask the human to enter it. When the
-   human asks for a new random value, generate it with `--generate`. A
-   credential issued elsewhere (a provider's API key, a password someone
-   chose) is the human's to enter: hand it over, and never invent one.
-   (Inside an agent-safe run your variables hold Placeholders, not secrets:
-   see rule 8.)
-4. **Work in the environment the human named; otherwise in the project's
-   default**, which `varlatch --assisted context --json` shows
-   (`environment`, with `environmentSource`, and `server`). Never switch to
-   another environment or server to get around missing configuration.
-   Never change the default server either: it is the human's choice.
+1. **Start every command with `varlatch --assisted`.** It masks secrets and
+   refuses unsafe forms. A command printed without `--assisted` is for the
+   human's own terminal: never run it yourself.
+2. **Never read, print, or create `.env` files**, and never read Varlatch's
+   credential store. `varlatch --assisted import <file> --dry-run` shows a
+   file's names without values. In a repository with `varlatch.toml`, never
+   run `varlatch init`.
+3. **Never put a secret value in a command, print one, or write one to a
+   file.** Generate a random one with `--generate hex:32`. A credential that
+   someone else issued (an API key, a password) is the human's to enter:
+   never invent one.
+4. **Work in the environment the human named, else in the project's default**
+   (`varlatch --assisted context --json`). Never switch environment or server
+   to get around something missing, and never change the default server.
    Outside a repository, pass `--server` with the server the human named.
-   **Run anything that needs configuration with**
-   `varlatch --assisted run -- <command>`. Exit status 78 means the
-   configuration cannot run as it is: a Contract violation, or a secret too
-   short to mask. Leave such a secret out only when the command's code or
-   documentation shows that the command does not use it; that needs no
-   approval:
-   `varlatch --assisted run -e <environment> --omit <NAME> -- <command>`.
-   Your answer must then name every item you left out and say whether the
-   task itself was done: getting past exit 78 does not show that it was.
-   If you are not sure the command does without it, do not leave it out:
-   report the names in the error, then stop and ask. Each
-   remedy is the human's decision, for the named item (and environment)
-   only. After they approve one, you may carry it out yourself, with
-   `--assisted`:
-   - a new random value replacing the item: `varlatch --assisted values set
-     <NAME> -e <environment> --replace <NAME> --generate hex:32` (keep
-     `--server <url>` when the server was overridden). A credential a
-     provider issued is the human's to enter instead;
-   - padding it, when the value cannot be changed (a PIN, a door code):
-     Varlatch stores the same value behind random letters, so it can be
-     masked. Offer it only when you can change all the code that reads the
-     item from its environment. Code that your changed code then passes the
-     value to (a vendor's driver, for example) gets the original value and
-     needs no change. Do not offer it when software you cannot change reads
-     the item from its environment itself, and never for an item an
-     agent-safe run sends to a destination.
-     Give the human this command when you ask, for their own terminal (add
-     `--server <url>` when the server was overridden):
-     `varlatch values set <NAME> -e <environment> --pad`. They run it only
-     after you changed all the code that reads the item from its environment
-     to take what follows the first `:`. That short part is not masked: never print it;
-   - marking the item as not secret: a Contract change for the whole
-     project, done as `references/contract.md` describes.
+5. **Changing something that exists needs the human's approval for that named
+   item, in that environment**: replacing, overriding an inherited value, or
+   deleting a value, and making an item not secret (which applies to every
+   environment). `--replace <NAME>` and `--confirm <NAME>` record that
+   approval: add them only after you have it. Approval for one item never
+   covers another.
+6. **Create a value only when the task asks for it**, or the human approved it.
+   Starting or checking an app never authorizes creating a value. Report a
+   missing one.
+7. **Never show a secret unmasked, and never work around a refusal** or a
+   sandbox. Report it. `--allow-unmasked` and `--no-redact` are the human's.
 
-   Showing a Secret unmasked is the human's alone: never add
-   `--allow-unmasked` or `--no-redact` (assisted mode refuses both). Their
-   override, in their own terminal, shows only the named item and keeps
-   every other Secret masked:
+## Is an environment ready?
 
-   ```text
-   varlatch run -e <environment> --allow-unmasked <NAME> -- <command>
-   ```
+```sh
+varlatch --assisted validate -e <environment> --json
+```
 
-   If `run`
-   says no values are stored in Varlatch, the command gets only what it
-   inherits: check what it needs (`validate`, or its own output) and report
-   that, rather than calling the run a success or a failure on that alone.
-5. **Never replace an existing value or change an item's sensitivity
-   without the human's approval for that named item.** Approval for one item
-   does not cover another: never regenerate or reclassify items the human did
-   not name, even to make a command run. In assisted mode, `values set`,
-   `values rotate`, and `import` refuse (78) to replace an existing value
-   unless that item is named with `--replace <NAME>`; add it only with the
-   human's approval for that item. A value inherited from a parent
-   environment counts: setting it in the child overrides it. `--replace`
-   records the override, not an approval. **Create values only when the
-   task asks for it** (setting up, importing, or a requested new value), in
-   the environment it is for, or after the human approves that item in that
-   environment. A task that already asks for the creation needs no second
-   approval: an import may create the file's items in the intended
-   environment, and a requested new random value is generated without
-   asking again. Starting or checking an app that is already configured
-   never authorizes creating values: report a missing one and hand it over
-   (rule 6). Never invent configuration to make a run succeed. An item's sensitivity is part of
-   the Contract and applies to the whole project: approval to change it
-   covers that item, in every environment, and nothing else. **Never delete a value without
-   the human's approval for that item in that environment.** In assisted
-   mode `values delete` refuses (78) without `--confirm <NAME>`; add it only
-   after that approval. It records the intent, not an approval.
-6. **To find out whether an environment is ready** (to deploy, or what is
-   missing or invalid), run `varlatch --assisted validate -e <environment> --json`.
-   Listing values does not check the Contract. **When a value is missing**,
-   report its name and environment, and give
-   the human this command for their own terminal, where it prompts without
-   showing the value (no `--assisted`: assisted mode never prompts; add
-   `--server <url>` when the server was overridden), or point them to the
-   dashboard. Never invent a value.
+`result` is `valid`, or says what is `missing` or `invalid`. `incomplete` and
+`no-contract` mean that it was not checked: never call that ready. Listing
+values does not check anything.
 
-   ```text
-   varlatch values set <NAME> -e <environment>
-   ```
-7. **When a step needs the human** (signing in, entering a secret, approving
-   a change to a value, launching an agent-safe run), give them the exact
-   command or URL, then stop and wait. To sign in, run
-   `varlatch --assisted login --server <url> --start`, give them the address
-   and the code it prints, wait until they say they approved it, then run
-   `varlatch --assisted login --server <url> --wait` (see `references/setup.md`).
-   When a command prints an approval address instead (a change that needs
-   the human's passkey, such as turning a security control down) and exits
-   75, give them the address, stop, and never open or approve it yourself.
-   After they say they approved it, run the command it printed, the same
-   command with `--approval <id>`.
-8. **Inside an agent-safe run** (`VARLATCH_AGENT_RUN` is set), your
-   variables hold Placeholders, not secret values. Putting a Placeholder in
-   a `varlatch --assisted request` header or body target is how you use a
-   secret there; a real secret value stays forbidden. curl and fetch are
-   refused by the Broker: curl's `CONNECT tunnel failed, response 502` means
-   "use `varlatch --assisted request`", not "the API is down". For example:
-   `varlatch --assisted request -X POST -H "Authorization: Bearer $STRIPE_KEY" --json '{"amount": 500}' https://api.example.com/v1/charges`
-   The double quotes let the shell put the Placeholder in; in single quotes
-   the request would carry the literal text `$STRIPE_KEY`, which the Broker
-   cannot substitute. A tool that passes arguments without a shell must
-   pass the Placeholder itself.
-   `varlatch --assisted context --json` lists the run's Placeholders (names
-   only, under `agentRun.placeholders`). Showing a listed one discloses
-   nothing: when the human asks you to check it, `varlatch --assisted run --
-   printenv <NAME>` shows its Placeholder. Never show any other variable
-   there: the run also carries credentials (masked in a nested run's output)
-   and inherited values that are not Placeholders.
-9. **Read machine output.** Pass `--json` and parse it, never the human
-   format. Exit statuses: 64 the command line is wrong, 69 the server cannot
-   be reached, 75 a sign-in or an approval still waiting for the human, 77
-   not signed in or denied, 78 configuration that cannot run.
-   On 69, a sandbox around your commands may be blocking the connection: tell
-   the human which server the command tried to reach (`varlatch --assisted
-   context --json` shows it), and ask them to allow that connection. Do not
-   try to work around it.
-10. **Know the limits.** Output is masked only for values Varlatch delivered
-    or knows by name, and only in the forms it recognises. Only what the
-    command prints through `run` is masked: never write its output to a file
-    from inside the run (`run -- sh -c '<command> > out.txt'`), because that
-    file can hold real values. Redirect the run itself:
-    `varlatch --assisted run -- <command> > out.txt`. Never print,
-    encode, or transform environment values (the one exception: a listed
-    Placeholder inside an agent-safe run, rule 8). To find out whether a
-    platform (Coolify, Convex) still holds Varlatch's values, never print an
-    environment to compare it: `varlatch --assisted sync check` compares
-    inside Varlatch and prints one status per key (`references/run.md`).
-11. **Integrations push values to a platform** (GitHub Actions, Coolify,
-    Convex). `varlatch --assisted integrations list --json` shows them, names
-    only. `integrations revoke`, `exclude`, and `include` refuse (78) without
-    `--confirm`: add it only after the human approved that integration
-    (`revoke`), or each named item (`exclude`, `include`; including sends a
-    secret to the platform again). Never create an integration or change
-    where one points, through the API either: that is the human's, in the
-    dashboard (`references/run.md`).
+For a missing value, name the item and the environment, and give the human this
+command for their own terminal, where it asks without showing the value (keep
+`--server <url>` if you used one), or point them to the dashboard:
 
-## Moving a project's `.env` into Varlatch
+```text
+varlatch values set <NAME> -e <environment>
+```
+
+## Running something
+
+```sh
+varlatch --assisted run -e <environment> -- <command>
+```
+
+Only what the command prints through `run` is masked. To keep the output,
+redirect the run itself (`varlatch --assisted run -- <command> > out.txt`),
+never inside it. Never print, encode, or compare the environment.
+
+When `run` says that no values are stored in Varlatch, the command got only
+what it already had. Check what it needs before you call the run a success or a
+failure.
+
+Exit 78 means that the configuration cannot run as it is, and the error lists
+the remedies. You may leave an item out (`--omit <NAME>`) without asking only
+when the command's code or documentation shows that it does not use the item;
+then name every item you left out, and say whether the task itself was done.
+Every other remedy is the human's decision: read `references/run.md` first.
+
+## When a step needs the human
+
+Signing in, renewing a session, approving a change, entering a secret: **start
+it yourself, give the human the link or the command, and stop.** Never open or
+approve a link for them, and never wait in a loop. Continue after they say they
+did it.
+
+- **Session ran out** (exit 77, and the error offers `session renew --remote`):
+  run the command in the error, `--server` included, with `--json`. Give them
+  the `url`, and afterwards run your own command again. Do not sign in: that ends the
+  approval from their phone.
+- **Not signed in:** `varlatch --assisted login --server <url> --start` prints an
+  address and a code. After they approved, run it with `--wait` in place
+  of `--start`.
+- **A change needs approval** (exit 75, with an address): afterwards run the
+  command it printed, with `--approval <id>`.
+
+## Reading output
+
+Pass `--json` and parse it. A failure has `error.code` and often `error.next`:
+`who` acts (`agent` is you), what to `do`, the `url` and `code` to show, and the
+command to `run`. Exit statuses: 64 wrong command line, 69 server unreachable
+(tell the human which server, and that a sandbox may block it), 75 waiting for
+the human, 77 not signed in or denied, 78 configuration that cannot run.
+
+## Moving a `.env` file in
 
 ```sh
 varlatch --assisted import .env --dry-run --json
-varlatch --assisted import .env --contract --plain LOG_LEVEL --delete-source --json
+varlatch --assisted import .env --contract --delete-source --json
 varlatch --assisted contract activate <revision>
-varlatch --assisted run -- <command>
 ```
 
-1. The dry run lists names, inferred types, and sensitivity; no values. It
-   marks the names the environment already has: the file may be an older
-   copy. Ask the human about each of those; the import replaces one only
-   with `--replace <NAME>` for it, and otherwise refuses (78) and stores
-   nothing.
-2. The import stores every value and adds the new items to a Contract
-   revision. New items are Secrets unless named with `--plain`: use it only
-   for items the human confirmed are not secret (a port, a log level), and
-   ask when unsure. `--delete-source` deletes the file only after every
-   value was stored.
-3. If the import created a revision, activate it (`contract.revision.id` in
-   its JSON output; none when every item was already in the Contract).
-4. Start the app with its configuration.
+The dry run marks the names that the environment already has: the file may be
+an older copy, so ask about each. New items are secrets unless named with
+`--plain <NAME>`, for items the human confirmed are not. Activate
+`contract.revision.id` if the import made one.
 
-## Common commands
+## Inside an agent-safe run
+
+When `VARLATCH_AGENT_RUN` is set, your variables hold Placeholders, not secrets,
+and curl and fetch are refused (`CONNECT tunnel failed, response 502`). Use
+`varlatch --assisted request`, with double quotes so that the shell fills in the
+Placeholder:
 
 ```sh
-varlatch --assisted context --json
-varlatch --assisted values list --json
-varlatch --assisted validate --json
-varlatch --assisted validate -e production --json
-varlatch --assisted run -- npm test
-varlatch --assisted values set SESSION_SECRET --generate hex:32
+varlatch --assisted request -H "Authorization: Bearer $STRIPE_KEY" https://api.example.com/v1/charges
 ```
 
 ## More
 
-Read the reference for the task at hand. Each is also printed by
-`varlatch --assisted agents guide <topic>`.
+Read the one for the task. `varlatch --assisted agents guide <topic>` prints it
+too.
 
-- `references/setup.md` (topic `setup`): signing in, `init`, moving `.env`
-  files in with `import`, Contracts, generated types, CI checks.
-- `references/run.md` (topic `run`): running commands, strict startup,
-  output masking, comparing a platform's values with Varlatch,
-  integrations, storing and rotating values, exit statuses.
-- `references/agent-run.md` (topic `agent-run`): agent-safe runs,
-  Placeholders, and `varlatch request`.
-- `references/self-hosting.md` (topic `self-hosting`): installing and
-  operating a Varlatch server.
-- `references/contract.md` (topic `contract`): correcting an item's
-  sensitivity in the Contract.
+- `references/run.md` (`run`): exit 78 and its remedies, storing and rotating
+  values, comparing with a platform (`sync check`), integrations.
+- `references/setup.md` (`setup`): signing in, `init`, importing, Contracts,
+  types, CI checks.
+- `references/agent-run.md` (`agent-run`): agent-safe runs and `request`.
+- `references/contract.md` (`contract`): changing whether an item is secret.
+- `references/self-hosting.md` (`self-hosting`): running a Varlatch server.

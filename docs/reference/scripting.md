@@ -22,7 +22,7 @@ human formats do not change either: scripts that parse them keep working.
 | `varlatch server --json` | `server` and `serverSource` for a command here (outside a repository also `default` or `only-credential`; both null when none resolves), `defaultServer`, `signedIn` |
 | `varlatch env list --json` | `environments`: name, tier, kind, selected |
 | `varlatch values list --json` | `environment`, `items`: name, sensitive, source, rotating (never a value) |
-| `varlatch validate --json` | `environment`, `result` (`valid`, `invalid`, `incomplete`), `complete`, `missing`, `invalid`, `unresolved`, `notEvaluated`, `exitCode` |
+| `varlatch validate --json` | `environment`, `result` (`valid`, `invalid`, `incomplete`, `no-contract`), `complete`, `missing`, `invalid`, `unresolved`, `notEvaluated`, `exitCode` |
 | `varlatch import <file> --json` | `file`, `dryRun`, `target`, `offline`, `items` (name, type, sensitive, inContract, line), `references`, `contract` (newItems, revision), `stored`, `deleted` (never a value) |
 | `varlatch contract push --json` | `revision`: id, contentHash, active, semanticsVersion |
 | `varlatch contract show` | the active revision (always JSON) |
@@ -44,10 +44,50 @@ human formats do not change either: scripts that parse them keep working.
 | `varlatch sync check --json` | `result` (`match`, `drift`, `incomplete`, `unchecked`), `platform`, `base`, `destination`, `environment`, `keySet`, `counts`, `keys` (name, destination, status, reason), `exitCode` (never a value); see [sync check](sync-check.md) |
 | `varlatch doctor --json` | the installation health report |
 | `varlatch self-update --check --json` | the available release |
-| `varlatch login --start --json` | `verificationUri`, `userCode`, `expiresAt` (never the sign-in's private device code) |
+| `varlatch login --start --json` | `verificationUri`, `userCode`, `expiresAt`, [`next`](#when-a-command-fails) (never the sign-in's private device code) |
 | `varlatch login --wait --json` | `state`: `signed-in` (with `credentialId`, `expiresAt`), `pending`, `denied`, `expired`, or `consumed` (with `credentialId`) |
 
 `varlatch audit export` always prints NDJSON.
+
+### When a command fails
+
+A command with `--json` that fails before it printed anything prints one
+document about the failure, and the same text on stderr as without
+`--json`:
+
+```json
+{
+  "version": 1,
+  "error": {
+    "code": "INVALID_CREDENTIAL",
+    "message": "Error INVALID_CREDENTIAL: Invalid credential",
+    "exitCode": 77,
+    "requestId": "req_0b41bbd1-3bac-47e8-8781-3e96e6c0635d",
+    "next": {
+      "who": "agent",
+      "do": "Ask for a renewed session. Do not sign in again. ...",
+      "url": null,
+      "code": null,
+      "expiresAt": null,
+      "run": "varlatch session renew --remote --json --server https://vault.example.com"
+    }
+  }
+}
+```
+
+- `code` is the server's, or `USAGE` (64), `SERVER_UNREACHABLE` (69),
+  `WAITING` (75), `NOT_AUTHENTICATED` (77), or `FAILED`. New codes may come:
+  treat one you do not know by its exit status.
+- `next` is what gets the command going again, or null when there is nothing
+  to suggest. `who` is who acts: `agent` is whoever ran the command, `human`
+  is the person, who opens `url` (and enters `code`) before `expiresAt`. `run`
+  is the command to run: at once when `who` is `agent`, after the person says
+  they are done when it is `human`.
+
+The same `next` is in the documents of `login --start --json`,
+`session renew --remote --json`, and `session remote-renewal enable --json`
+while they wait for a person. `varlatch run`, `varlatch request` and
+`varlatch mcp` never print the error document: their stdout is not theirs.
 
 ## Exit statuses
 
@@ -66,6 +106,9 @@ These keep the meanings they always had:
 
 - `varlatch validate`: 1 when the environment is invalid, 2 when not every
   item could be evaluated with this identity's access. With `--json` too.
+  Also 2 when the project has no active Contract (`result` is
+  `no-contract`): nothing says what the environment needs, so nothing was
+  checked. Up to 0.76.4 this was 0 and `valid`.
 - `varlatch scan`: 1 for findings or when the scan could not run, for any
   reason; 2 when some files were not scanned.
 - `varlatch types --check`: 1 when the file is stale or missing.
@@ -84,8 +127,8 @@ These keep the meanings they always had:
   collected; 69 when the server cannot be reached (the sign-in is kept). It
   never exits 0 before a credential is stored.
 - `varlatch session renew --remote`: 0 when renewed (or, without `--wait`,
-  when the request was sent); 75 when `--wait` ends with the request still
-  waiting (or another process is handling it); 77 when it was denied; 78 when
+  when the request was sent); 75 when `--wait`, or its `--timeout`, ends with the request still
+  waiting, in assisted mode as soon as a new request is sent (or another process is handling it); 77 when it was denied; 78 when
   run inside an agent-safe run; 79 when the server refused it, it was refused
   locally (from 0.59.0 including outcome `refused` with rule `disabled`), the machine must sign in again,
   or `replaced` (signed in again or out while approval was in flight); 80 when
@@ -96,16 +139,17 @@ These keep the meanings they always had:
   approval came first, or the server's final outcome if it already
   closed the request (such as 77 `denied` or 80 `expired`). Early
   failures (exit 78 in an agent-safe run, 64 usage error, or 1 when
-  `VARLATCH_TOKEN` is set) exit before any `--json` document is written. See
+  `VARLATCH_TOKEN` is set) have no `outcome`: with `--json` they print the
+  [error document](#when-a-command-fails). See
   [Renew from your phone](../renew-from-your-phone.md#scripting) and
   [Passkeys and sessions](passkeys-and-sessions.md#renewing-from-your-phone).
 - `varlatch session remote-renewal enable`: 0 when confirmed, already
   enrolled, or still pending confirmation (such as with `--no-wait`); 69 when
   the server cannot be reached (the enrollment is kept); 78 inside an
-  agent-safe run; 79 when refused (including `disabled` from 0.59.0); 80 when
-  the enrollment expired; 81 when it was cancelled. It has no 75 wait-timeout
-  or 77 denial status, and early failures (64, 78, or 1 when `VARLATCH_TOKEN`
-  is set) exit before any `--json` document is written.
+  agent-safe run; 75 when `--timeout` passed without a confirmation; 79 when
+  refused (including `disabled` from 0.59.0); 80 when
+  the enrollment expired; 81 when it was cancelled. It has no 77 denial status, and early failures (64, 78, or 1 when `VARLATCH_TOKEN`
+  is set) print the [error document](#when-a-command-fails) instead of their own.
 - `varlatch upgrade` and `varlatch self-update`: 69 when GitHub cannot be
   reached in 30 seconds or answers with a server error (5xx); 1 for any
   other failed release lookup, such as a release that does not exist.
@@ -179,9 +223,25 @@ well, so an app can set it whatever the CLI's version.
 ## Help
 
 - `varlatch --help`, `varlatch -h`, `varlatch help`, and `varlatch` alone
-  print the usage on stdout with status 0.
+  print an overview of every command on stdout with status 0.
+- `varlatch help --all` prints the usage of every command.
 - `varlatch <command> --help` and `varlatch help <command>` print that
   command's entries, also with status 0, and contact no server.
 - A `--help` after `--` in `varlatch run -- <command>` belongs to the
   command.
-- An unknown command exits 64, with the usage on stderr.
+- An unknown command exits 64. Stderr names the command you probably meant,
+  when there is one, and where to find the rest.
+
+## Options
+
+Every command refuses an option it does not know, an option without its
+value, an option given two values, and an argument it has no use for. It exits
+64 before it contacts a server (`varlatch scan` exits 1, as for all its
+failures), and names the option you probably meant. Write a value after a
+space: `--environment production`, not `--environment=production`.
+
+`--env` is another way to write `--environment` (or `-e`). After `--`, it
+belongs to the command that `varlatch run` starts.
+
+When the server finds no environment of that name, the error lists the ones
+the project has.

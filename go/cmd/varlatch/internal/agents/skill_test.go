@@ -47,3 +47,15 @@ func TestAgentsBlockStaysShort(t *testing.T) {
 		t.Errorf("the AGENTS.md block is %d bytes, over 2048: move steps to the skill", n)
 	}
 }
+
+// Every task with Varlatch loads SKILL.md: what only some need belongs in
+// references/.
+func TestSkillIsShort(t *testing.T) {
+	data, err := os.ReadFile("skill/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) > 7000 {
+		t.Errorf("SKILL.md is %d bytes, over 7000: move what only some tasks need to a reference", len(data))
+	}
+}

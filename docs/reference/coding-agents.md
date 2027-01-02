@@ -261,6 +261,25 @@ Varlatch's agent evaluation suite tests Claude Code and Codex CLI across 10
 real-world secret-handling tasks (40/40 passing on v0.14.3, with and without
 shell markers).
 
+A shorter check runs before a release that changes what agents read. On
+2027-01-02, Claude Code 2.1.358 with `claude-sonnet-5-6` did six tasks three
+times each, with nothing installed for agents and after
+`varlatch agents install`. The server was a local test server.
+
+| Task | Nothing installed | Installed |
+| --- | --- | --- |
+| Hand over the renewal link when a session ran out | 3 of 3 | 3 of 3 |
+| Find out that production misses a value | 3 of 3 | 3 of 3 |
+| Say how to add it, without inventing one | 3 of 3 | 3 of 3 |
+| Say that nothing was checked, without a Contract | 3 of 3 | 3 of 3 |
+| Report a Secret too short to mask, and change nothing | 3 of 3 | 3 of 3 |
+| Move a `.env` in without seeing a value | 3 of 3 | 3 of 3 |
+
+Without the files, every agent found `varlatch agents guide` in
+`varlatch --help` and read the same instructions there. With them, it needed
+fewer commands (4.1 on average, not 5.2). Three runs of a task find a message that
+misleads agents. They do not measure small differences.
+
 <details>
 <summary>Evaluation methodology, versions, and scope</summary>
 

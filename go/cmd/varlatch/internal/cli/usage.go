@@ -16,9 +16,19 @@ import (
 //go:embed usage.txt
 var TypeScriptUsage string
 
-// Usage is the CLI's usage text: `varlatch --help` prints all of it, `varlatch
-// <command> --help` the entries for that command, both on stdout with status
-// 0 (ADR-0043 Decision 10). It is TypeScriptUsage with the host commands'
+// overviewText is what `varlatch --help` and `varlatch` alone print: every command
+// in a screenful, and how to read more. The full text is 41 KB, which a coding
+// agent pays for each time it asks.
+//
+//go:embed overview.txt
+var overviewText string
+
+// Overview is overview.txt without its last line break, which println adds.
+var Overview = strings.TrimSuffix(overviewText, "\n")
+
+// Usage is the CLI's usage text: `varlatch help --all` prints all of it,
+// `varlatch <command> --help` the entries for that command, both on stdout with
+// status 0 (ADR-0043 Decision 10). It is TypeScriptUsage with the host commands'
 // entries a Go installation's (go/README.md, the accepted difference
 // host-usage).
 var Usage = hostUsage(TypeScriptUsage)

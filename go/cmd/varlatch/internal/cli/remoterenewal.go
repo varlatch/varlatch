@@ -92,26 +92,53 @@ func (r *Run) checkCanAsk(server string) *remoterenewal.AskAnswer {
 }
 
 // sayWhatHelps follows the error of a command whose stored session the
-// server refused, on an enrolled machine, with the one command that helps.
+// server refused with the one command that helps: a renewal on an enrolled
+// machine that may still ask for one, else a sign-in. It also gives the
+// sign-in warning back that warnIfExpiring held, when it was not about that.
 func (r *Run) sayWhatHelps(err error) {
+	held := r.clients.heldExpiry
+	r.clients.heldExpiry = ""
 	var api *apiclient.APIError
 	if len(r.stored) == 0 || !errors.As(err, &api) || api.Status != 401 {
+		r.warnExpiryOnce(held)
 		return
 	}
 	server := r.stored[len(r.stored)-1].server
+	r.next = r.signInStep(server)
 	answer := r.checkCanAsk(server)
 	if answer == nil {
+		if held != "" && r.Assisted.On {
+			r.saySignIn()
+			return
+		}
+		r.warnExpiryOnce(held)
 		return
 	}
-	at := ""
-	if shown := clientctx.DisplayServer(server); shown == server {
-		at = " --server " + shellWord(shown)
-	}
-	if answer.CanAsk {
-		_ = r.warn("You don't have to sign in again. Run this, then approve on your phone:\n  varlatch session renew --remote --wait" + at)
+	at := atServer(server)
+	if !answer.CanAsk && r.Assisted.On {
+		r.saySignIn()
 		return
 	}
-	_ = r.warn("This computer can no longer ask for a new session. Sign in again:\n  varlatch login" + at)
+	if !answer.CanAsk {
+		_ = r.warn("This computer can no longer ask for a new session. Sign in again:\n  varlatch login" + at)
+		return
+	}
+	r.next = r.renewStep(server)
+	if r.Assisted.On {
+		_ = r.warn("Coding agent: the person can renew this session from their phone. Do not sign in again. Run this yourself; it returns at once with a link:\n  " +
+			r.next.run + "\nGive them the link, and stop. Run your command again after they say they approved.")
+		return
+	}
+	_ = r.warn("You don't have to sign in again. Run this, then approve on your phone:\n  varlatch session renew --remote --wait" + at)
+}
+
+// saySignIn tells a coding agent to start the sign-in of r.next, which does
+// not wait for a browser here.
+func (r *Run) saySignIn() {
+	if r.next != nil {
+		_ = r.warn("Coding agent: this session is over, and the person has to sign in again. Run this yourself; it returns at once with an address and a code:\n  " +
+			r.next.run + "\nGive them both, and stop until they say they approved.")
+	}
 }
 
 // sayResumed says on stderr what a resume pass changed.
@@ -285,7 +312,7 @@ func (r *Run) keepAsking(server, name string, ask, open bool, say func(string) e
 		if page := strings.TrimRight(server, "/"); open && openBrowser(r.Env) && strings.HasPrefix(res.ConfirmURL, page+"/") {
 			r.openSignInPage(page, res.ConfirmURL)
 		}
-		res, err = r.waitEnrollment(m, res)
+		res, err = r.waitEnrollment(m, res, 0)
 	}
 	if err == nil && res.Status == remoterenewal.EnrollmentConfirmed {
 		_ = say("Done. This computer can ask you for more time.")
