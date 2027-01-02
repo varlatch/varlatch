@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/transcript"
 )
 
 // Values are secrets: no path of `values`, `validate` or `import` prints
@@ -332,7 +334,7 @@ func TestValidateRefusesAReportOfAnotherShape(t *testing.T) {
 				s.answer("POST", envPath+"/validate", 200, report)
 				code, stdout, stderr := runIn(t, s, "", nil, nil, args...)
 				noneShown(t, stdout, stderr, canary)
-				if code != 1 || stdout != "" || !strings.Contains(stderr, "is not a validation report") {
+				if code != 1 || transcript.WithoutErrorDocument(stdout, code) != "" || !strings.Contains(stderr, "is not a validation report") {
 					t.Errorf("status %d, stdout %q, stderr %q", code, stdout, stderr)
 				}
 			})

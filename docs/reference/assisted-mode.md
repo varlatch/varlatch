@@ -371,6 +371,24 @@ sign-in into two short commands:
   before sending anything. The run's read access comes from
   `--agent-metadata`.
 
+## When a session runs out
+
+With [remote renewal](../renew-from-your-phone.md) on for the machine, a
+refused session does not need a new sign-in. The error gives the agent the
+command to run:
+
+```sh
+varlatch --assisted session renew --remote --json --server <url>
+```
+
+It returns at once with a link, also with `--wait`. The agent gives you the
+link and stops. You approve on any device where you are signed in, and the
+agent runs its command again: it picks up the new session. Signing in again
+instead would end the approval from your phone.
+
+`varlatch --assisted session remote-renewal enable` returns at once too. Run
+it again after you confirmed with your passkey.
+
 ## Giving a value without the command line
 
 These work in every mode, and keep the value out of shell history, process

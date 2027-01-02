@@ -149,6 +149,9 @@ var strictCases = map[string]string{
 	"5.7a-admin/invite.role-last":          "varlatch invite: --role needs a value",
 }
 
+// signInNext is the `next` of `login --start --json`.
+var signInNext = regexp.MustCompile(`,\n  "next": \{\n    "who": "human",\n(?:    [^\n]*\n)+  \}`)
+
 // versionLine is the TypeScript CLI's --version: `varlatch <version>
 // (migration <n>)`.
 var versionLine = regexp.MustCompile(`^varlatch \S+ \(migration \d+\)\n$`)
@@ -172,6 +175,21 @@ var differences = map[string]transcript.Difference{
 	// integration leaves out: the replay's server answers that itself
 	// (transcript.SyncCheckExclusions), and nothing else may differ.
 	transcript.SyncCheckExclusions: func(*transcript.Outcome, transcript.Outcome) {},
+	// A failure of a command with --json also prints a JSON document, where
+	// the TypeScript CLI leaves stdout empty; the status and stderr stay.
+	// TestTranscripts adds it to every case.
+	"json-errors": func(o *transcript.Outcome, got transcript.Outcome) {
+		if o.Stdout == "" && o.Status == got.Status && transcript.WithoutErrorDocument(got.Stdout, got.Status) == "" {
+			o.Stdout = got.Stdout
+		}
+	},
+	// `login --start --json` also says what to do with the address and the
+	// code (next). TestTranscripts adds it to every sign-in case.
+	"sign-in-next": func(o *transcript.Outcome, got transcript.Outcome) {
+		if plain := signInNext.ReplaceAllString(got.Stdout, ""); plain != got.Stdout && plain == o.Stdout {
+			o.Stdout = got.Stdout
+		}
+	},
 	// Decision 6: `varlatch <version>`, without the migration number.
 	"version": func(o *transcript.Outcome, _ transcript.Outcome) {
 		if versionLine.MatchString(o.Stdout) {
@@ -861,8 +879,9 @@ func TestTranscripts(t *testing.T) {
 				if f.Area == "5.8b-sync" && slices.Contains(c.Args, "check") {
 					c.Differences = append(slices.Clone(c.Differences), transcript.SyncCheckExclusions)
 				}
+				c.Differences = append(slices.Clone(c.Differences), "json-errors")
 				if f.Area == "5.2-sign-in" {
-					c.Differences = append(slices.Clone(c.Differences), "sign-in-name")
+					c.Differences = append(c.Differences, "sign-in-name", "sign-in-next")
 				}
 				c.Differences = append(slices.Clone(c.Differences), "option-hint")
 				strict, isStrict := strictCases[f.Area+"/"+c.ID]

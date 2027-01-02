@@ -142,6 +142,11 @@ long as you follow these rules.
    75, give them the address, stop, and never open or approve it yourself.
    After they say they approved it, run the command it printed, the same
    command with `--approval <id>`.
+   **When a session ran out** (exit 77, and the error offers
+   `session renew --remote`), do not sign in again: that ends the phone
+   approval. Run `varlatch --assisted session renew --remote --json`
+   yourself. It returns at once with a `url`: give the human that link, stop,
+   and run your command again after they say they approved it.
 8. **Inside an agent-safe run** (`VARLATCH_AGENT_RUN` is set), your
    variables hold Placeholders, not secret values. Putting a Placeholder in
    a `varlatch --assisted request` header or body target is how you use a
@@ -160,7 +165,9 @@ long as you follow these rules.
    there: the run also carries credentials (masked in a nested run's output)
    and inherited values that are not Placeholders.
 9. **Read machine output.** Pass `--json` and parse it, never the human
-   format. Exit statuses: 64 the command line is wrong, 69 the server cannot
+   format. A failure prints `error` with a `code` and, when there is a way
+   on, `next`: `who` acts (`agent` is you), what to `do`, the `url` and `code`
+   to show, and the command to `run`. Exit statuses: 64 the command line is wrong, 69 the server cannot
    be reached, 75 a sign-in or an approval still waiting for the human, 77
    not signed in or denied, 78 configuration that cannot run.
    On 69, a sandbox around your commands may be blocking the connection: tell

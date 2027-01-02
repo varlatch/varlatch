@@ -13,6 +13,7 @@ import (
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/apiclient"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/clientctx"
 	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/jsval"
+	"github.com/varlatch/varlatch/go/cmd/varlatch/internal/remoterenewal"
 	"github.com/varlatch/varlatch/go/lib/jsjson"
 )
 
@@ -27,6 +28,10 @@ import (
 type clientState struct {
 	maintenanceAnnounced bool
 	expiryWarned         bool
+	// heldExpiry is the warning that says to sign in again, held back on a
+	// machine that may renew its session from a phone instead
+	// (sayWhatHelps).
+	heldExpiry string
 }
 
 // maintenanceNotice is maintenance.ts's maintenanceNotice (ADR-0036 D6):
@@ -119,7 +124,13 @@ func (r *Run) warnIfExpiring(server string) error {
 	if err != nil {
 		return err
 	}
-	r.warnExpiryOnce(ExpiryWarning(server, credential, nowMS()))
+	warning := ExpiryWarning(server, credential, nowMS())
+	if ExpiryState(credential, nowMS()) == "expired" && clientctx.AgentRunOf(r.Env) == "" &&
+		remoterenewal.FilesOf(r.Env, r.renewalMachine(server).Server).Exists() {
+		r.clients.heldExpiry = warning
+		return nil
+	}
+	r.warnExpiryOnce(warning)
 	return nil
 }
 
@@ -191,6 +202,9 @@ func (r *Run) connectClient(server string) (*apiclient.Client, error) {
 			"Agent no Varlatch credential and never uses the operator's.\nFor read access to configuration metadata, "+
 			"the operator relaunches the run with --agent-metadata.", ExitDenied)
 	}
+	if token == "" {
+		r.next = r.signInStep(server)
+	}
 	if token == "" && shown != server {
 		// Shown with parts left out: the URL once, and the instructions name
 		// "this server's URL", since a command naming what is shown would
@@ -235,10 +249,7 @@ func (r *Run) connectClient(server string) (*apiclient.Client, error) {
 	if r.Getenv("VARLATCH_TOKEN") == "" && clientctx.AgentRunOf(r.Env) == "" {
 		// The stored bearer: a renewal the `varlatch run` parent installs
 		// while its command runs becomes this client's bearer.
-		current := &storedBearer{server: server}
-		current.token.Store(&token)
-		options.TokenFunc = current.get
-		r.stored = append(r.stored, current)
+		options.TokenFunc = r.noteStored(server, token).get
 	}
 	return r.newClient(options), nil
 }
@@ -248,6 +259,14 @@ func (r *Run) connectClient(server string) (*apiclient.Client, error) {
 type storedBearer struct {
 	server string
 	token  atomic.Pointer[string]
+}
+
+// noteStored records that the command uses server's stored bearer.
+func (r *Run) noteStored(server, token string) *storedBearer {
+	current := &storedBearer{server: server}
+	current.token.Store(&token)
+	r.stored = append(r.stored, current)
+	return current
 }
 
 func (b *storedBearer) get() string { return *b.token.Load() }

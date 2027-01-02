@@ -198,6 +198,10 @@ func TestEnvironmentNotFoundNamesTheOthers(t *testing.T) {
 	if code == ExitOK || !strings.Contains(errs, "no environment prod. It has: development, production") {
 		t.Fatalf("exit %d, %q", code, errs)
 	}
+	_, out, _ := checkedRun(t, srv.URL, "validate", "--env", "prod", "--json")
+	if doc := errorOf(t, out); doc.Error.Code != "RESOURCE_NOT_FOUND" || doc.Error.Next == nil || !strings.Contains(doc.Error.Next.Do, "development, production") {
+		t.Fatalf("%q", out)
+	}
 	// The environment exists, so something else was not found.
 	if _, _, errs = checkedRun(t, srv.URL, "validate", "--env", "production"); strings.Contains(errs, "It has:") {
 		t.Fatalf("%q", errs)

@@ -270,15 +270,20 @@ func (r *Run) commandServer() (string, error) {
 // with no repository context: the stored credential (or VARLATCH_TOKEN),
 // refused as not authenticated (77) when there is none.
 func (r *Run) serverClient(server string) (*apiclient.Client, error) {
+	r.beforeContact(server) // an approved renewal is installed first, as connectClient does
 	token, err := r.loadToken(server)
 	if err != nil {
 		return nil, err
 	}
 	if token == "" {
+		r.next = r.signInStep(server)
 		return nil, Fail("Not authenticated to "+shownServer(server), ExitDenied)
 	}
 	if err := r.warnIfExpiring(server); err != nil {
 		return nil, err
+	}
+	if r.Getenv("VARLATCH_TOKEN") == "" && clientctx.AgentRunOf(r.Env) == "" {
+		r.noteStored(server, token)
 	}
 	return r.newClient(apiclient.Options{
 		Server:              server,

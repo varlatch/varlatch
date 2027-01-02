@@ -54,5 +54,7 @@ func (r *Run) sayEnvironments(err error) {
 	if len(names) == 0 || slices.Contains(names, Printable(used)) {
 		return
 	}
-	_ = r.warn("This project has no environment " + Printable(used) + ". It has: " + strings.Join(names, ", "))
+	text := "This project has no environment " + Printable(used) + ". It has: " + strings.Join(names, ", ")
+	r.next = &nextStep{who: agentDoes, do: text + ". Run the command again with the one that was meant; ask when that is not clear."}
+	_ = r.warn(text)
 }
