@@ -7,6 +7,12 @@ fixes.
 
 ## Unreleased
 
+### Changed
+
+- **Setup only asks about backups you can use:** on this server, or in your own bucket. It no
+  longer lists Varlatch Cloud, which isn't offered. To keep encrypted backups off your server,
+  [send them to your own bucket](docs/operations/backup-b2.md).
+
 ### Fixed
 
 - **The result of an upgrade fits a phone's screen.** The snapshot's SHA-256 ran out of its

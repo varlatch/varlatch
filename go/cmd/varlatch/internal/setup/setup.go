@@ -652,10 +652,6 @@ func jsonName(flag string) string {
 	return strings.Join(parts, "")
 }
 
-// CloudComingSoon is what the wizard says when a hosted choice is picked
-// while Varlatch Cloud is not open.
-const CloudComingSoon = "Varlatch Cloud, our hosted off-site backup, isn't open yet. See https://varlatch.com/cloud to hear when it opens."
-
 // askValid is AskValid with this run's questions.
 func (r *run) askValid(question string, typed func(string) string, check func(string) error) (string, error) {
 	return AskValid(r.o.Ask.Text, r.o.Say, question, typed, check)
@@ -742,28 +738,18 @@ func (r *run) ask(a *Answers, question string) error {
 			a.TailnetHTTPSPort = DefaultTailnetHTTPSPort
 		}
 	case "backups":
-		// Varlatch Cloud is not open yet: the hosted choices say so and
-		// ask again. --backups hosted still takes it.
-		for {
-			i, err := r.o.Ask.Choose("Where do backups go?", []string{
-				"On this host only: copy the archives off it yourself",
-				"To an off-server bucket (S3, B2 or compatible)",
-				"To Varlatch Cloud, our hosted off-site backup (coming soon)",
-				"To a bucket and to Varlatch Cloud (coming soon)",
-			}, 0)
-			if err != nil {
-				return err
-			}
-			if i < 2 {
-				a.Backups = []string{"host", "bucket"}[i]
-				if a.Backups == "host" {
-					return r.o.Say(HostBackupsOnly)
-				}
-				break
-			}
-			if err := r.o.Say(CloudComingSoon); err != nil {
-				return err
-			}
+		// Only what an operator can use: no hosted service is offered.
+		// --backups hosted still takes one.
+		i, err := r.o.Ask.Choose("Where do backups go?", []string{
+			"On this host only: copy the archives off it yourself",
+			"To an off-server bucket (S3, B2 or compatible)",
+		}, 0)
+		if err != nil {
+			return err
+		}
+		a.Backups = []string{"host", "bucket"}[i]
+		if a.Backups == "host" {
+			return r.o.Say(HostBackupsOnly)
 		}
 	case "backup-destinations-file":
 		v, err := r.o.Ask.Text("Existing destinations file (press Enter to set up a bucket now)", "")

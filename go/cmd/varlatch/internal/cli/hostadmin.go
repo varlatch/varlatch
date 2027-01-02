@@ -51,7 +51,7 @@ const adminUsage = `Usage:
   varlatch admin watcher pair [--endpoint <https origin>]   (the Watcher Pairing Code on standard input)
   varlatch admin watcher unpair
   varlatch admin watcher status [--json]
-  varlatch admin cloud connect   (connects this server to Varlatch Cloud, which is coming soon; asks for its code)
+  varlatch admin cloud connect   (connects this server to a hosted backup service; asks for its code)
   varlatch admin replication enable [--destination <name>]
   varlatch admin replication disable
   varlatch admin replication capture (on | off)

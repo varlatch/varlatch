@@ -1,6 +1,6 @@
 # The offline watcher
 
-> Varlatch Cloud, our hosted off-site backup, is coming soon. [Hear when it opens](https://varlatch.com/cloud).
+> There is no hosted service to sign up for. To keep backups off your server, use [your own bucket](backup-b2.md). This page is for a server that is already connected to one.
 
 A server that is off cannot say so. The offline watcher is an outside
 service that `varlatchd` sends a small heartbeat to. When the heartbeats

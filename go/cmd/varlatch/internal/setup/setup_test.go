@@ -973,31 +973,22 @@ func TestInteractiveSetup(t *testing.T) {
 	}
 }
 
-// TestWizardHostedBackupsComingSoon: the hosted choices say Varlatch Cloud
-// is coming soon; picking one explains that it is not open yet and asks
-// again (the flags still take hosted).
-func TestWizardHostedBackupsComingSoon(t *testing.T) {
-	ask := &fakeAsker{picks: map[string][]int{"Where do backups go?": {2, 3, 1}}}
-	said := &recorder{}
-	r := run{o: Options{Ask: ask, Say: said.say}}
-	var a Answers
-	if err := r.ask(&a, "backups"); err != nil {
-		t.Fatal(err)
-	}
-	if a.Backups != "bucket" {
-		t.Errorf("backups %q", a.Backups)
-	}
-	if len(ask.options) != 3 {
-		t.Fatalf("asked %d times", len(ask.options))
-	}
-	for i, o := range ask.options[0] {
-		if soon := strings.HasSuffix(o, "(coming soon)"); soon != (i >= 2) {
-			t.Errorf("option %d %q", i, o)
+// TestWizardOffersNoHostedBackups: the wizard offers only what an operator
+// can use, this host or a bucket (the flags still take hosted).
+func TestWizardOffersNoHostedBackups(t *testing.T) {
+	for pick, want := range []string{"host", "bucket"} {
+		ask := &fakeAsker{picks: map[string][]int{"Where do backups go?": {pick}}}
+		r := run{o: Options{Ask: ask, Say: (&recorder{}).say}}
+		var a Answers
+		if err := r.ask(&a, "backups"); err != nil {
+			t.Fatal(err)
 		}
-	}
-	const why = "Varlatch Cloud, our hosted off-site backup, isn't open yet. See https://varlatch.com/cloud to hear when it opens."
-	if len(said.lines) != 2 || said.lines[0] != why || said.lines[1] != why {
-		t.Errorf("said %q", said.lines)
+		if a.Backups != want {
+			t.Errorf("pick %d: backups %q, want %q", pick, a.Backups, want)
+		}
+		if len(ask.options) != 1 || len(ask.options[0]) != 2 {
+			t.Fatalf("offered %q", ask.options)
+		}
 	}
 }
 

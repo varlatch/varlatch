@@ -1,6 +1,6 @@
 # Hosted backup: setup, checks and recovery
 
-> Varlatch Cloud, our hosted off-site backup, is coming soon. [Hear when it opens](https://varlatch.com/cloud).
+> There is no hosted service to sign up for. To keep backups off your server, use [your own bucket](backup-b2.md). This page is for a server that is already connected to one.
 
 The hosted backup service keeps encrypted copies of this installation's
 archives off the host. `varlatchd` delivers each
@@ -40,13 +40,10 @@ both check an actual retrieval rather than trusting the service's receipt:
 
 ## Connect with one code
 
-Varlatch Cloud is coming soon. [Hear when it opens](https://varlatch.com/cloud).
-Until then there is no code to use: the setup wizard marks the hosted choices
-as coming soon, and `connect` says Varlatch Cloud isn't open yet when it
-cannot reach it.
-
-Once it is open, **Add a server** in the portal gives you a code (`vlcc_…`).
-One command then connects backups, replication and
+**Add a server** in a hosted service's portal gives a code (`vlcc_…`). There
+is no public service that gives one. The command below uses Varlatch's own
+address, which is not offered: for another service, add its `--endpoint` and
+`--watcher-endpoint`. With a code, one command connects backups, replication and
 [offline monitoring](watcher.md), and makes a first backup:
 
 ```sh
