@@ -23,6 +23,11 @@ again when they say so. Exit 77 means the sign-in was denied or expired (a
 code lasts 10 minutes): start again with `--start`. Never ask for the
 code's approval on the human's behalf, and never approve it yourself.
 
+When a stored session ran out and the error offers `session renew --remote`, do
+not sign in again: that ends the human's approval from their phone. Run
+`varlatch --assisted session renew --remote --json`, give them the `url`, stop,
+and run your own command again after they say they approved it.
+
 A human who signs in with a credential instead (a service token, say)
 pipes it in, so it never appears on a command line:
 
@@ -103,6 +108,6 @@ varlatch --assisted scan --staged
 ```
 
 `validate` exits 1 when the environment is invalid and 2 when not every item
-could be checked. `types --check` exits 1 when the module is stale. `scan`
+could be checked, or the project has no active Contract to check against. `types --check` exits 1 when the module is stale. `scan`
 looks for this project's Secrets in staged files and never prints them;
 `varlatch --assisted scan --install-hook` adds it as a pre-commit hook.

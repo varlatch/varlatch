@@ -62,6 +62,7 @@ varlatch --assisted request -i -o response.json https://api.example.com/v1/items
   environment, Placeholders included, and masks the run's own credentials in
   its output. Inherited variables that are not Placeholders pass as they
   are: show only the names `varlatch --assisted context --json` lists under
-  `agentRun.placeholders`.
+  `agentRun.placeholders`. Showing a listed one discloses nothing:
+  `varlatch --assisted run -- printenv <NAME>`.
 - Commands that read from the server work only with `--agent-metadata`, and
   only for reading.
