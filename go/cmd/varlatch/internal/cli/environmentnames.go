@@ -5,7 +5,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -44,14 +43,20 @@ func (r *Run) sayEnvironments(err error) {
 	found, _ := jsval.Get(answer, "items")
 	items, _ := found.([]any)
 	var names []string
+	exists := false
 	for _, item := range items {
 		if name, ok := jsval.Get(item, "name"); ok {
 			if s, ok := name.(string); ok {
 				names = append(names, Printable(s))
+				exists = exists || s == used
 			}
 		}
+		// The server takes an environment's ID too.
+		if id, ok := jsval.Get(item, "id"); ok && id == any(used) {
+			exists = true
+		}
 	}
-	if len(names) == 0 || slices.Contains(names, Printable(used)) {
+	if len(names) == 0 || exists {
 		return
 	}
 	_ = r.warn("This project has no environment " + Printable(used) + ". It has: " + strings.Join(names, ", "))

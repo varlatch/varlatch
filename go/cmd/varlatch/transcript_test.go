@@ -141,7 +141,7 @@ var strictCases = map[string]string{
 	"5.1b-context/context.empty-flag":      "varlatch context: --environment (or -e) given twice",
 	"5.1b-context/status.lenient-options":  "varlatch status: unknown option --nosuch",
 	"5.1e-session/env.use.name-option":     "varlatch env use: unknown option --json",
-	"5.3a-values/list.lenient":             "varlatch values list: unknown option --nosuch",
+	"5.3a-values/list.lenient":             "varlatch values list: unknown option at argument 1, not shown since it may be a value (a value that begins with \"-\" goes after --)",
 	"5.3b-contracts/push.usage.last":       "varlatch contract push: --file needs a value",
 	"5.3c-types/usage.out-flag":            "varlatch types: --out needs a value",
 	"5.3c-types/usage.out-last":            "varlatch types: --out needs a value",
