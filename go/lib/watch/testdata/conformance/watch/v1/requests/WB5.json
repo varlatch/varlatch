@@ -1,0 +1,79 @@
+{
+  "vector": "WB5",
+  "title": "beat: patterns",
+  "source": "ADR-0072 Decision 1",
+  "note": "run ^[A-Za-z0-9_-]{22}$; installationId as protocol v1; held a JSON boolean.",
+  "cases": [
+    {
+      "name": "run of 21 characters",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"rrrrrrrrrrrrrrrrrrrrr\",\"held\":false}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "run"
+      }
+    },
+    {
+      "name": "run of 23 characters",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"rrrrrrrrrrrrrrrrrrrrrrr\",\"held\":false}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "run"
+      }
+    },
+    {
+      "name": "a padding character in run",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"rrrrrrrrrrrrrrrrrrrrr=\",\"held\":false}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "run"
+      }
+    },
+    {
+      "name": "a base64 plus in run",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"rrrrrrrrrrrrrrrrrrrrr+\",\"held\":false}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "run"
+      }
+    },
+    {
+      "name": "installationId without inst_",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"conformance\",\"run\":\"conformance-run-000001\",\"held\":false}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "installationId"
+      }
+    },
+    {
+      "name": "installationId one character over the longest",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"run\":\"conformance-run-000001\",\"held\":false}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "installationId"
+      }
+    },
+    {
+      "name": "held true",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":true}",
+      "expect": {
+        "accepted": true
+      },
+      "decoded": {
+        "held": true
+      }
+    }
+  ]
+}

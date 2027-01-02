@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { TriangleAlert } from "lucide-react";
-import type { OrganizationDeletion } from "@varlatch/protocol";
+import { Loader2, TriangleAlert } from "lucide-react";
+import type { AuditExportStatus, OrganizationDeletion } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
 import { formatDateTime, timeUntil, useNow } from "../../lib/time";
-import { Button, Callout, Input, SectionCard } from "../../components/ui";
+import { Button, Callout, Fold, Input, SectionCard } from "../../components/ui";
 import { useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
-import { useCapability } from "../projects/hooks";
-import { useIdentities } from "../access/shared";
+import { useCapability, useMeta } from "../projects/hooks";
+import { useIdentities, useOrganizationPermission, useOrganizationRole } from "../access/shared";
+import { auditExportKey } from "../security-controls/AuditExportCard";
 
 /**
  * Deleting an Organization (ADR-0051 Decisions 4, 5 and 11): a request
@@ -34,18 +35,49 @@ export function useOrganizationDeletion(org: string | undefined) {
   });
 }
 
-/** What scheduling, and the deletion it leads to, do and do not reach (Decision 10). */
-export function organizationDeletionConsequences(approvalNeeded: boolean): string[] {
+/**
+ * The audit export's drain, disclosed at deletion when the organization has
+ * a live export (ADR-0056 Decision 10).
+ */
+export const AUDIT_EXPORT_DRAIN =
+  "The audit export's key stays readable by this installation for up to 30 days after deletion, to deliver the final audit events. Nothing else does.";
+
+/** When the export's state could not be read: the disclosure never fails open. */
+export const AUDIT_EXPORT_UNKNOWN =
+  "The audit export's state could not be read. If this organization has one, its key stays readable by this installation for up to 30 days after deletion, to deliver the final audit events. Nothing else does.";
+
+/** What scheduling does, and the deletion it leads to: what someone must know before they ask. */
+export function organizationDeletionConsequences(approvalNeeded: boolean, auditExport: boolean | "unknown" = false): string[] {
   return [
-    "Now: the organization freezes. Changes are refused and reads still work, so a last copy can be made. Machine identities and webhooks are suspended, Sync Targets paused, and pending invitations revoked.",
-    `After the waiting period${approvalNeeded ? ", and another admin's approval" : ""}: every membership ends, machines are retired, values are erased and the organization's key is destroyed. There is no undo.`,
-    "Any admin can cancel until then. A cancel brings back the suspended machines and webhooks; Sync Targets stay paused, and invitations must be issued again.",
-    "Whoever can read the audit log then can still export it afterwards.",
-    "Values pushed to platforms and copies people revealed or downloaded are not reached: rotate them at their provider.",
-    "Backups taken before the deletion completes keep the data until their retention removes them, and restoring one brings it back.",
-    "PostgreSQL's old row versions and write-ahead log, its replicas and volume snapshots keep the data for a while. Requests already authorized may still hold keys or values in memory, and one in flight when the deletion runs may still complete.",
-    "A GitHub App stays installed on GitHub: uninstall or delete it there, and revoke copies of its private key. Installation tokens already issued stay valid until they expire.",
+    "Now: nobody can change anything. Reading still works, so you can make a last copy. Machines and webhooks stop, integrations stop sending, and open invitations end.",
+    `After the waiting period${approvalNeeded ? ", and another admin's approval" : ""}: everyone loses access and every value is erased. There is no undo.`,
+    "Until then any admin can cancel. Machines and webhooks come back; integrations stay paused, and invitations have to be sent again.",
+    ...(auditExport === "unknown" ? [AUDIT_EXPORT_UNKNOWN] : auditExport ? [AUDIT_EXPORT_DRAIN] : []),
   ];
+}
+
+/** What it does not reach (Decision 10), one click away in the same dialog. */
+export const NOT_REACHED = [
+  "Values that were sent to other platforms, and copies people saw or downloaded, are not erased. Replace them where they came from.",
+  "Backups made before then keep everything until they are removed themselves, and restoring one brings it back.",
+  "The database file's free pages and write-ahead log, and snapshots of its volume, keep the data for a while. Requests already authorized may still hold keys or values in memory, and one in flight when the deletion runs may still complete.",
+  "A GitHub App stays installed on GitHub: uninstall or delete it there, and revoke copies of its private key. Tokens already issued work until they expire.",
+  "Whoever can read the audit log then can still export it afterwards.",
+];
+
+/**
+ * Whether the organization has a live audit export, read when an admin asks
+ * to delete it, so the confirmation never misses it while a read is
+ * loading: "unknown" when the read fails. Never asked of a server without
+ * audit export, nor on the page's load.
+ */
+async function readLiveAuditExport(fetch: () => Promise<AuditExportStatus>): Promise<boolean | "unknown"> {
+  try {
+    const state = (await fetch()).export?.state;
+    return state === "active" || state === "draining";
+  } catch {
+    return "unknown";
+  }
 }
 
 /** The request's state in words, for the card and the banner. */
@@ -59,12 +91,14 @@ export function deletionState(deletion: OrganizationDeletion, name: (id: string)
 
 function useMembership(org: string) {
   const { identityId: me } = useSession();
-  const identities = useIdentities(org);
+  const identityRead = useOrganizationPermission(org, "identity.read");
+  const orgRole = useOrganizationRole(org);
+  const identities = useIdentities(identityRead === "denied" ? undefined : org);
   const people = (identities.data?.items ?? []).filter((i) => i.kind === "human" && !i.removedAt);
   const names = new Map((identities.data?.items ?? []).map((i) => [i.id, i.name] as const));
   return {
     me,
-    admin: people.find((p) => p.id === me)?.orgRole === "admin",
+    admin: orgRole === "admin" || people.find((p) => p.id === me)?.orgRole === "admin",
     admins: people.filter((p) => p.orgRole === "admin").length,
     name: (id: string) => (id === me ? "you" : (names.get(id) ?? id)),
   };
@@ -79,6 +113,15 @@ export function OrganizationDeletionCard({ org, slug, id }: { org: string; slug:
   const now = useNow();
   const deletion = useOrganizationDeletion(org);
   const { me, admin, admins, name } = useMembership(org);
+  const meta = useMeta();
+  const auditExportSupported = useCapability("audit.storage-export");
+  // One confirmation at a time: the export's state is read before it opens.
+  // The ref guards against a second submit; the button is never disabled
+  // for it, since a focused button that becomes disabled loses focus, and
+  // the confirmation would then hand focus back to nothing on Cancel.
+  const asking = useRef(false);
+  const [readingState, setReadingState] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
   const [days, setDays] = useState("7");
   const afterDays = /^\d+$/.test(days) && Number(days) >= 1 && Number(days) <= 30 ? Number(days) : null;
   const done = async (title: string, description?: string) => {
@@ -97,28 +140,61 @@ export function OrganizationDeletionCard({ org, slug, id }: { org: string; slug:
   });
   const cancel = useMutation({
     mutationFn: (deletionId: string) => api.cancelOrganizationDeletion(org, deletionId),
-    onSuccess: () => done("Deletion cancelled", "Suspended machines and webhooks are back; Sync Targets stay paused."),
+    onSuccess: () => done("Deletion cancelled", "Machines and webhooks are back; integrations stay paused."),
     onError: (err) => toast.error("Could not cancel the deletion", { description: errorMessage(err) }),
   });
   if (!slug) return null;
   const open = deletion.data ?? null;
 
   const askSchedule = async () => {
-    if (afterDays === null) return;
-    const ok = await confirm({
-      title: `Delete organization ${slug}?`,
-      description: `It freezes now and is deleted no earlier than ${afterDays} ${afterDays === 1 ? "day" : "days"} from now.`,
-      consequences: organizationDeletionConsequences(admins > 1).map((text) => ({ text })),
-      confirmLabel: "Schedule deletion",
-      tone: "danger",
-      typeToConfirm: slug,
-    });
-    if (ok) schedule.mutate(afterDays);
+    if (afterDays === null || asking.current) return;
+    asking.current = true;
+    setReadingState(true);
+    let ok = false;
+    try {
+      // Before the server's capabilities are known, whether it has audit
+      // export is not: the disclosure says the state could not be read.
+      const auditExport =
+        meta.data === undefined
+          ? "unknown"
+          : auditExportSupported
+            ? await readLiveAuditExport(() => qc.fetchQuery({ queryKey: auditExportKey(org), queryFn: () => api.getAuditExport(org), staleTime: 0, retry: false }))
+            : false;
+      setReadingState(false);
+      ok = await confirm({
+        title: `Delete organization ${slug}?`,
+        description: `It stops now and is deleted no earlier than ${afterDays} ${afterDays === 1 ? "day" : "days"} from now.`,
+        consequences: organizationDeletionConsequences(admins > 1, auditExport).map((text) => ({ text })),
+        body: (
+          <Fold title="What this doesn't erase" data-testid="org-deletion-not-reached">
+            <ul className="list-disc space-y-2 pl-4 text-[13px]">
+              {NOT_REACHED.map((text) => (
+                <li key={text}>{text}</li>
+              ))}
+              {id && (
+                <li>
+                  To export the audit log afterwards: <code className="break-all rounded bg-inset px-1 font-mono">varlatch audit export --deleted-org {id}</code>
+                </li>
+              )}
+            </ul>
+          </Fold>
+        ),
+        confirmLabel: "Schedule deletion",
+        tone: "danger",
+        typeToConfirm: slug,
+      });
+      if (ok) schedule.mutate(afterDays);
+    } finally {
+      asking.current = false;
+      setReadingState(false);
+      // Cancelled or dismissed: keyboard focus goes back where it was.
+      if (!ok) form.current?.querySelector<HTMLButtonElement>("button[type=submit]")?.focus();
+    }
   };
   const askApprove = async (d: OrganizationDeletion) => {
     const ok = await confirm({
       title: `Approve the deletion of ${slug}?`,
-      description: `${deletionState(d, name, now).runs} Then every membership ends, machines are retired, values are erased and the organization's key is destroyed. There is no undo.`,
+      description: `${deletionState(d, name, now).runs} Then everyone loses access and every value is erased. There is no undo.`,
       confirmLabel: "Approve deletion",
       tone: "danger",
       typeToConfirm: slug,
@@ -129,9 +205,9 @@ export function OrganizationDeletionCard({ org, slug, id }: { org: string; slug:
     const ok = await confirm({
       title: `Cancel the deletion of ${slug}?`,
       consequences: [
-        { text: "The organization is no longer frozen." },
-        { text: "Machine identities and webhooks the request suspended are back." },
-        { text: "Sync Targets stay paused: resume them when you choose. Revoked invitations must be issued again." },
+        { text: "Changes are possible again." },
+        { text: "Machines and webhooks work again." },
+        { text: "Integrations stay paused: resume them when you choose. Invitations have to be sent again." },
       ],
       confirmLabel: "Cancel deletion",
       cancelLabel: "Keep it scheduled",
@@ -143,7 +219,7 @@ export function OrganizationDeletionCard({ org, slug, id }: { org: string; slug:
     <SectionCard
       id="settings-danger"
       title="Delete organization"
-      description="Deleting is a request: the organization freezes at once and is deleted after a waiting period."
+      description="It stops at once and is deleted after a waiting period. Until then you can cancel."
       className="scroll-mt-6 border-deny/40"
       data-testid="settings-danger"
     >
@@ -175,18 +251,9 @@ export function OrganizationDeletionCard({ org, slug, id }: { org: string; slug:
           </Callout>
         ) : (
           <>
-            <ul className="list-disc space-y-1.5 pl-5 text-[13px] text-fg/90">
-              {organizationDeletionConsequences(admins > 1).map((text) => (
-                <li key={text}>{text}</li>
-              ))}
-            </ul>
-            {id && (
-              <p className="text-[13px] text-muted">
-                Afterwards, the audit log is exported with <code className="rounded bg-inset px-1 font-mono">varlatch audit export --deleted-org {id}</code>.
-              </p>
-            )}
             {admin ? (
               <form
+                ref={form}
                 className="flex flex-wrap items-end gap-3"
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -205,7 +272,15 @@ export function OrganizationDeletionCard({ org, slug, id }: { org: string; slug:
                     data-testid="org-deletion-days"
                   />
                 </label>
-                <Button type="submit" variant="danger" disabled={afterDays === null} loading={schedule.isPending} data-testid="delete-org">
+                <Button
+                  type="submit"
+                  variant="danger"
+                  disabled={afterDays === null}
+                  loading={schedule.isPending}
+                  aria-busy={readingState || undefined}
+                  icon={readingState ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : undefined}
+                  data-testid="delete-org"
+                >
                   Delete organization…
                 </Button>
               </form>
@@ -240,7 +315,7 @@ export function DeletionBanner({ org }: { org: string | undefined }) {
         </Link>
       }
     >
-      {state.runs} Until then changes are refused; reads still work, so a last copy can be made.
+      {state.runs} Until then nobody can change anything. Reading still works, so you can make a last copy.
       {state.approval ? ` ${state.approval}` : ""}
     </Callout>
   );

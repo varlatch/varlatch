@@ -1,8 +1,10 @@
 # Moving an installation to another address
 
-An installation's public URL (`VARLATCH_PUBLIC_URL`) is the address people
-open in the browser. Use `varlatch move` to change it: for a new domain, or
-to go from a tailnet address to a public one.
+An installation's public URL ([`public_url`](../self-hosting/configuration.md#public_url))
+is the address people open in the browser. Use `varlatch move` to change it,
+for example for a new domain. To move to another host at the same address,
+[restore a backup](backup.md#restore-on-a-fresh-host-or-retry-an-interrupted-restore)
+there instead. To move from 0.23.1 to 0.50, [migrate](migrate-to-0.50.md).
 
 ## What a move changes
 
@@ -16,9 +18,8 @@ anywhere else. So a move is a re-enrollment event:
 - **Each person enrolls a new passkey on the same identity**, with a
   one-time link the move prints. Their access, memberships, grants, and
   audit history stay as they are.
-- **Passkeys and the dashboard stop working at the old address.** With the
-  public or tailnet ingress it stops answering. With the external ingress,
-  your own proxy decides.
+- **Passkeys and the dashboard stop working at the old address.** With
+  public HTTPS it stops answering. With your own proxy, the proxy decides.
 
 What keeps working:
 
@@ -30,53 +31,56 @@ What keeps working:
   audience, not this address. Only the jobs' `--server` changes.
 - **Sync Targets and webhooks.** They store where Varlatch sends values and
   events, not this address.
+- **The tailnet node,** if there is one: it keeps its name and state.
 
-Two things need a decision before you move:
-
-- **Tailnet Constraints**, when you leave the tailnet ingress. Without it,
-  nothing reaches the tailnet listener, so the access they guard is denied
-  until you remove them (`varlatch tailnet requirements`, then `varlatch
-  tailnet remove <id>`).
-- **Open invitations.** Their links keep working, but they name the old
-  address. Send people the same link with the new address in front of
-  `/enroll#`.
+Open invitations need a decision before you move. Their links keep working,
+but they name the old address. Send people the same link with the new
+address in front of `/enroll#`.
 
 ## Before you start
 
-- The new address works: for the public ingress, its DNS record points at
-  this host and ports 80 and 443 are reachable, as in the
-  [deployment guide](../../infra/compose/README.md).
-- The backup key (or its passphrase file) and the Root KEK file, as for an
-  upgrade: the move takes an archive first and verifies it.
-- A way to send each person their link that you trust, and a word to them
-  that their passkey will stop working.
+- The new address works. With public HTTPS, its DNS record points at this
+  host and ports 80 and 443 are reachable. With your own proxy, the proxy
+  forwards the new address to `varlatchd`.
+- You have a way to send each person their link that you trust, and have
+  told them that their passkey will stop working.
 
 ## Move
 
-From the Compose directory, on the host:
+On the host:
 
 ```sh
-varlatch move --public-url https://vault.example.org \
-  --bek-file /path/to/backup-key --kek-file /path/to/varlatch-kek
+sudo varlatch move --public-url https://vault.example.org
 ```
 
-Add `--ingress public` or `--ingress external` when the ingress changes too,
-for example when you leave the tailnet. The command:
+Add `--ingress public` or `--ingress external` when that changes too:
+`public` is `varlatchd`'s own HTTPS, `external` is your own proxy. A
+localhost installation needs one of them. The command:
 
 1. Reads what the move affects and prints it: the number of people,
-   passkeys, and sessions, and any Tailnet Constraints or open invitations.
-   It asks before it changes anything (`--yes` skips the question).
-2. Takes an archive in the Compose directory's `backups/` and verifies it
-   against the release the installation runs. Restoring it is the way back.
-3. Writes the new address to `varlatch-install.json` and `.env`, and starts
-   the installation with it. With the public ingress, it waits for the
-   certificate.
-4. Gives the Application Plane (Convex) the new token issuer.
-5. Removes the passkeys of the old address, ends every browser session, and
-   revokes the dashboard's tokens.
-6. Prints one link per person, Installation Admins first, and waits until an
-   Installation Admin has enrolled a passkey. Then it checks the
-   installation's health, as setup does.
+   passkeys, and sessions. It asks before it changes anything (`--yes`
+   skips the question, and is needed without a terminal).
+2. Takes an archive, verifies it and prints its path. Restoring it is the
+   way back. **Copy it out of `/var/lib/varlatch/backups` now:** there it is
+   an ordinary archive, which later backups push out
+   ([`backup_keep`](../self-hosting/configuration.md#backup_keep)).
+3. Writes the new address to `/etc/varlatch/varlatchd.conf`, and restarts
+   `varlatchd` with it. With public HTTPS, it waits up to five minutes for
+   `varlatchd`'s own HTTPS listener (`listen_https`, on this host) to serve
+   a certificate for the new address that this host trusts: one that
+   chains to the host's system roots, or to the roots in
+   [`acme_ca_root`](../self-hosting/configuration.md#acme_ca_root) when
+   that is set (a private authority's, which the browsers that open the
+   installation trust as well). It checks only that listener: anything in
+   front of it, such as another public port forwarded to it, a CDN or a
+   proxy, is yours to check before the move goes on. With your own proxy
+   (the external ingress) there is no certificate check at all: make sure
+   the proxy serves the new address with a certificate browsers trust
+   before you move.
+4. Removes the passkeys of the old address, and ends every browser session.
+5. Prints one link per person, Installation Admins first, and waits until an
+   Installation Admin has enrolled a passkey. With `--no-wait` it exits 75
+   instead.
 
 Open your own link first. Then send each person theirs. A link works once,
 for that person only, and expires after 24 hours (`--reenroll-hours`, up to
@@ -86,63 +90,84 @@ Need new links, for someone who missed theirs or for a person who lost a
 passkey later:
 
 ```sh
-varlatch admin reenroll --identity <identity-id>   # or --all
+sudo varlatch admin reenroll --identity <identity-id>   # or --all
 ```
 
 A new link for a person revokes the unused one before it.
 
 ## If the move stops
 
-Run `varlatch move` again, without `--public-url`. `varlatch-move.json`
-records how far the move got, so a rerun takes no second archive, issues no
-new links, and never removes passkeys people already enrolled at the new
-address. The server also records the address of the last move, and refuses
-to remove passkeys a second time. `varlatch setup` refuses to run while a
-move is open.
+Run `sudo varlatch move` again, without `--public-url`. The host records
+how far the move got, so a rerun takes no second archive, issues no new
+links, and never removes passkeys people already enrolled at the new
+address. Only one `varlatch move` (or `--abandon`) runs at a time: another
+one stops at once and changes nothing.
 
-If `varlatch-move.json` itself is damaged, every command refuses to guess.
-`varlatchd admin move-facts` (in the `varlatchd` container) shows the address
-varlatchd runs at and how many passkeys exist: zero means the old ones were
-removed. Write the file back with `from`, `to`, both ingresses, and the
-archive's path, then run `varlatch move` again.
+A certificate this host does not trust stops the move before any passkey
+is removed: for example, one from Let's Encrypt's staging directory
+([`acme_ca`](../self-hosting/configuration.md#acme_ca)) for a trial run,
+which no browser trusts. The command names the certificate's issuer and
+why, and prints the command that starts the same move again. To move for
+real, give the move up (`sudo varlatch move --abandon`, below), set `acme_ca` to an authority browsers trust (or `acme_ca_root` for
+a private one), restart `varlatchd`, and run that command. An expired
+certificate may still be renewed: rerunning `sudo varlatch move` waits
+again.
+
+Before it removes the passkeys, the move also checks that the running
+`varlatchd` serves the new address on the ingress the move is for. If the
+configuration was changed in between, it stops and removes nothing.
 
 ## Going back
 
 Give the move up:
 
 ```sh
-varlatch move --abandon
+sudo varlatch move --abandon
 ```
 
-It puts the old address back in `varlatch-install.json` and `.env` and
-closes the move. It says whether the old passkeys were already removed:
+It puts the old address back in `varlatchd.conf`, restarts `varlatchd`, and
+prints the archive the move took and the command that restores it. When
+the move recorded that it removed the old passkeys, it says so; otherwise
+it says "if they were removed", since a move that stopped right after
+removing them has no record of it (you can tell by whether a passkey
+still signs in at the old address). If they were removed, restore that
+archive.
+[Close every way in](backup.md#keep-clients-away) first:
 
-- **Not removed yet** (the move stopped before step 5): run `varlatch setup`,
-  and the installation is back at its old address.
-- **Removed**: restore the archive the move took (it prints the path, see
-  [Backup and recovery](backup.md)), then run `varlatch setup`. Passkeys
-  enrolled at the new address are not in that archive, and would not work at
-  the old address anyway.
+```sh
+sudo systemctl stop varlatchd
+sudo varlatch admin backup restore --in <your copy of it>
+```
+
+Only when it says `Restore completed`:
+
+```sh
+sudo systemctl start varlatchd
+```
+
+Every change since the move began is lost with it, revocations included. The
+installation is held: put right what changed, then run
+`sudo varlatch admin restore resume` and open it again
+([Put an archive back](backup.md#put-an-archive-back-on-the-same-host), which
+also says what to do when the restore is refused). Passkeys enrolled at the
+new address are not in that archive, and would not work at the old address
+anyway.
 
 ## Afterwards
 
 - Point the old DNS name elsewhere, or remove it.
-- Leaving the tailnet: remove the old node in the Tailscale admin console.
-  Its state stays in the `tailscale-state` volume until you remove it.
-- With the public ingress, the old address's certificate stays in Caddy's
-  data volume, unused.
+- With public HTTPS, the old address's certificate stays in
+  `/var/lib/varlatch/acme`, unused.
 
 ## Limits
 
-- **Moving to the tailnet ingress is not supported yet.** The Tailscale node
-  keeps its own name and state. Set up a new installation on the tailnet and
-  restore an archive into it instead.
-- **Changing only the ingress, at the same address, is not supported yet.**
-  Every passkey would keep working, so it is not a move.
-- **Coolify installations** have no `varlatch-install.json`, so there is no
-  `varlatch move`. Do the same steps by hand: take and verify an archive;
-  change `VARLATCH_PUBLIC_URL` in Coolify and redeploy (each deploy runs
-  `convex-deploy`, which gives Convex the new issuer); then run, in the
-  `varlatchd` container, `node dist/cli.js admin public-url-changed --from
-  <old address>` once (a second run is refused) and `node dist/cli.js admin
-  reenroll --all`.
+- **Moving to the tailnet ingress is not supported:** the tailnet node
+  keeps its own name and state.
+- **Changing only the ingress, at the same address, is not a move:** every
+  passkey keeps working. Edit `varlatchd.conf` and restart.
+- **In the container image,** `varlatch move` does not apply: it drives the
+  systemd service. Do the same steps by hand. Take an archive
+  (`varlatchd admin backup run`), change `public_url` in the configuration
+  file and restart the container, then run `varlatchd admin
+  public-url-changed --from <old address>` once in it (a second run is
+  refused), and `varlatchd admin reenroll --all`.

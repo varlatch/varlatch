@@ -1,0 +1,52 @@
+{
+  "vector": "P1",
+  "title": "GET /v1/meta",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "the positive answer",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "accepted",
+      "expect": {
+        "minArchiveBytes": "16384"
+      }
+    },
+    {
+      "name": "uploadHeaders in another order and case",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"Content-MD5\",\"CONTENT-LENGTH\"]}",
+      "outcome": "accepted"
+    },
+    {
+      "name": "protocol 2 is unsupported, not malformed",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":2,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "unsupported"
+    },
+    {
+      "name": "uploadHeaders with a third name",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\",\"x-amz-acl\"]}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "uploadHeaders with one name twice",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"Content-Length\"]}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "uploadHeaders missing content-md5",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\"]}",
+      "outcome": "malformed"
+    }
+  ]
+}

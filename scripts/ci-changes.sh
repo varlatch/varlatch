@@ -12,13 +12,32 @@
 #       manifests, tsconfig.base.json, scripts/, infra/, CI itself), else
 #       tests=affected. Here every *.md and docs/ path is documentation,
 #       CHANGELOG.md included: no package's tests read one, and the checks
-#       that do read them run on every pull request. The paths behind each
-#       answer go to stderr.
+#       that do read them run on every pull request. The Go rewrite (go/ and
+#       .github/workflows/go.yml, ADR-0059) counts as neither: go.yml checks
+#       it, and the TypeScript jobs have nothing to test there. A pull
+#       request that changes only Go files and documentation answers
+#       code=false and tests=affected (no package), so it runs the test job's
+#       repository-wide checks (licenses, notices, the changelog section,
+#       the build) and the secret scan, and skips every TypeScript test. A
+#       mixed change answers for its other paths. The exceptions are the Go
+#       test data that a package's tests produce or read. varlatchd's (SHARED:
+#       the authorization and audit vectors, the Node.js IDNA table, the HTTP
+#       known differences) and packages/sync's (SYNC_SHARED) count as code,
+#       in @varlatch/varlatchd and @varlatch/sync, so a change to them runs
+#       the tests that check them against the TypeScript code (and the other
+#       code=true jobs). The Go CLI's (CLI_SHARED: its vectors, transcripts
+#       and inventory, which apps/cli's tests compare with what the
+#       TypeScript CLI does) stay Go files here, but `affected` selects
+#       @varlatch/cli for them, and with it @varlatch/accessor-python, as for
+#       any CLI change. The paths behind each answer go to stderr.
 #
 #   scripts/ci-changes.sh affected <base>
 #       Prints the names of the packages to test when tests=affected: those
 #       with a changed file since <base> (committed or not), and every package
-#       that depends on them. Documentation inside a package selects nothing.
+#       that depends on them, @varlatch/varlatchd for a SHARED file,
+#       @varlatch/sync for a SYNC_SHARED one, @varlatch/cli for a CLI_SHARED
+#       one, and @varlatch/accessor-python whenever @varlatch/cli is selected.
+#       Documentation inside a package selects nothing.
 #
 # pnpm's own selector (`--filter "...[<base>]"`) maps a changed file outside
 # every package to the workspace root project, which no package depends on
@@ -32,29 +51,46 @@ REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 # Documentation, and the documentation that CI checks or ships in images.
 DOCS='\.md$|^docs/'
 CHECKED_DOCS='^(CHANGELOG|THIRD-PARTY-NOTICES)\.md$'
+# Local developer and agent helpers outside CI's TypeScript test graph: they
+# still trigger repo-wide checks (license map, notices, secret scan) without
+# forcing a full TypeScript package test run.
+LOCAL_TOOLS='^scripts/(pre-pr-check|fast-check)\.sh$|^\.agents/|^\.claude/'
+# The Go rewrite, which go.yml checks.
+GO='^go/|^\.github/workflows/go\.yml$'
+# Go test data that packages/sync's tests produce and replay
+# (go-vectors.test.ts).
+SYNC_SHARED='^go/lib/sync/testdata/ts-exchanges\.json$'
 
 # True when a path lies inside a workspace package (pnpm-workspace.yaml).
 in_package() {
   local top name rest
   IFS=/ read -r top name rest <<< "$1"
   case $top in
-    convex) [ -n "$name" ] ;;
-    packages | services | apps) [ -n "$rest" ] && [ -f "$REPO_ROOT/$top/$name/package.json" ] ;;
+    packages | apps) [ -n "$rest" ] && [ -f "$REPO_ROOT/$top/$name/package.json" ] ;;
     *) return 1 ;;
   esac
 }
 
 classify() {
-  local path total=0 code=0 global=()
+  local path total=0 code=0 go=0 global=()
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     total=$((total + 1))
+    if [[ $path =~ $SYNC_SHARED ]]; then code=$((code + 1)); continue; fi
+    if [[ $path =~ $GO ]]; then go=$((go + 1)); continue; fi
+    if [[ $path =~ $LOCAL_TOOLS ]]; then continue; fi
     if [[ $path =~ $CHECKED_DOCS ]] || ! [[ $path =~ $DOCS ]]; then code=$((code + 1)); fi
     if ! [[ $path =~ $DOCS ]] && ! in_package "$path"; then global+=("$path"); fi
   done
   if [ "$code" -eq 0 ]; then
     echo "code=false"
-    echo "code: false, all $total changed file(s) are documentation that no check reads." >&2
+    if [ "$go" -eq 0 ]; then
+      echo "code: false, all $total changed file(s) are documentation that no check reads." >&2
+    elif [ "$go" -eq "$total" ]; then
+      echo "code: false, all $total changed file(s) are Go files, which go.yml checks." >&2
+    else
+      echo "code: false, $go of $total changed file(s) are Go files, which go.yml checks; the rest are documentation that no check reads." >&2
+    fi
   else
     echo "code=true"
     echo "code: true, $code of $total changed file(s) are code or checked documentation." >&2
@@ -85,11 +121,10 @@ affected() {
     rest=${rest%%:*}
     names+=("${rest%@*}")
   done <<< "$listing"
-  # The Python accessor's tests read the contract and accessor vectors and
-  # run the CLI's generator without depending on those packages; each of them
-  # selects the CLI, so the CLI stands in for all three.
-  if [[ " ${names[*]} " == *" @varlatch/cli "* ]] && [[ " ${names[*]} " != *" @varlatch/accessor-python "* ]]; then
-    names+=("@varlatch/accessor-python")
+  # packages/sync's tests replay its Go test data (SYNC_SHARED).
+  if (cd "$REPO_ROOT" && { git diff --name-only "$base"; git ls-files --others --exclude-standard; }) | grep -E "$SYNC_SHARED" >/dev/null &&
+    [[ " ${names[*]} " != *" @varlatch/sync "* ]]; then
+    names+=("@varlatch/sync")
   fi
   if [ "${#names[@]}" -eq 0 ]; then
     echo "No package changed since ${base}." >&2

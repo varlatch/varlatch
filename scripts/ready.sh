@@ -21,8 +21,8 @@ pushed=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
 [ -n "$pushed" ] || die "origin has no branch $branch; push it first: git push -u origin $branch"
 [ "$pushed" = "$head" ] || die "origin's $branch is at ${pushed:0:12}, HEAD is at ${head:0:12}; push (or pull) first, so CI tests what is verified here."
 
-if ! pr=$(gh pr view "$branch" --json number,isDraft,state,baseRefName,url --jq '[.number, .isDraft, .state, .baseRefName, .url] | @tsv' 2>&1); then
-  echo "$pr" >&2
+# gh also prints hints on stderr when it succeeds: only stdout is the answer.
+if ! pr=$(gh pr view "$branch" --json number,isDraft,state,baseRefName,url --jq '[.number, .isDraft, .state, .baseRefName, .url] | @tsv'); then
   die "no pull request found for $branch; open one as a draft: gh pr create --draft"
 fi
 IFS=$'\t' read -r number draft state base url <<< "$pr"

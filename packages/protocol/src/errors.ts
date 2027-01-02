@@ -37,8 +37,30 @@ export const ERROR_CODES = [
   // with an operation that cannot use it (details.reason).
   "STEP_UP_REQUIRED",
   "APPROVAL_INVALID",
-  // Security Controls (ADR-0054 Decision 1): a mode this server does not offer yet.
+  // Security Controls (ADR-0054 Decision 1): a mode this server does not
+  // offer for that control (details: control, mode, availableModes).
   "CONTROL_MODE_UNAVAILABLE",
+  // credential-lifetime at enforce (ADR-0054 Decision 5): a machine
+  // credential asked for with a lifetime above the Organization's maximum
+  // (details: control, requestedTtlSeconds, maxTtlSeconds). Nothing was
+  // issued; ask again with a lifetime of at most maxTtlSeconds.
+  "CREDENTIAL_LIFETIME_EXCEEDED",
+  // The incident freeze (ADR-0055): refused while the Organization is
+  // frozen (details: freezeId, frozenAt). Final for the request: do not retry.
+  "ORGANIZATION_FROZEN",
+  // passkey-verification (ADR-0054 Decision 7): this Organization needs a
+  // sign-in by a trusted passkey that verified the person (details:
+  // control, reason). Sign in again; retrying the same credential will not help.
+  "PASSKEY_VERIFICATION_REQUIRED",
+  // Moving an app in through an import allowance: more people or machines
+  // could reach the moved Secrets than the allowance's admin approved
+  // (details: reason, widened). Ask an admin for a new allowance.
+  "ALLOWANCE_AUDIENCE_CHANGED",
+  // Handing a move over: the application, its Connection, a permission, the
+  // import allowance, the Contract or who could reach the moved Secrets
+  // changed since the plan or its approval, so the move was invalidated and
+  // nothing created (details: reason, moveId, version). Plan the move again.
+  "MOVE_CHANGED",
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
@@ -104,6 +126,19 @@ export const CAPABILITIES = [
   "security.report",
   "security.approval-keys",
   "organizations.permissions",
+  "installation.outbound",
+  // GET /cli/varlatch.cjs, /install.sh and /install.ps1 answer (ADR-0058 Decision 3).
+  "cli.download",
+  "security.refused-destinations",
+  "organizations.incident-freeze",
+  // An Organization's audit export to object storage (ADR-0056).
+  "audit.storage-export",
+  // Security Controls this server can enforce (ADR-0054 step 4), one per
+  // control, unlocked by the release that builds its full guarantee.
+  "security.enforce.requirement-protection",
+  "security.enforce.credential-lifetime",
+  "security.enforce.passkey-verification",
+  "security.enforce.admin-step-up",
 ] as const;
 
 export type Capability = (typeof CAPABILITIES)[number];

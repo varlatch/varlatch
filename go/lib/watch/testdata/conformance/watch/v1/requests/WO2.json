@@ -1,0 +1,98 @@
+{
+  "vector": "WO2",
+  "title": "the beat's order of checks",
+  "source": "ADR-0072 Decision 1; as ADR-0040, O1 and O2",
+  "note": "credential: none (no Authorization), basic (not a bearer token), unknown (a Watcher Credential never issued), revoked (the slot's previous one, after a re-pair), delivery (the slot's Delivery Credential); valid otherwise.",
+  "cases": [
+    {
+      "name": "the hold before a missing credential",
+      "route": "watch-beat",
+      "credential": "none",
+      "hold": true,
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":1.0}",
+      "expect": {
+        "status": 503,
+        "code": "MAINTENANCE"
+      }
+    },
+    {
+      "name": "the hold before a valid beat",
+      "route": "watch-beat",
+      "hold": true,
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false}",
+      "expect": {
+        "status": 503,
+        "code": "MAINTENANCE"
+      }
+    },
+    {
+      "name": "no credential and a bad body",
+      "route": "watch-beat",
+      "credential": "none",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":1.0}",
+      "expect": {
+        "status": 401,
+        "code": "AUTHENTICATION_REQUIRED"
+      }
+    },
+    {
+      "name": "a basic credential",
+      "route": "watch-beat",
+      "credential": "basic",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false}",
+      "expect": {
+        "status": 401,
+        "code": "AUTHENTICATION_REQUIRED"
+      }
+    },
+    {
+      "name": "an unknown credential and a bad body",
+      "route": "watch-beat",
+      "credential": "unknown",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":1.0}",
+      "expect": {
+        "status": 401,
+        "code": "INVALID_CREDENTIAL"
+      }
+    },
+    {
+      "name": "a Delivery Credential",
+      "route": "watch-beat",
+      "credential": "delivery",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false}",
+      "expect": {
+        "status": 401,
+        "code": "INVALID_CREDENTIAL"
+      }
+    },
+    {
+      "name": "a revoked credential and a bad body",
+      "route": "watch-beat",
+      "credential": "revoked",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":1.0}",
+      "expect": {
+        "status": 401,
+        "code": "CREDENTIAL_REVOKED"
+      }
+    },
+    {
+      "name": "a valid credential and a bad body",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":1.0}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "held"
+      }
+    },
+    {
+      "name": "another installation's ID",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_another\",\"run\":\"conformance-run-000001\",\"held\":false}",
+      "expect": {
+        "status": 409,
+        "code": "INSTALLATION_MISMATCH"
+      }
+    }
+  ]
+}

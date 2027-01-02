@@ -11,7 +11,8 @@ import { dotenvLine, type ServerItem } from "./model";
  * the caller passes the current object, not the one the dialog opened with.
  * When the environment turns tailnet-only the loaded values are dropped, and
  * a load or an export started before is discarded when it lands, so no file
- * is written from values the dashboard may no longer show.
+ * is written from values the dashboard may no longer show. The same holds
+ * once the dialog is gone from the screen.
  *
  * A tailnet-only environment exports through the tailnet endpoint while
  * this tab is connected, never through the dashboard's origin (ADR-0046);
@@ -25,15 +26,17 @@ export function useExport(
    * Record the reads as "read for export" (capability disclosure.purpose.export,
    * ADR-0053). Nothing is read until `ready`: the capability must be known first.
    */
-  opts: { exportPurpose?: boolean; ready?: boolean } = {},
+  opts: { exportPurpose?: boolean; ready?: boolean; canReveal?: boolean } = {},
 ) {
   const ready = opts.ready ?? true;
+  const canReveal = opts.canReveal ?? false;
   const purpose = opts.exportPurpose ? ({ purpose: "export" } as const) : {};
   const { api: ordinary } = useSession();
   const { connection, client: tailnetClient } = useTailnetConnection();
   const [items, setItems] = useState<ServerItem[] | null>(null);
   const [withheld, setWithheld] = useState<Set<string>>(new Set());
-  const [includeSecrets, setIncludeSecrets] = useState(false);
+  const [includeSecretsState, setIncludeSecrets] = useState(false);
+  const includeSecrets = canReveal && includeSecretsState;
   const [error, setError] = useState<unknown>(null);
   const isProtected = isTailnetOnly(env ?? undefined);
   const api = isProtected ? tailnetClient : ordinary;
@@ -64,7 +67,22 @@ export function useExport(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, org, project, key, ready, opts.exportPurpose]);
 
-  const secrets = (items ?? []).filter((i) => i.sensitive);
+  // Drop any secret-inclusion selection if reveal permission goes away while open.
+  useEffect(() => {
+    if (!canReveal) setIncludeSecrets(false);
+  }, [canReveal]);
+
+  // Gone from the screen (the dialog closed, or the Organization's view was
+  // reset for another role): a disclosure still in flight writes no file.
+  useEffect(
+    () => () => {
+      generation.current += 1;
+    },
+    [],
+  );
+
+  // A one-time code's seed and an OAuth connection are never exported, and never asked for.
+  const secrets = (items ?? []).filter((i) => i.sensitive && !i.totp && !i.oauth);
   const plain = (items ?? []).filter((i) => !i.sensitive && !withheld.has(i.name) && i.value != null);
   // Values no `.env` line carries safely to every loader; never written.
   const unwritable = plain.filter((i) => dotenvLine(i.name, i.value as string) === null).map((i) => i.name);
@@ -87,7 +105,11 @@ export function useExport(
       lines.push(line ?? `# ${name}: not written, tools would load its value differently`);
     };
     for (const item of [...items].sort((a, b) => a.name.localeCompare(b.name))) {
-      if (item.sensitive) {
+      if (item.oauth) {
+        lines.push(`# ${item.name}: OAuth connection, never exported`);
+      } else if (item.totp) {
+        lines.push(`# ${item.name}: one-time code, never exported`);
+      } else if (item.sensitive) {
         const value = disclosed.get(item.name);
         if (value !== undefined) write(item.name, value);
         else lines.push(`# ${item.name}: secret, not exported`);

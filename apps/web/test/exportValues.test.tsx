@@ -31,7 +31,7 @@ const values: EffectiveConfiguration = {
 let hook: ReturnType<typeof useExport>;
 let root: ReactTestRenderer | undefined;
 function Probe({ e }: { e: Environment | null }) {
-  hook = useExport("acme", "api", e);
+  hook = useExport("acme", "api", e, { canReveal: true });
   return null;
 }
 async function render(e: Environment | null) {

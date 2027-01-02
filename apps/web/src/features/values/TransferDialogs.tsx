@@ -4,6 +4,7 @@ import { Download, FileWarning, Lock, ShieldAlert, Wifi } from "lucide-react";
 import type { Environment, Tier } from "@varlatch/protocol";
 import { TAILNET_ONLY_GUIDANCE } from "../../lib/tailnet";
 import { useTailnetConnection } from "../../lib/tailnetConnection";
+import { downloadIn, useViewScope } from "../../lib/orgView";
 import { TailnetConnectStatus } from "./TailnetOnly";
 import { Dialog } from "../../components/Dialog";
 import { Button, Callout, Checkbox, Field, Select, Skeleton, TierDot } from "../../components/ui";
@@ -118,18 +119,22 @@ export function ExportDialog({
   org,
   project,
   env,
+  canReveal = false,
   onClose,
 }: {
   org: string;
   project: string;
   env: Environment | null;
+  /** Whether the caller may reveal secrets (unconditionally or on the tailnet). */
+  canReveal?: boolean;
   onClose: () => void;
 }) {
   // `env` is the environment as it is now (the grid resolves it from current
   // data), so a Requirement added while the dialog is open takes effect here.
   const { items, withheld, secrets, plain, unwritable, includeSecrets, setIncludeSecrets, error: loadError, tailnetOnly, build } =
-    useExport(org, project, env, exportOptions(useMeta()));
+    useExport(org, project, env, { ...exportOptions(useMeta()), canReveal });
   const { connection, connect } = useTailnetConnection();
+  const scope = useViewScope();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // Set after a download that left values out, so the dialog can say which.
@@ -141,15 +146,8 @@ export function ExportDialog({
     setError("");
     try {
       const { text, filename, notWritten: left } = await build();
-      const blob = new Blob([text], { type: "text/plain" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.append(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      // Not written when the view ended after the values were read (the caller's role changed).
+      if (!downloadIn(scope, new Blob([text], { type: "text/plain" }), filename)) return;
       if (left.length > 0) setNotWritten(left);
       else onClose();
     } catch (err) {
@@ -190,7 +188,7 @@ export function ExportDialog({
               loading={busy}
               onClick={() => void download()}
             >
-              {includeSecrets ? "Reveal and download" : "Download"}
+              {includeSecrets ? "Download with secrets" : "Download"}
             </Button>
           </>
         )
@@ -227,19 +225,19 @@ export function ExportDialog({
             <span className="font-mono">{unwritable.join(", ")}</span>. {NOT_WRITTEN_REASON}
           </Callout>
         )}
-        {items && !notWritten && secrets.length > 0 && (
+        {items && !notWritten && canReveal && secrets.length > 0 && (
           <Checkbox
             data-testid="export-include-secrets"
             checked={includeSecrets}
             onChange={setIncludeSecrets}
             label={`Include ${plural(secrets.length, "secret")}`}
-            description="An audited disclosure, like revealing them on screen."
+            description="Recorded in the audit log, like showing them on screen."
           />
         )}
-        {includeSecrets && !notWritten && (
+        {canReveal && includeSecrets && !notWritten && (
           <Callout tone="warn" icon={<ShieldAlert size={15} />} title="This is an audited disclosure">
-            The secret values are revealed to this browser and written into the file. The disclosure is recorded in the
-            audit log; deleting the file does not undo it. A secret that no .env line carries safely is still revealed,
+            The secret values are sent to this browser and written into the file. The disclosure is recorded in the
+            audit log; deleting the file does not undo it. A secret that no .env line carries safely is still sent here,
             but left out of the file; the dialog names it after the download.
           </Callout>
         )}

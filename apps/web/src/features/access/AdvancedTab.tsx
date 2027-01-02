@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Filter, Monitor, MoreHorizontal, Plus, Sparkles, Tag, User, Wifi } from "lucide-react";
+import { Lock, Monitor, MoreHorizontal, Plus, Sparkles, Tag, User, Wifi } from "lucide-react";
 import type { Requirement, Tier } from "@varlatch/protocol";
+import { Destinations } from "./Destinations";
 import { useSession } from "../../lib/session";
 import { countdown, timeAgo, useNow } from "../../lib/time";
 import {
   Badge,
   Button,
-  Callout,
-  EmptyState,
+    EmptyState,
   Menu,
   SectionCard,
   Select,
@@ -20,23 +20,20 @@ import {
 import { useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
-import { useIdentities } from "./shared";
+import { LoadFailed, isPermissionDeniedError, useIdentities, useOrganizationPermission } from "./shared";
 import { useAccessNames } from "./useAccessNames";
 import { matchParts, requirementSentence, targetParts, type MatchPart, type TargetPart } from "./requirements";
 import { RequirementEditor } from "./RequirementEditor";
+import { approvalOutcomeMessage } from "../security-controls/approval";
 
 /**
- * Advanced: mechanisms that never grant. Network requirements narrow where
+ * Network rules, under Advanced: mechanisms that never grant. Network rules narrow where
  * secrets may be read from; agent capabilities are short-lived receipts a
  * broker issues for one run, shown here for oversight and revocation.
  */
 export function AdvancedTab({ org }: { org: string }) {
   return (
     <div className="space-y-6">
-      <Callout tone="info" icon={<Filter size={17} />}>
-        Nothing here grants access. These rules only narrow or observe it: grants stay the single source of
-        permission.
-      </Callout>
       <RequirementsSection org={org} />
       <CapabilitiesSection org={org} />
     </div>
@@ -48,8 +45,16 @@ function RequirementsSection({ org }: { org: string }) {
   const qc = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
+  const policyRead = useOrganizationPermission(org, "policy.read");
+  const mayManagePolicy = useOrganizationPermission(org, "policy.manage") !== "denied";
   const { names, environments } = useAccessNames(org);
-  const reqs = useQuery({ queryKey: ["requirements", org], queryFn: () => api.listRequirements(org) });
+  const reqs = useQuery({
+    queryKey: ["requirements", org],
+    queryFn: () => api.listRequirements(org),
+    enabled: policyRead !== "denied",
+    retry: false,
+  });
+  const reqsDenied = policyRead === "denied" || isPermissionDeniedError(reqs.error);
   const [adding, setAdding] = useState(false);
   // The requirement as it was when editing started: the editor checks the live one against its version.
   const [editing, setEditing] = useState<Requirement | null>(null);
@@ -57,7 +62,8 @@ function RequirementsSection({ org }: { org: string }) {
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteRequirement(org, id),
     onSuccess: invalidate,
-    onError: (err) => toast.error("Could not remove the requirement", { description: errorMessage(err) }),
+    // With requirement-protection enforced, removing one needs an approval (ADR-0054).
+    onError: (err) => toast.error("Could not remove the network rule", { description: approvalOutcomeMessage(err) ?? errorMessage(err) }),
   });
   const items = reqs.data?.items ?? [];
   const editingGone = editing !== null && reqs.data !== undefined && !items.some((r) => r.id === editing.id);
@@ -79,25 +85,35 @@ function RequirementsSection({ org }: { org: string }) {
     );
   return (
     <SectionCard
-      title="Network requirements"
-      description="Values a requirement covers, secrets and non-secret config alike, can only be read from verified devices on your tailnet. A device passes a requirement by matching any one of its devices, tags or users. When several requirements cover the same value, every one must pass. Restrictive only: a requirement can take access away, never add it."
+      title="Network rules"
+      description="From which devices on your tailnet values may be read. A rule never gives access, it only narrows it: when several cover the same value, every one has to be met."
       data-testid="requirements-section"
       actions={
-        !adding && (
+        !adding && mayManagePolicy && (
           <Button size="sm" variant="secondary" icon={<Plus size={13} />} data-testid="add-requirement" onClick={() => setAdding(true)}>
-            Add requirement
+            Add a rule
           </Button>
         )
       }
     >
-      {items.length === 0 && !adding && (
+      {reqsDenied ? (
         <EmptyState
-          icon={<Wifi size={20} />}
-          title="No network requirements"
-          description="Reading values is governed by grants alone. Add one to require, for example, that production values are only read from devices tagged tag:prod."
+          data-testid="requirements-denied"
+          icon={<Lock size={20} />}
+          title="You do not have access to see network rules"
+          description="Ask an admin of this organization if you need it."
           className="py-8"
         />
-      )}
+      ) : reqs.isError ? (
+        <LoadFailed data-testid="requirements-load-failed" what="Network rules" compact onRetry={() => void reqs.refetch()} />
+      ) : items.length === 0 && !adding && reqs.isSuccess ? (
+        <EmptyState
+          icon={<Wifi size={20} />}
+          title="No network rules"
+          description="Whoever has access can read values from anywhere. A rule can say, for example, that production is only read from devices tagged tag:prod."
+          className="py-8"
+        />
+      ) : null}
       <ul>
         {items.map((req) => {
           return editing?.id === req.id ? (
@@ -119,31 +135,35 @@ function RequirementsSection({ org }: { org: string }) {
                 <span className="text-muted">can only be read on</span>
                 <Chip mono>{req.selector.tailnet}</Chip>
                 <span className="flex-1" />
-                <Button size="sm" variant="ghost" data-testid={`edit-requirement-${req.id}`} onClick={() => setEditing(req)}>
-                  Edit
-                </Button>
-                <Menu
-                  label="Requirement actions"
-                  items={[
-                    {
-                      label: "Remove…",
-                      danger: true,
-                      "data-testid": `delete-requirement-${req.id}`,
-                      onSelect: async () => {
-                        const ok = await confirm({
-                          title: "Remove this requirement?",
-                          description:
-                            "This loosens access: the values it covers can then be read from anywhere a grant allows, unless another requirement still covers them. The change is audited.",
-                          confirmLabel: "Remove requirement",
-                          tone: "danger",
-                        });
-                        if (ok) remove.mutate(req.id);
-                      },
-                    },
-                  ]}
-                >
-                  <MoreHorizontal size={16} />
-                </Menu>
+                {mayManagePolicy && (
+                  <>
+                    <Button size="sm" variant="ghost" data-testid={`edit-requirement-${req.id}`} onClick={() => setEditing(req)}>
+                      Edit
+                    </Button>
+                    <Menu
+                      label="Rule actions"
+                      items={[
+                        {
+                          label: "Remove…",
+                          danger: true,
+                          "data-testid": `delete-requirement-${req.id}`,
+                          onSelect: async () => {
+                            const ok = await confirm({
+                              title: "Remove this network rule?",
+                              description:
+                                "This loosens access: the values it covers can then be read from anywhere a grant allows, unless another rule still covers them.",
+                              confirmLabel: "Remove rule",
+                              tone: "danger",
+                            });
+                            if (ok) remove.mutate(req.id);
+                          },
+                        },
+                      ]}
+                    >
+                      <MoreHorizontal size={16} />
+                    </Menu>
+                  </>
+                )}
               </div>
               <div className="mt-2 flex flex-wrap items-center gap-2" data-testid={`requirement-matches-${req.id}`}>
                 <span className="text-muted">by a device that matches any of</span>
@@ -225,26 +245,34 @@ function CapabilitiesSection({ org }: { org: string }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const identities = useIdentities(org);
+  const toast = useToast();
+  const policyRead = useOrganizationPermission(org, "policy.read");
+  const mayManagePolicy = useOrganizationPermission(org, "policy.manage") !== "denied";
+  const identityRead = useOrganizationPermission(org, "identity.read");
+  const identities = useIdentities(identityRead === "denied" ? undefined : org);
   const now = useNow(1000);
-  const projects = useQuery({ queryKey: ["projects", org], queryFn: () => api.listProjects(org) });
+  const projects = useQuery({ queryKey: ["projects", org], queryFn: () => api.listProjects(org), enabled: policyRead !== "denied" });
   const [projectSlug, setProjectSlug] = useState("");
   const envs = useQuery({
     queryKey: ["environments", org, projectSlug],
     queryFn: () => api.listEnvironments(org, projectSlug),
-    enabled: projectSlug !== "",
+    enabled: policyRead !== "denied" && projectSlug !== "",
   });
   const [envName, setEnvName] = useState("");
   const key = ["capabilities", org, projectSlug, envName];
   const capabilities = useQuery({
     queryKey: key,
     queryFn: () => api.listCapabilities(org, projectSlug, envName),
-    enabled: projectSlug !== "" && envName !== "",
+    enabled: policyRead !== "denied" && projectSlug !== "" && envName !== "",
+    retry: false,
     refetchInterval: 15_000,
   });
+  const capabilitiesDenied = policyRead === "denied" || isPermissionDeniedError(capabilities.error);
   const revoke = useMutation({
     mutationFn: (id: string) => api.revokeCapability(org, projectSlug, envName, id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: key }),
+    // The capability stays live when this is refused: say so.
+    onError: (err) => toast.error("Could not revoke the capability", { description: approvalOutcomeMessage(err) ?? errorMessage(err) }),
   });
   const nameOf = (id: string) => identities.data?.items.find((i) => i.id === id)?.name ?? id;
   const items = capabilities.data?.items ?? [];
@@ -264,33 +292,45 @@ function CapabilitiesSection({ org }: { org: string }) {
       description="Short-lived receipts brokers issue so AI agents can use secrets without seeing them. The agent's own grant is re-checked on every use."
       data-testid="capabilities-section"
       actions={
-        <div className="flex items-center gap-2">
-          <Select
-            data-testid="capability-project"
-            className="min-w-36"
-            value={projectSlug}
-            onChange={(v) => {
-              setProjectSlug(v);
-              setEnvName("");
-            }}
-            placeholder="Project…"
-            aria-label="Project"
-            options={(projects.data?.items ?? []).map((p) => ({ value: p.slug, label: p.slug }))}
-          />
-          <Select
-            data-testid="capability-environment"
-            className="min-w-40"
-            value={envName}
-            onChange={setEnvName}
-            disabled={projectSlug === ""}
-            placeholder="Environment…"
-            aria-label="Environment"
-            options={(envs.data?.items ?? []).map((env) => ({ value: env.name, label: env.name, icon: <TierDot tier={env.tier as Tier} /> }))}
-          />
-        </div>
+        !capabilitiesDenied && (
+          <div className="flex items-center gap-2">
+            <Select
+              data-testid="capability-project"
+              className="min-w-36"
+              value={projectSlug}
+              onChange={(v) => {
+                setProjectSlug(v);
+                setEnvName("");
+              }}
+              placeholder="Project…"
+              aria-label="Project"
+              options={(projects.data?.items ?? []).map((p) => ({ value: p.slug, label: p.slug }))}
+            />
+            <Select
+              data-testid="capability-environment"
+              className="min-w-40"
+              value={envName}
+              onChange={setEnvName}
+              disabled={projectSlug === ""}
+              placeholder="Environment…"
+              aria-label="Environment"
+              options={(envs.data?.items ?? []).map((env) => ({ value: env.name, label: env.name, icon: <TierDot tier={env.tier as Tier} /> }))}
+            />
+          </div>
+        )
       }
     >
-      {envName === "" ? (
+      {capabilitiesDenied ? (
+        <EmptyState
+          data-testid="capabilities-denied"
+          icon={<Lock size={20} />}
+          title="You do not have access to see agent capabilities"
+          description="Ask an admin of this organization if you need it."
+          className="py-8"
+        />
+      ) : envName !== "" && capabilities.isError ? (
+        <LoadFailed data-testid="capabilities-load-failed" what="Capabilities" compact onRetry={() => void capabilities.refetch()} />
+      ) : envName === "" ? (
         <EmptyState icon={<Sparkles size={20} />} title="Pick a project and environment" description="Capabilities exist only while a broker-mediated agent run is in flight." className="py-8" />
       ) : items.length === 0 ? (
         <p className="px-5 py-6 text-center text-[13px] text-muted" data-testid="capabilities-empty">
@@ -308,9 +348,9 @@ function CapabilitiesSection({ org }: { org: string }) {
                 data-capability={c.id}
                 className={cn("flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-bd px-5 py-3 last:border-b-0", !live && "opacity-55")}
               >
-                <span className="flex min-w-48 items-center gap-2.5">
+                <span className="flex min-w-48 max-w-full items-center gap-2.5">
                   <Sparkles size={16} className={live ? "text-info" : "text-muted"} />
-                  <span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
                     <span className={cn("font-medium", revoked && "line-through")}>{nameOf(c.agentIdentityId)}</span>
                     <span className="block text-xs text-muted">
                       via {nameOf(c.brokerIdentityId)} · run <span className="font-mono">{c.runId ?? "none"}</span>
@@ -319,34 +359,36 @@ function CapabilitiesSection({ org }: { org: string }) {
                 </span>
                 <span className="flex flex-wrap gap-1.5">
                   {c.items.map((i) => (
-                    <Badge key={i} className="font-mono">
+                    <Badge key={i} long className="font-mono">
                       {i}
                     </Badge>
                   ))}
                 </span>
-                <span className="font-mono text-[12.5px] text-muted">→ {c.destinations.join(", ")}</span>
+                <Destinations destinations={c.destinations} nameOf={nameOf} />
                 <span className="flex-1" />
                 {live ? (
                   <>
                     <span className="rounded-md border border-bd bg-inset px-2 py-0.5 font-mono text-xs tabular-nums text-fg" title={new Date(c.expiresAt).toLocaleString()}>
                       expires in {countdown(c.expiresAt, now)}
                     </span>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      data-testid={`revoke-capability-${c.id}`}
-                      onClick={async () => {
-                        const ok = await confirm({
-                          title: "Revoke this capability?",
-                          description: `${nameOf(c.agentIdentityId)} can no longer use ${c.items.join(", ")} in this run. Its very next use is denied.`,
-                          confirmLabel: "Revoke capability",
-                          tone: "danger",
-                        });
-                        if (ok) revoke.mutate(c.id);
-                      }}
-                    >
-                      Revoke
-                    </Button>
+                    {mayManagePolicy && (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        data-testid={`revoke-capability-${c.id}`}
+                        onClick={async () => {
+                          const ok = await confirm({
+                            title: "Revoke this capability?",
+                            description: `${nameOf(c.agentIdentityId)} can no longer use ${c.items.join(", ")} in this run. Its very next use is denied.`,
+                            confirmLabel: "Revoke capability",
+                            tone: "danger",
+                          });
+                          if (ok) revoke.mutate(c.id);
+                        }}
+                      >
+                        Revoke
+                      </Button>
+                    )}
                   </>
                 ) : (
                   <span className="text-xs text-muted">{revoked ? `revoked ${timeAgo(c.revokedAt, now)}` : "expired"}</span>

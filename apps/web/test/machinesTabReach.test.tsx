@@ -27,9 +27,13 @@ vi.mock("../src/components/Toast", () => ({ useToast: () => ({ success: () => {}
 vi.mock("../src/features/projects/hooks", () => ({
   useCapability: (c: string) => ["identity.lifecycle", "identity.reach", "identity.credentials.issue"].includes(c),
 }));
-vi.mock("../src/features/access/shared", async () => {
+vi.mock("../src/features/access/shared", async (original) => {
   const { useQuery } = await import("@tanstack/react-query");
-  return { useIdentities: (org: string) => useQuery({ queryKey: ["identities", org], queryFn: () => fake.api.listIdentities!(org) }) };
+  return {
+    ...(await original<typeof import("../src/features/access/shared")>()),
+    useIdentities: (org: string | undefined) =>
+      useQuery({ queryKey: ["identities", org], queryFn: () => fake.api.listIdentities!(org), enabled: Boolean(org) }),
+  };
 });
 vi.mock("../src/components/Dialog", () => ({
   Dialog: ({ open, title, children, footer, "data-testid": id }: Record<string, React.ReactNode> & { open: boolean; "data-testid"?: string }) =>
@@ -94,8 +98,7 @@ const click = async (node: ReactTestInstance) => {
   await settle();
 };
 const expand = async () => {
-  const row = root.root.find((n) => n.type === "tr" && n.props["data-identity-id"] === "idn_svc");
-  await click(row);
+  await click(byTestId("machine-credentials-idn_svc")[0]!);
 };
 const reachState = () => text(byTestId("reach-state")[0]!);
 

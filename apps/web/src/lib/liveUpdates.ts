@@ -124,3 +124,17 @@ export class LiveUpdatesController {
     this.poll = null;
   }
 }
+
+// Each refresh of a degraded period (a poll, or the catch-up when live
+// updates return), for what must read again explicitly rather than through
+// a query on screen: the shell's role check (shell/roleView.ts).
+const refreshListeners = new Set<() => void>();
+
+export function onLiveRefresh(fn: () => void): () => void {
+  refreshListeners.add(fn);
+  return () => refreshListeners.delete(fn);
+}
+
+export function notifyLiveRefresh(): void {
+  for (const fn of [...refreshListeners]) fn();
+}

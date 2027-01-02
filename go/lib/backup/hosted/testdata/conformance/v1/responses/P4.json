@@ -1,0 +1,68 @@
+{
+  "vector": "P4",
+  "title": "Pending",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "pending, 202 with Retry-After",
+      "route": "announce",
+      "status": 202,
+      "headers": {
+        "Retry-After": "5"
+      },
+      "body": "{\"status\":\"pending\",\"retryAfterSeconds\":5}",
+      "outcome": "accepted",
+      "expect": {
+        "status": "pending",
+        "wait": "5"
+      }
+    },
+    {
+      "name": "pending with 200 (C2)",
+      "route": "announce",
+      "status": 200,
+      "body": "{\"status\":\"pending\",\"retryAfterSeconds\":5}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "Retry-After 120 beside retryAfterSeconds 5: the larger",
+      "route": "announce",
+      "status": 202,
+      "headers": {
+        "Retry-After": "120"
+      },
+      "body": "{\"status\":\"pending\",\"retryAfterSeconds\":5}",
+      "outcome": "accepted",
+      "expect": {
+        "wait": "120"
+      }
+    },
+    {
+      "name": "retryAfterSeconds 2.5, rounded up",
+      "route": "announce",
+      "status": 202,
+      "body": "{\"status\":\"pending\",\"retryAfterSeconds\":2.5}",
+      "outcome": "accepted",
+      "expect": {
+        "wait": "3"
+      }
+    },
+    {
+      "name": "retryAfterSeconds 1e9, capped",
+      "route": "announce",
+      "status": 202,
+      "body": "{\"status\":\"pending\",\"retryAfterSeconds\":1e9}",
+      "outcome": "accepted",
+      "expect": {
+        "wait": "86400"
+      }
+    },
+    {
+      "name": "retryAfterSeconds negative",
+      "route": "announce",
+      "status": 202,
+      "body": "{\"status\":\"pending\",\"retryAfterSeconds\":-1}",
+      "outcome": "malformed"
+    }
+  ]
+}

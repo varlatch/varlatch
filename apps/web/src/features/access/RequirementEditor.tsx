@@ -9,6 +9,7 @@ import { PROBE_TIMEOUT_MS, useTailnetConnection } from "../../lib/tailnetConnect
 import { Button, Callout, Checkbox, Field, Input, Segmented, Select, TierDot, cn } from "../../components/ui";
 import { Dialog } from "../../components/Dialog";
 import { errorMessage } from "../../shell/Shell";
+import { approvalOutcomeMessage } from "../security-controls/approval";
 import { TIERS } from "./shared";
 import type { Names } from "./model";
 import {
@@ -102,7 +103,7 @@ export function RequirementEditor({
     if (outcome.kind === "other-tailnet") {
       return setDeviceNotice({
         tone: "warn",
-        text: `This device, ${named}, is on ${outcome.deviceTailnet}, but the requirement is for ${draft.selector.tailnet || "no tailnet yet"}. Nothing was added. Changing the requirement's tailnet is a separate change, reviewed as one.`,
+        text: `This device, ${named}, is on ${outcome.deviceTailnet}, but the rule is for ${draft.selector.tailnet || "no tailnet yet"}. Nothing was added. Changing the rule's tailnet is a separate change, reviewed as one.`,
         otherTailnet: outcome.deviceTailnet,
       });
     }
@@ -184,7 +185,7 @@ export function RequirementEditor({
     >
       {removed && (
         <Callout tone="warn" icon={<TriangleAlert size={17} />} data-testid="requirement-removed">
-          This requirement was removed while you were editing it. Nothing was saved.
+          This rule was removed while you were editing it. Nothing was saved.
         </Callout>
       )}
       {stale && !removed && (
@@ -192,7 +193,7 @@ export function RequirementEditor({
           tone="warn"
           icon={<TriangleAlert size={17} />}
           data-testid="requirement-conflict"
-          title="This requirement changed while you were editing it"
+          title="This rule changed while you were editing it"
           actions={
             newer ? (
               <Button size="sm" variant="secondary" icon={<RotateCcw size={13} />} onClick={startOver} data-testid="requirement-start-over">
@@ -231,7 +232,7 @@ export function RequirementEditor({
           <div className="space-y-2">
             <Segmented
               size="sm"
-              aria-label="What the requirement covers"
+              aria-label="What the rule covers"
               value={draft.target.kind}
               onChange={setTargetKind}
               options={[
@@ -263,8 +264,8 @@ export function RequirementEditor({
           hint={
             suggestion && !tailnetTouched
               ? suggestion.source === "device"
-                ? "Suggested: this device's tailnet, as Varlatch verified it. Change it if the requirement is for another tailnet."
-                : "Suggested from the browser endpoint's address (configured, not verified). Change it if the requirement is for another tailnet."
+                ? "Suggested: this device's tailnet, as Varlatch verified it. Change it if the rule is for another tailnet."
+                : "Suggested from the browser endpoint's address (configured, not verified). Change it if the rule is for another tailnet."
               : "Devices must be on this tailnet, and match any one of the devices, tags or users below."
           }
         >
@@ -281,7 +282,7 @@ export function RequirementEditor({
             }}
           />
         </Field>
-        <div className="grid gap-4 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <div className="space-y-2">
             <ListField
               kind="nodes"
@@ -319,7 +320,7 @@ export function RequirementEditor({
                       setDeviceNotice({ tone: "ok", text: `The tailnet is now ${deviceNotice.otherTailnet}: a change of its own, which the review shows. Add this device again to add it.` });
                     }}
                   >
-                    Change the requirement's tailnet to {deviceNotice.otherTailnet}
+                    Change the rule's tailnet to {deviceNotice.otherTailnet}
                   </button>
                 )}
               </div>
@@ -331,7 +332,7 @@ export function RequirementEditor({
       </fieldset>
 
       {!editing && (
-        <p className="text-xs text-muted">A new requirement only narrows access, but it can lock out devices that read these values today.</p>
+        <p className="text-xs text-muted">A new rule only narrows access, but it can lock out devices that read these values today.</p>
       )}
       {errors.length > 0 && (draft.selector.tailnet || draft.selector.tags.length || draft.selector.nodes.length || draft.selector.users.length) ? (
         <ul className="space-y-0.5 text-xs text-deny" data-testid="requirement-errors">
@@ -340,7 +341,7 @@ export function RequirementEditor({
           ))}
         </ul>
       ) : null}
-      {save.error && !refused && <p className="text-sm text-deny">{errorMessage(save.error)}</p>}
+      {save.error && !refused && <p className="text-sm text-deny">{approvalOutcomeMessage(save.error) ?? errorMessage(save.error)}</p>}
       <div className="flex items-center justify-end gap-2">
         {editing && unchanged && !stale && <span className="text-xs text-muted">No changes yet</span>}
         <Button size="sm" variant="ghost" onClick={onCancel}>
@@ -354,7 +355,7 @@ export function RequirementEditor({
           loading={!editing && save.isPending}
           disabled={errors.length > 0 || stale || removed || (editing && unchanged)}
         >
-          {editing ? "Review change" : "Add requirement"}
+          {editing ? "Review change" : "Add rule"}
         </Button>
       </div>
 

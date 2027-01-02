@@ -3,14 +3,22 @@ import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, FolderClosed, MoreHorizontal, Plus, X } from "lucide-react";
 import { useSession } from "../../lib/session";
-import { Avatar, Badge, Button, Field, IconButton, Input, Menu, Select, Spinner, cn } from "../../components/ui";
+import { Avatar, Badge, Button, Field, Fold, IconButton, Input, Menu, Select, Spinner, cn } from "../../components/ui";
 import { Dialog, useConfirm, usePrompt } from "../../components/Dialog";
 import { Drawer } from "../../components/Drawer";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
-import { useIdentities } from "./shared";
+import { approvalOutcomeMessage } from "../security-controls/approval";
+import { LoadFailed, PRESETS, isPermissionDeniedError, useIdentities, useOrganizationPermission } from "./shared";
 import { ActionPicker } from "./GrantsTab";
-import { KIND_LABEL, actionLabel } from "./model";
+import { KIND_LABEL, actionLabel, presetOf } from "./model";
+
+/**
+ * An error for the person. With admin-step-up enforced (ADR-0054), every
+ * change here needs an approval: a step-up not given, or one the server
+ * refused, gets its own words.
+ */
+const failureMessage = (err: unknown) => approvalOutcomeMessage(err) ?? errorMessage(err);
 
 /**
  * Roles & teams: the reuse layer. Roles bundle actions, groups bundle
@@ -18,11 +26,16 @@ import { KIND_LABEL, actionLabel } from "./model";
  * anything by itself; they keep the Grants list short.
  */
 export function RolesTab({ org }: { org: string }) {
+  const policyRead = useOrganizationPermission(org, "policy.read");
+  const mayManagePolicy = useOrganizationPermission(org, "policy.manage") !== "denied";
+  // Listing needs policy.read; creating needs policy.manage alone, so a
+  // policy manager without policy.read still gets New in every column.
+  const canRead = policyRead !== "denied";
   return (
-    <div className="grid gap-5 lg:grid-cols-3">
-      <RolesColumn org={org} />
-      <GroupsColumn org={org} kind="group" />
-      <GroupsColumn org={org} kind="team" />
+    <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+      <RolesColumn org={org} canRead={canRead} canManage={mayManagePolicy} />
+      <GroupsColumn org={org} kind="group" canRead={canRead} canManage={mayManagePolicy} />
+      <GroupsColumn org={org} kind="team" canRead={canRead} canManage={mayManagePolicy} />
     </div>
   );
 }
@@ -37,7 +50,7 @@ function Column({
 }: {
   title: string;
   description: string;
-  onNew: () => void;
+  onNew?: (() => void) | undefined;
   newTestId: string;
   children: React.ReactNode;
   testId: string;
@@ -49,41 +62,51 @@ function Column({
           <h2 className="text-[15px] font-semibold">{title}</h2>
           <p className="mt-0.5 text-[13px] text-muted">{description}</p>
         </div>
-        <Button size="sm" variant="secondary" icon={<Plus size={13} />} data-testid={newTestId} onClick={onNew}>
-          New
-        </Button>
+        {onNew && (
+          <Button size="sm" variant="secondary" icon={<Plus size={13} />} data-testid={newTestId} onClick={onNew}>
+            New
+          </Button>
+        )}
       </header>
       <div className="flex-1 space-y-3 p-3">{children}</div>
     </section>
   );
 }
 
-function RolesColumn({ org }: { org: string }) {
+function RolesColumn({ org, canRead, canManage }: { org: string; canRead: boolean; canManage: boolean }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
-  const roles = useQuery({ queryKey: ["roles", org], queryFn: () => api.listRoles(org) });
-  const grants = useQuery({ queryKey: ["grants", org], queryFn: () => api.listGrants(org) });
+  const roles = useQuery({ queryKey: ["roles", org], queryFn: () => api.listRoles(org), enabled: canRead, retry: false });
+  const grants = useQuery({ queryKey: ["grants", org], queryFn: () => api.listGrants(org), enabled: canRead, retry: false });
   const [editing, setEditing] = useState<{ id: string | null } | null>(null);
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteRole(org, id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["roles", org] }),
-    onError: (err) => toast.error("Could not delete the role", { description: errorMessage(err) }),
+    onError: (err) => toast.error("Could not delete the role", { description: failureMessage(err) }),
   });
-  const items = roles.data?.items ?? [];
+  // A revoked policy.read leaves cached rows behind; show none of them.
+  const items = canRead ? (roles.data?.items ?? []) : [];
   const usedBy = (id: string) => (grants.data?.items ?? []).filter((g) => g.roleId === id).length;
   return (
     <Column
       title="Roles"
-      description="Named bundles of actions."
-      onNew={() => setEditing({ id: null })}
+      description="A name for what someone may do."
+      onNew={canManage ? () => setEditing({ id: null }) : undefined}
       newTestId="new-role"
       testId="roles-section"
     >
       {roles.isLoading && <Spinner />}
-      {items.length === 0 && !roles.isLoading && (
-        <p className="px-1 py-2 text-[13px] text-muted">No roles yet. A role names a set of actions, so grants can cite it instead of listing them.</p>
+      {!canRead || isPermissionDeniedError(roles.error) ? (
+        <p className="px-1 py-2 text-[13px] text-muted" data-testid="roles-denied">
+          You do not have access to see roles.
+        </p>
+      ) : roles.isError ? (
+        <LoadFailed data-testid="roles-load-failed" what="Roles" compact onRetry={() => void roles.refetch()} />
+      ) : null}
+      {items.length === 0 && roles.isSuccess && (
+        <p className="px-1 py-2 text-[13px] text-muted">No roles yet. With a role you choose once what someone may do, and give it to as many people as you like.</p>
       )}
       {items.map((r) => {
         const n = usedBy(r.id);
@@ -91,29 +114,31 @@ function RolesColumn({ org }: { org: string }) {
           <div key={r.id} data-role={r.name} className="rounded-lg border border-bd bg-raised p-3.5 transition-colors hover:border-bd-strong">
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono text-[14px] font-semibold">{r.name}</span>
-              <Menu
-                label={`Actions for ${r.name}`}
-                items={[
-                  { label: "Edit…", onSelect: () => setEditing({ id: r.id }), "data-testid": `edit-role-${r.id}` },
-                  {
-                    label: "Delete…",
-                    danger: true,
-                    separatorBefore: true,
-                    "data-testid": `delete-role-${r.id}`,
-                    onSelect: async () => {
-                      const ok = await confirm({
-                        title: `Delete the role ${r.name}?`,
-                        description: n > 0 ? `${n} grant${n === 1 ? "" : "s"} cite this role. Deleting may fail until they are changed.` : "No grant cites it.",
-                        confirmLabel: "Delete role",
-                        tone: "danger",
-                      });
-                      if (ok) remove.mutate(r.id);
+              {canManage && (
+                <Menu
+                  label={`Actions for ${r.name}`}
+                  items={[
+                    { label: "Edit…", onSelect: () => setEditing({ id: r.id }), "data-testid": `edit-role-${r.id}` },
+                    {
+                      label: "Delete…",
+                      danger: true,
+                      separatorBefore: true,
+                      "data-testid": `delete-role-${r.id}`,
+                      onSelect: async () => {
+                        const ok = await confirm({
+                          title: `Delete the role ${r.name}?`,
+                          description: n > 0 ? `${n} grant${n === 1 ? "" : "s"} cite this role. Deleting may fail until they are changed.` : "No grant cites it.",
+                          confirmLabel: "Delete role",
+                          tone: "danger",
+                        });
+                        if (ok) remove.mutate(r.id);
+                      },
                     },
-                  },
-                ]}
-              >
-                <MoreHorizontal size={16} />
-              </Menu>
+                  ]}
+                >
+                  <MoreHorizontal size={16} />
+                </Menu>
+              )}
             </div>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {r.actions.slice(0, 6).map((a) => (
@@ -126,19 +151,23 @@ function RolesColumn({ org }: { org: string }) {
             </div>
             <p className="mt-2.5 text-xs text-muted">
               used by {n} grant{n === 1 ? "" : "s"}
-              <button
-                type="button"
-                data-testid={`open-role-${r.id}`}
-                className="ml-2 cursor-pointer text-accent hover:underline"
-                onClick={() => setEditing({ id: r.id })}
-              >
-                Edit
-              </button>
+              {canManage && (
+                <button
+                  type="button"
+                  data-testid={`open-role-${r.id}`}
+                  className="ml-2 cursor-pointer text-accent hover:underline"
+                  onClick={() => setEditing({ id: r.id })}
+                >
+                  Edit
+                </button>
+              )}
             </p>
           </div>
         );
       })}
-      {editing && (
+      {/* An open editor of an existing role closes with policy.read: without
+          it the role is gone from items and the drawer would turn into "New role". */}
+      {editing && (editing.id === null || canRead) && (
         <RoleDrawer
           org={org}
           role={editing.id ? (items.find((r) => r.id === editing.id) ?? null) : null}
@@ -182,12 +211,12 @@ function RoleDrawer({
       width="w-[560px]"
       data-testid="role-drawer"
       title={role ? `Edit role · ${role.name}` : "New role"}
-      subtitle="A role is a named, reusable bundle of actions. Grants cite it; editing it updates every grant that does, on the next request."
+      subtitle="Changing a role changes it for everyone who has it, from their next request on."
       footer={
         <>
           {role && (
             <span className="mr-auto text-[13px] text-muted">
-              {grantCount} grant{grantCount === 1 ? "" : "s"} follow this role
+              Given {grantCount} time{grantCount === 1 ? "" : "s"}
             </span>
           )}
           <Button variant="secondary" onClick={onClose}>
@@ -210,16 +239,27 @@ function RoleDrawer({
           <Input data-autofocus data-testid="role-name" mono className="w-full" placeholder="deployer" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <div>
-          <p className="text-[13px] font-medium">Permissions</p>
-          <ActionPicker dataAttr={role ? "edit-action" : "role-action"} value={actions} onChange={setActions} />
+          <p className="mb-1.5 text-[13px] font-medium">What may they do?</p>
+          <Select
+            data-testid="role-preset"
+            aria-label="Start from"
+            className="w-full"
+            placeholder="Choose what comes closest"
+            value={presetOf(actions)?.key ?? ""}
+            onChange={(key) => setActions(PRESETS.find((p) => p.key === key)!.actions)}
+            options={PRESETS.map((p) => ({ value: p.key, label: p.label, description: p.hint }))}
+          />
+          <Fold title={`The exact actions (${actions.length})`} className="mt-3" startOpen={actions.length > 0 && !presetOf(actions)} data-testid="role-actions">
+            <ActionPicker dataAttr={role ? "edit-action" : "role-action"} value={actions} onChange={setActions} />
+          </Fold>
         </div>
-        {save.error && <p className="text-sm text-deny">{errorMessage(save.error)}</p>}
+        {save.error && <p className="text-sm text-deny">{failureMessage(save.error)}</p>}
       </div>
     </Drawer>
   );
 }
 
-function GroupsColumn({ org, kind }: { org: string; kind: "group" | "team" }) {
+function GroupsColumn({ org, kind, canRead, canManage }: { org: string; kind: "group" | "team"; canRead: boolean; canManage: boolean }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -227,8 +267,8 @@ function GroupsColumn({ org, kind }: { org: string; kind: "group" | "team" }) {
   const toast = useToast();
   const isTeam = kind === "team";
   const key = [isTeam ? "teams" : "groups", org];
-  const list = useQuery({ queryKey: key, queryFn: () => (isTeam ? api.listTeams(org) : api.listGroups(org)) });
-  const grants = useQuery({ queryKey: ["grants", org], queryFn: () => api.listGrants(org) });
+  const list = useQuery({ queryKey: key, queryFn: () => (isTeam ? api.listTeams(org) : api.listGroups(org)), enabled: canRead, retry: false });
+  const grants = useQuery({ queryKey: ["grants", org], queryFn: () => api.listGrants(org), enabled: canRead, retry: false });
   const [creating, setCreating] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const invalidate = () => void qc.invalidateQueries({ queryKey: key });
@@ -236,29 +276,37 @@ function GroupsColumn({ org, kind }: { org: string; kind: "group" | "team" }) {
     mutationFn: ({ id, version, name }: { id: string; version: number; name: string }) =>
       isTeam ? api.updateTeam(org, id, { expectedVersion: version, name }) : api.updateGroup(org, id, { expectedVersion: version, name }),
     onSuccess: invalidate,
-    onError: (err) => toast.error("Could not rename", { description: errorMessage(err) }),
+    onError: (err) => toast.error("Could not rename", { description: failureMessage(err) }),
   });
   const remove = useMutation({
     mutationFn: (id: string) => (isTeam ? api.deleteTeam(org, id) : api.deleteGroup(org, id)),
     onSuccess: invalidate,
-    onError: (err) => toast.error(`Could not delete the ${kind}`, { description: errorMessage(err) }),
+    onError: (err) => toast.error(`Could not delete the ${kind}`, { description: failureMessage(err) }),
   });
-  const items = list.data?.items ?? [];
+  // A revoked policy.read leaves cached rows behind; show none of them.
+  const items = canRead ? (list.data?.items ?? []) : [];
   const grantsFor = (id: string) => (grants.data?.items ?? []).filter((g) => g.subjectGroupId === id).length;
 
   return (
     <Column
       title={isTeam ? "Teams" : "Groups"}
-      description={isTeam ? "Groups that also own projects." : "Grant once, cover every member."}
-      onNew={() => setCreating(true)}
+      description={isTeam ? "A group that also has projects of its own." : "Give access once, to everyone in it."}
+      onNew={canManage ? () => setCreating(true) : undefined}
       newTestId={`new-${kind}`}
       testId={isTeam ? "teams-section" : "groups-section"}
     >
-      {items.length === 0 && !list.isLoading && (
+      {!canRead || isPermissionDeniedError(list.error) ? (
+        <p className="px-1 py-2 text-[13px] text-muted" data-testid={`${kind}s-denied`}>
+          You do not have access to see {isTeam ? "teams" : "groups"}.
+        </p>
+      ) : list.isError ? (
+        <LoadFailed data-testid={`${kind}s-load-failed`} what={isTeam ? "Teams" : "Groups"} compact onRetry={() => void list.refetch()} />
+      ) : null}
+      {items.length === 0 && list.isSuccess && (
         <p className="px-1 py-2 text-[13px] text-muted">
           {isTeam
-            ? "No teams yet. A team owns projects, so one grant can cover everything it owns, now and later."
-            : "No groups yet. Grant a group and every member inherits it; membership changes never touch grants."}
+            ? "No teams yet. Give someone access to a team's projects, and they have the ones it gets later too."
+            : "No groups yet. Everyone you put in a group gets what the group was given."}
         </p>
       )}
       {items.map((g) => {
@@ -269,36 +317,38 @@ function GroupsColumn({ org, kind }: { org: string; kind: "group" | "team" }) {
             <div className="p-3.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-[14px] font-semibold">{g.name}</span>
-                <Menu
-                  label={`Actions for ${g.name}`}
-                  items={[
-                    {
-                      label: "Rename…",
-                      "data-testid": `rename-${kind}-${g.id}`,
-                      onSelect: async () => {
-                        const next = await prompt({ title: `Rename ${g.name}`, label: "Name", initialValue: g.name, confirmLabel: "Rename", mono: true });
-                        if (next && next !== g.name) rename.mutate({ id: g.id, version: g.version, name: next });
+                {canManage && (
+                  <Menu
+                    label={`Actions for ${g.name}`}
+                    items={[
+                      {
+                        label: "Rename…",
+                        "data-testid": `rename-${kind}-${g.id}`,
+                        onSelect: async () => {
+                          const next = await prompt({ title: `Rename ${g.name}`, label: "Name", initialValue: g.name, confirmLabel: "Rename", mono: true });
+                          if (next && next !== g.name) rename.mutate({ id: g.id, version: g.version, name: next });
+                        },
                       },
-                    },
-                    {
-                      label: "Delete…",
-                      danger: true,
-                      separatorBefore: true,
-                      "data-testid": `delete-${kind}-${g.id}`,
-                      onSelect: async () => {
-                        const ok = await confirm({
-                          title: `Delete the ${kind} ${g.name}?`,
-                          description: n > 0 ? `${n} grant${n === 1 ? "" : "s"} name this ${kind}; its members lose what those grants give them.` : `Its members keep their own grants.`,
-                          confirmLabel: `Delete ${kind}`,
-                          tone: "danger",
-                        });
-                        if (ok) remove.mutate(g.id);
+                      {
+                        label: "Delete…",
+                        danger: true,
+                        separatorBefore: true,
+                        "data-testid": `delete-${kind}-${g.id}`,
+                        onSelect: async () => {
+                          const ok = await confirm({
+                            title: `Delete the ${kind} ${g.name}?`,
+                            description: n > 0 ? `${n} grant${n === 1 ? "" : "s"} name this ${kind}; its members lose what those grants give them.` : `Its members keep their own grants.`,
+                            confirmLabel: `Delete ${kind}`,
+                            tone: "danger",
+                          });
+                          if (ok) remove.mutate(g.id);
+                        },
                       },
-                    },
-                  ]}
-                >
-                  <MoreHorizontal size={16} />
-                </Menu>
+                    ]}
+                  >
+                    <MoreHorizontal size={16} />
+                  </Menu>
+                )}
               </div>
               <MembersPreview org={org} groupId={g.id} />
               {isTeam && <OwnedProjectsPreview org={org} teamId={g.id} />}
@@ -360,7 +410,7 @@ function NewGroupDialog({
       onClose={onClose}
       size="sm"
       title={kind === "team" ? "New team" : "New group"}
-      description={kind === "team" ? "A team is a group that also owns projects." : "Grant a group and every member inherits it."}
+      description={kind === "team" ? "A team is a group that also has projects of its own." : "Everyone in a group gets what the group was given."}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -381,7 +431,7 @@ function NewGroupDialog({
         <Field label="Name">
           <Input data-autofocus data-testid={`${kind}-name`} mono className="w-full" placeholder={kind === "team" ? "backend" : "oncall"} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        {create.error && <p className="mt-2 text-sm text-deny">{errorMessage(create.error)}</p>}
+        {create.error && <p className="mt-2 text-sm text-deny">{failureMessage(create.error)}</p>}
       </form>
     </Dialog>
   );
@@ -418,7 +468,7 @@ function OwnedProjectsPreview({ org, teamId }: { org: string; teamId: string }) 
   return (
     <div className="mt-2 flex flex-wrap gap-1.5">
       {slugs.map((s) => (
-        <Badge key={s} className="font-mono">
+        <Badge key={s} long className="font-mono">
           {s}
         </Badge>
       ))}
@@ -429,6 +479,7 @@ function OwnedProjectsPreview({ org, teamId }: { org: string; teamId: string }) 
 function MembersEditor({ org, groupId, isTeam }: { org: string; groupId: string; isTeam: boolean }) {
   const { api } = useSession();
   const qc = useQueryClient();
+  const toast = useToast();
   const identities = useIdentities(org);
   const key = ["group-members", org, groupId];
   const members = useQuery({ queryKey: key, queryFn: () => api.listGroupMembers(org, groupId) });
@@ -440,10 +491,12 @@ function MembersEditor({ org, groupId, isTeam }: { org: string; groupId: string;
       setIdentityId("");
       invalidate();
     },
+    onError: (err) => toast.error("Could not add the member", { description: failureMessage(err) }),
   });
   const remove = useMutation({
     mutationFn: (id: string) => (isTeam ? api.removeTeamMember(org, groupId, id) : api.removeGroupMember(org, groupId, id)),
     onSuccess: invalidate,
+    onError: (err) => toast.error("Could not remove the member", { description: failureMessage(err) }),
   });
   const memberIds = new Set((members.data?.items ?? []).map((m) => m.identityId));
   const nameOf = (id: string) => identities.data?.items.find((i) => i.id === id)?.name ?? id;
@@ -485,6 +538,7 @@ function MembersEditor({ org, groupId, isTeam }: { org: string; groupId: string;
 function TeamProjectsEditor({ org, teamId }: { org: string; teamId: string }) {
   const { api } = useSession();
   const qc = useQueryClient();
+  const toast = useToast();
   const projects = useQuery({ queryKey: ["projects", org], queryFn: () => api.listProjects(org) });
   const key = ["team-projects", org, teamId];
   const owned = useQuery({ queryKey: key, queryFn: () => api.listTeamProjects(org, teamId) });
@@ -496,8 +550,13 @@ function TeamProjectsEditor({ org, teamId }: { org: string; teamId: string }) {
       setProjectId("");
       invalidate();
     },
+    onError: (err) => toast.error("Could not add the project", { description: failureMessage(err) }),
   });
-  const remove = useMutation({ mutationFn: (id: string) => api.removeTeamProject(org, teamId, id), onSuccess: invalidate });
+  const remove = useMutation({
+    mutationFn: (id: string) => api.removeTeamProject(org, teamId, id),
+    onSuccess: invalidate,
+    onError: (err) => toast.error("Could not take the project away", { description: failureMessage(err) }),
+  });
   const ownedIds = new Set((owned.data?.items ?? []).map((p) => p.projectId));
   const slugOf = (id: string) => projects.data?.items.find((p) => p.id === id)?.slug ?? id;
   return (

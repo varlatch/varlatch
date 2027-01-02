@@ -1,0 +1,48 @@
+{
+  "vector": "WR4",
+  "title": "unknown members",
+  "source": "ADR-0072 Decision 1",
+  "note": "The watch redemption has no release member: one sent, as backup pairing sends it, is unknown.",
+  "cases": [
+    {
+      "name": "release, as backup pairing sends it",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\",\"release\":\"0.54.0\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "body"
+      }
+    },
+    {
+      "name": "an extra top-level member",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\",\"extra\":1}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "body"
+      }
+    },
+    {
+      "name": "an extra member null",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\",\"extra\":null}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "body"
+      }
+    },
+    {
+      "name": "a slot member",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\",\"installationRef\":\"hbi_aaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "body"
+      }
+    }
+  ]
+}

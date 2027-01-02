@@ -1,0 +1,40 @@
+{
+  "vector": "L5",
+  "title": "reported is display only",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "reported null is dropped",
+      "route": "listing",
+      "status": 200,
+      "body": "{\"archives\":[{\"archiveId\":\"0b3a4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d\",\"confirmed\":{\"versionId\":\"v1\",\"size\":24488,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"deliveredAt\":\"{{ts-60}}\",\"retainUntil\":\"{{ts+86400}}\"},\"reported\":null}],\"nextCursor\":null}",
+      "outcome": "accepted",
+      "expect": {
+        "count": "1",
+        "reported": "0"
+      }
+    },
+    {
+      "name": "reported.release of 101 units is dropped",
+      "route": "listing",
+      "status": 200,
+      "body": "{\"archives\":[{\"archiveId\":\"0b3a4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d\",\"confirmed\":{\"versionId\":\"v1\",\"size\":24488,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"deliveredAt\":\"{{ts-60}}\",\"retainUntil\":\"{{ts+86400}}\"},\"reported\":{\"createdAt\":\"{{ts-120}}\",\"release\":\"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\"}}],\"nextCursor\":null}",
+      "outcome": "accepted",
+      "expect": {
+        "count": "1",
+        "reported": "0"
+      }
+    },
+    {
+      "name": "reported.createdAt outside T1 is dropped",
+      "route": "listing",
+      "status": 200,
+      "body": "{\"archives\":[{\"archiveId\":\"0b3a4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d\",\"confirmed\":{\"versionId\":\"v1\",\"size\":24488,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"deliveredAt\":\"{{ts-60}}\",\"retainUntil\":\"{{ts+86400}}\"},\"reported\":{\"createdAt\":\"yesterday\",\"release\":\"0.54.0\"}}],\"nextCursor\":null}",
+      "outcome": "accepted",
+      "expect": {
+        "count": "1",
+        "reported": "0"
+      }
+    }
+  ]
+}

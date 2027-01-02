@@ -1,0 +1,58 @@
+{
+  "vector": "WB2",
+  "title": "beat: unknown members",
+  "source": "ADR-0072 Decision 1",
+  "note": "The beat carries installationId, run and held only: no slot, no release, no counts, no clock reading.",
+  "cases": [
+    {
+      "name": "a slot member",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false,\"installationRef\":\"hbi_aaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "body"
+      }
+    },
+    {
+      "name": "a release",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false,\"release\":\"0.54.0\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "body"
+      }
+    },
+    {
+      "name": "a clock reading",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false,\"sentAt\":\"2026-12-01T09:00:00.000Z\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "body"
+      }
+    },
+    {
+      "name": "a generation",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false,\"generation\":1}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "body"
+      }
+    },
+    {
+      "name": "an extra member null",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false,\"extra\":null}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "body"
+      }
+    }
+  ]
+}

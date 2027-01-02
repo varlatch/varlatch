@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Lock, MoreHorizontal, Plus, RotateCcw, ShieldAlert, Trash2, Undo2 } from "lucide-react";
+import { ChevronRight, Lock, Plus, RotateCcw, ShieldAlert, Trash2, Undo2 } from "lucide-react";
 import type { ContractRevision, Tier } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
+import { useViewActive } from "../../lib/orgView";
 import { modKey } from "../../lib/hotkeys";
 import { Dialog } from "../../components/Dialog";
 import { FilterInput, Highlight, matchesFilter } from "../../components/FilterInput";
-import { Badge, Button, Callout, Checkbox, IconButton, Input, Menu, Mono, Select, Switch, TierDot, cn } from "../../components/ui";
+import { Badge, Button, Callout, Checkbox, Field, Input, Mono, Select, TierDot, cn } from "../../components/ui";
 import { useToast } from "../../components/Toast";
+import { useUnsavedGuard } from "../values/useDrafts";
 import {
-  ITEM_NAME,
   changeCount,
   diffItems,
   graceHours,
@@ -20,6 +21,8 @@ import {
   rowProblem,
   rowState,
   rowsFrom,
+  settingSentence,
+  TYPE_WORDS,
   type Change,
   type ContractItem,
   type DraftRow,
@@ -27,23 +30,28 @@ import {
 } from "./contractDraft";
 import { typeOffer } from "./semanticsMove";
 
-/** What each item type accepts; shown in the type picker. */
+/** What each kind of value accepts; shown in the picker. */
 const TYPE_HELP: Record<string, string> = {
-  string: "Any text value.",
-  number: "Digits with an optional decimal part, e.g. -12 or 3.5. From rules version 2, at most 2^53 - 1 in magnitude.",
-  integer: "A whole number, e.g. -12 or 3000, at most 2^53 - 1 in magnitude. Needs rules version 3.",
-  boolean: "true or false in any case, or 1 or 0.",
-  url: "An absolute URL including its scheme, e.g. https://…",
-  email: "An email address.",
-  enum: "One of a fixed set of allowed values.",
+  string: "Anything.",
+  number: "Such as -12 or 3.5.",
+  integer: "Such as -12 or 3000.",
+  boolean: "true, false, 1 or 0.",
+  url: "With its scheme, such as https://…",
+  email: "Such as team@example.com",
+  enum: "Only the values you list.",
 };
 
 const REQUIRED_OPTIONS = [
-  { value: "always", label: "always", description: "Every environment fails validation without it." },
-  { value: "tier:production", label: "production only", description: "Required in production environments." },
-  { value: "tier:staging", label: "staging only", description: "Required in staging environments." },
-  { value: "tier:development", label: "development only", description: "Required in development environments." },
-  { value: "never", label: "optional", description: "May be left out; its type is still checked when set." },
+  { value: "always", label: "Always", description: "Every environment needs it." },
+  { value: "tier:production", label: "In production", description: "Other environments can do without." },
+  { value: "tier:staging", label: "In staging", description: "Other environments can do without." },
+  { value: "tier:development", label: "In development", description: "Other environments can do without." },
+  { value: "never", label: "Never, it is optional", description: "Its value is still checked when there is one." },
+];
+
+const SECRET_OPTIONS = [
+  { value: "yes", label: "Yes, hide it", description: "Hidden until someone shows it, which is recorded." },
+  { value: "no", label: "No", description: "Everyone who may read values here sees it." },
 ];
 
 function requiredIcon(key: string): React.ReactNode {
@@ -57,8 +65,8 @@ function requiredOptions(current: Requiredness) {
   if (requiredKey(current) === "environments") {
     opts.push({
       value: "environments",
-      label: "selected environments",
-      description: "Required in specific environments, as pushed from the CLI.",
+      label: "In some environments",
+      description: "In the environments named when it was pushed with the CLI.",
       icon: <span className="inline-block size-2 rounded-full bg-muted" />,
     });
   }
@@ -69,19 +77,24 @@ function typeOptions(version: number | undefined, newest: number) {
   return Object.keys(TYPE_HELP).map((t) => {
     const offer = typeOffer(t, version, newest);
     return offer.enabled
-      ? { value: t, label: t, description: TYPE_HELP[t] }
-      : { value: t, label: t, disabled: true, description: offer.reason };
+      ? { value: t, label: TYPE_WORDS[t] ?? t, description: TYPE_HELP[t] }
+      : { value: t, label: TYPE_WORDS[t] ?? t, disabled: true, description: offer.reason };
   });
 }
 
-const EMPTY_NEW = { name: "", type: "string", required: "always", sensitive: false, defaultValue: "", description: "" };
+const EMPTY_NEW: ContractItem = { name: "", type: "string", required: { kind: "always" }, sensitive: false };
+/** The form of a setting that is not in the list yet. */
+const NEW = "new";
+/** From this many settings on, there is a filter. */
+const LONG_LIST = 9;
 
 /**
- * Managed contract editor: spreadsheet-style rows edited in place, kept as a
- * draft (changed rows marked, removals struck through) until "Publish
- * revision" pushes and activates a new revision. Security-relevant changes
- * (secret, required, type, items added or removed) need an explicit
- * acknowledgement first.
+ * Managed contract editor: the settings this app needs, each a sentence, one
+ * open at a time as four questions. What is typed goes straight into a draft
+ * (changed rows marked, removals struck through) until "Publish revision"
+ * pushes and activates a new revision. Security-relevant changes (secret,
+ * required, type, items added or removed) need an explicit acknowledgement
+ * first.
  */
 export function ManagedContractEditor({
   org,
@@ -102,46 +115,55 @@ export function ManagedContractEditor({
   onPublished: () => Promise<unknown>;
 }) {
   const { api } = useSession();
+  const viewActive = useViewActive();
   const toast = useToast();
   const [rows, setRows] = useState<DraftRow[]>(() => rowsFrom(items));
   const [baseId, setBaseId] = useState(active?.id ?? null);
   const [filter, setFilter] = useState("");
   const [draftNew, setDraftNew] = useState(EMPTY_NEW);
+  // The open form, by row key, and the item as it was then, for Cancel.
+  const [open, setOpen] = useState<string | null>(items.length === 0 ? NEW : null);
+  const [before, setBefore] = useState<ContractItem | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
   const [review, setReview] = useState<"view" | "publish" | null>(null);
   const [ack, setAck] = useState(false);
   const newKey = useRef(0);
-  const nameInput = useRef<HTMLInputElement>(null);
+  const section = useRef<HTMLElement>(null);
+  // Where the keyboard goes once a form has opened or closed.
+  const [focus, setFocus] = useState<{ selector: string } | null>(null);
+  useEffect(() => {
+    if (focus) section.current?.querySelector<HTMLElement>(focus.selector)?.focus();
+  }, [focus]);
 
   const changes = changeCount(rows);
   const dirty = changes > 0;
   const activeId = active?.id ?? null;
   const stale = baseId !== activeId;
+  // Something is typed for a setting that is not added yet.
+  const unfinished = JSON.stringify(draftNew) !== JSON.stringify(EMPTY_NEW);
 
   // The revision this editor just published: when it becomes active, the
   // draft starts over from it.
   const published = useRef<string | null>(null);
-  // A newer active revision replaces a clean draft; a dirty one is kept and flagged.
+  // A newer active revision replaces a clean draft, also one that is clean
+  // again later; a dirty one, or a setting that is open, is kept and flagged.
+  const editingRow = open !== null && open !== NEW;
   useEffect(() => {
     if (activeId === baseId) return;
-    if (!dirty || (activeId !== null && activeId === published.current)) {
+    if ((!dirty && !editingRow) || (activeId !== null && activeId === published.current)) {
       published.current = null;
       setRows(rowsFrom(items));
       setBaseId(activeId);
+      setOpen((o) => (o === NEW ? o : null));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeId]);
+  }, [activeId, dirty, editingRow]);
 
-  useEffect(() => {
-    if (!dirty) return;
-    const onUnload = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", onUnload);
-    return () => window.removeEventListener("beforeunload", onUnload);
-  }, [dirty]);
+  useUnsavedGuard(dirty || unfinished, `You have changes to the contract of ${project} that are not published.`);
 
   const pushed = useMemo(() => draftItems(rows), [rows]);
-  const original = useMemo(() => rows.filter((r) => r.origin).map((r) => r.origin!), [rows]);
-  const diff = useMemo(() => diffItems(original, pushed), [original, pushed]);
+  // Against what is active now, so a newer revision this draft would undo shows.
+  const diff = useMemo(() => diffItems(items, pushed), [items, pushed]);
   const security = diff.some((c) => c.securityRelevant);
   const nameCounts = useMemo(() => {
     const m = new Map<string, number>();
@@ -150,6 +172,7 @@ export function ManagedContractEditor({
   }, [rows]);
   const problems = rows.filter((r) => !r.removed && rowProblem(r.item, nameCounts));
   const integerOffer = typeOffer("integer", version, newest);
+  const typeNote = !integerOffer.enabled && version !== undefined ? `Whole number: ${integerOffer.reason}` : undefined;
   const types = typeOptions(version, newest);
 
   const update = (key: string, patch: Partial<ContractItem>) =>
@@ -177,10 +200,27 @@ export function ManagedContractEditor({
     onError: (err) => toast.error("Could not publish the revision", { description: err instanceof Error ? err.message : String(err) }),
   });
 
+  const show = (row: DraftRow) => {
+    // Cancel goes back to when it was opened, also after a refused publish.
+    if (open !== row.key) setBefore(row.item);
+    setOpen(row.key);
+    setFocus({ selector: "[data-setting-form] input" });
+  };
+  const close = (row: DraftRow) => {
+    setOpen(null);
+    setFocus({ selector: `[data-row-key="${CSS.escape(row.key)}"] [data-row-action]` });
+  };
+
   const startPublish = () => {
-    if (!dirty || publish.isPending) return;
+    if (publish.isPending) return;
+    if (unfinished) {
+      toast.error(`${draftNew.name || "The new setting"} is not in the list yet`, { description: "Add it, or cancel it, then publish." });
+      return;
+    }
+    if (!dirty) return;
     if (problems.length > 0) {
-      toast.error("Fix the highlighted rows first", { description: rowProblem(problems[0]!.item, nameCounts) ?? undefined });
+      show(problems[0]!);
+      toast.error("Fix the setting in red first", { description: rowProblem(problems[0]!.item, nameCounts) ?? undefined });
       return;
     }
     if (security) {
@@ -195,6 +235,8 @@ export function ManagedContractEditor({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        // Not while the Organization view is hidden (lib/orgView.ts).
+        if (!viewActive()) return;
         e.preventDefault();
         startRef.current();
       }
@@ -204,44 +246,47 @@ export function ManagedContractEditor({
   }, []);
 
   const addItem = () => {
-    const name = draftNew.name.trim();
-    if (!ITEM_NAME.test(name)) return setAddError("Use capitals, digits and underscores, starting with a letter.");
-    const existing = rows.find((r) => r.item.name === name);
-    if (existing && !existing.removed) return setAddError(`${name} is already in the contract; edit its row instead.`);
+    const existing = rows.find((r) => r.item.name === draftNew.name);
+    if (existing && !existing.removed) return setAddError(`${draftNew.name} is already in the list; edit it there.`);
+    const problem = rowProblem(draftNew, new Map());
+    if (problem) return setAddError(`${problem}.`);
     const offer = typeOffer(draftNew.type, version, newest);
     if (!offer.enabled) return setAddError(offer.reason);
-    const item: ContractItem = {
-      name,
-      type: draftNew.type,
-      sensitive: draftNew.sensitive,
-      required: requiredFromKey(draftNew.required, { kind: "always" }),
-      ...(draftNew.type === "enum" ? { enumValues: [] } : {}),
-      ...(draftNew.defaultValue ? { defaultValue: draftNew.defaultValue } : {}),
-      ...(draftNew.description ? { description: draftNew.description } : {}),
-    };
-    if (existing?.removed) {
-      setRow(existing.key, (r) => ({ ...r, removed: false, item: { ...r.item, ...item } }));
+    if (existing) {
+      setRow(existing.key, (r) => ({ ...r, removed: false, item: { ...r.item, ...draftNew } }));
     } else {
       newKey.current += 1;
-      setRows((all) => [...all, { key: `new:${newKey.current}`, item, origin: null, removed: false }]);
+      setRows((all) => [...all, { key: `new:${newKey.current}`, item: draftNew, origin: null, removed: false }]);
     }
+    closeNew();
+  };
+  const closeNew = () => {
     setDraftNew(EMPTY_NEW);
     setAddError(null);
-    nameInput.current?.focus();
+    setOpen(null);
+    setFocus({ selector: '[data-testid="contract-add"]' });
   };
 
   const discard = () => {
-    const snapshot = rows;
+    const snapshot = { rows, baseId, draftNew };
     setRows(rowsFrom(items));
     setBaseId(activeId);
-    toast.undo("Draft discarded", () => setRows(snapshot));
+    setDraftNew(EMPTY_NEW);
+    setAddError(null);
+    setOpen(null);
+    toast.undo("Draft discarded", () => {
+      setRows(snapshot.rows);
+      setBaseId(snapshot.baseId);
+      setDraftNew(snapshot.draftNew);
+    });
   };
 
-  const visible = rows.filter((r) => matchesFilter(filter, r.item.name, r.item.description, r.item.type));
+  const visible = rows.filter((r) => r.key === open || matchesFilter(filter, r.item.name, r.item.description, r.item.type));
+  const adding = open === NEW || unfinished;
 
   return (
     <>
-      {stale && dirty && (
+      {stale && (dirty || editingRow) && (
         <Callout
           tone="warn"
           className="mb-3"
@@ -252,147 +297,104 @@ export function ManagedContractEditor({
             </Button>
           }
         >
-          Publishing this draft replaces it. Review the diff first.
+          Publishing this draft replaces it. See changes shows what that undoes.
         </Callout>
       )}
-      <section className="overflow-hidden rounded-xl border border-bd bg-raised" data-testid="managed-editor">
-        <header className="flex flex-wrap items-center gap-3 border-b border-bd px-5 py-3">
-          <h2 className="flex items-center gap-2 text-[15px] font-semibold" data-testid="contract-authority" data-authority="managed">
-            Contract
-            {dirty ? (
-              <span className="flex items-center gap-1.5 font-mono text-[13px] font-normal text-warn">
-                · <span className="size-2 rounded-full bg-warn" /> draft
-              </span>
-            ) : (
-              <span className="text-[13px] font-normal text-muted">
-                · {pushed.length} item{pushed.length === 1 ? "" : "s"} · edited here
-              </span>
-            )}
-          </h2>
-          <FilterInput
-            value={filter}
-            onChange={setFilter}
-            placeholder="Filter items…"
-            className="ml-auto w-full max-w-xs"
-            aria-label="Filter contract items"
-            {...(filter ? { shown: visible.length, total: rows.length } : {})}
-          />
+      {/* Nothing typed while publishing would survive it. */}
+      <section ref={section} data-testid="managed-editor" inert={publish.isPending}>
+        <header className="mb-4 flex flex-wrap items-center gap-3" data-testid="contract-authority" data-authority="managed">
+          <h2 className="text-[15px] text-muted">The settings this app needs to run.</h2>
+          <span className="flex-1" />
+          {(rows.length >= LONG_LIST || filter !== "") && (
+            <FilterInput
+              value={filter}
+              onChange={setFilter}
+              placeholder="Find a setting…"
+              className="w-full max-w-xs"
+              aria-label="Find a setting"
+              {...(filter ? { shown: visible.length, total: rows.length } : {})}
+            />
+          )}
+          <Button
+            className="max-sm:w-full"
+            icon={<Plus size={15} />}
+            data-testid="contract-add"
+            onClick={() => {
+              setOpen(NEW);
+              setFocus({ selector: '[data-testid="contract-item-name"]' });
+            }}
+          >
+            Add a setting
+          </Button>
         </header>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[980px] border-collapse text-sm" data-testid="contract-items">
-            <thead>
-              <tr>
-                <th className="h-9 w-[220px] border-b border-bd px-4 text-left text-xs font-medium text-muted">Item</th>
-                <th className="h-9 w-[150px] border-b border-bd px-2 text-left text-xs font-medium text-muted">Type</th>
-                <th className="h-9 w-[190px] border-b border-bd px-2 text-left text-xs font-medium text-muted">Required</th>
-                <th className="h-9 w-[64px] border-b border-bd px-2 text-left text-xs font-medium text-muted">Secret</th>
-                <th className="h-9 w-[150px] border-b border-bd px-2 text-left text-xs font-medium text-muted">Default</th>
-                <th className="h-9 border-b border-bd px-2 text-left text-xs font-medium text-muted">Description</th>
-                <th className="h-9 w-12 border-b border-bd" />
-              </tr>
-            </thead>
-            <tbody>
-              {visible.map((r) => (
-                <EditorRow
-                  key={r.key}
-                  row={r}
-                  filter={filter}
-                  problem={r.removed ? null : rowProblem(r.item, nameCounts)}
+        <ul className="overflow-hidden rounded-xl border border-bd bg-raised" data-testid="contract-items">
+          {adding && (
+            <li className="border-b border-bd bg-hover/40 px-5 py-4 last:border-b-0 max-sm:px-4">
+              <SettingForm
+                item={draftNew}
+                nameable
+                ids="contract-item"
+                problem={addError}
+                types={types}
+                typeNote={typeNote}
+                doneLabel="Add"
+                onChange={(patch) => {
+                  setDraftNew((d) => ({ ...d, ...patch }));
+                  setAddError(null);
+                }}
+                onDone={addItem}
+                onCancel={closeNew}
+              />
+            </li>
+          )}
+          {visible.map((r) => {
+            const problem = r.removed ? null : rowProblem(r.item, nameCounts);
+            return (
+              <SettingRow key={r.key} row={r} filter={filter} problem={problem} open={open === r.key} onOpen={() => show(r)}
+                onRestore={() => {
+                  setRow(r.key, (x) => ({ ...x, removed: false }));
+                  close(r);
+                }}
+                onUndo={() => {
+                  setRow(r.key, (x) => ({ ...x, item: x.origin ?? x.item }));
+                  close(r);
+                }}
+              >
+                <SettingForm
+                  item={r.item}
+                  nameable={!r.origin}
+                  ids="row"
+                  problem={problem}
                   types={types}
+                  typeNote={typeNote}
+                  requiredFrom={r.origin?.required}
+                  doneLabel="Done"
                   onChange={(patch) => update(r.key, patch)}
-                  onRemove={() =>
-                    r.origin ? setRow(r.key, (x) => ({ ...x, removed: true })) : setRows((all) => all.filter((x) => x.key !== r.key))
-                  }
-                  onRestore={() => setRow(r.key, (x) => ({ ...x, removed: false }))}
-                  onUndo={() => setRow(r.key, (x) => ({ ...x, item: x.origin ?? x.item, removed: false }))}
+                  onDone={() => {
+                    if (!problem) close(r);
+                  }}
+                  onCancel={() => {
+                    if (before) setRow(r.key, (x) => ({ ...x, item: before }));
+                    close(r);
+                  }}
+                  onRemove={() => {
+                    close(r);
+                    if (r.origin) setRow(r.key, (x) => ({ ...x, removed: true }));
+                    else {
+                      setRows((all) => all.filter((x) => x.key !== r.key));
+                      setFocus({ selector: '[data-testid="contract-add"]' });
+                    }
+                  }}
                 />
-              ))}
-              {/* The add row: Enter in any field adds the item. */}
-              <tr className="bg-inset/30" onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT" && addItem()}>
-                <td className="px-4 py-2 align-top">
-                  <Input
-                    ref={nameInput}
-                    data-testid="contract-item-name"
-                    mono
-                    className="w-full"
-                    placeholder="NEW_ITEM"
-                    aria-label="New item name"
-                    value={draftNew.name}
-                    invalid={Boolean(addError)}
-                    onChange={(e) => {
-                      setDraftNew({ ...draftNew, name: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_") });
-                      setAddError(null);
-                    }}
-                  />
-                </td>
-                <td className="px-2 py-2 align-top">
-                  <Select
-                    data-testid="contract-item-type"
-                    aria-label="New item type"
-                    className="w-full"
-                    value={draftNew.type}
-                    onChange={(type) => setDraftNew({ ...draftNew, type })}
-                    options={types}
-                  />
-                </td>
-                <td className="px-2 py-2 align-top">
-                  <Select
-                    data-testid="contract-item-required"
-                    aria-label="New item required"
-                    className="w-full"
-                    value={draftNew.required}
-                    onChange={(required) => setDraftNew({ ...draftNew, required })}
-                    options={requiredOptions({ kind: "always" })}
-                  />
-                </td>
-                <td className="px-2 py-2 align-top">
-                  <span className="flex h-8 items-center">
-                    <Switch
-                      data-testid="contract-item-secret"
-                      label="New item is a secret"
-                      checked={draftNew.sensitive}
-                      onChange={(sensitive) => setDraftNew({ ...draftNew, sensitive })}
-                    />
-                  </span>
-                </td>
-                <td className="px-2 py-2 align-top">
-                  <Input
-                    mono
-                    className="w-full"
-                    placeholder="none"
-                    aria-label="New item default"
-                    value={draftNew.defaultValue}
-                    onChange={(e) => setDraftNew({ ...draftNew, defaultValue: e.target.value })}
-                  />
-                </td>
-                <td className="px-2 py-2 align-top">
-                  <Input
-                    className="w-full"
-                    placeholder="What it is for"
-                    aria-label="New item description"
-                    value={draftNew.description}
-                    onChange={(e) => setDraftNew({ ...draftNew, description: e.target.value })}
-                  />
-                </td>
-                <td className="py-2 pr-3 align-top">
-                  <IconButton label="Add item" data-testid="contract-add-item" disabled={!draftNew.name} onClick={addItem} className="border-bd bg-raised">
-                    <Plus size={16} />
-                  </IconButton>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        {(addError || (!integerOffer.enabled && version !== undefined)) && (
-          <div className="space-y-1 border-t border-bd px-5 py-2.5 text-xs">
-            {addError && <p className="text-deny">{addError}</p>}
-            {!integerOffer.enabled && version !== undefined && (
-              <p className="text-muted" data-testid="integer-unavailable">
-                integer: {integerOffer.reason}
-              </p>
-            )}
-          </div>
-        )}
+              </SettingRow>
+            );
+          })}
+          {visible.length === 0 && !adding && (
+            <li className="px-5 py-8 text-center text-[13px] text-muted">
+              {filter ? `No setting matches “${filter}”.` : "Nothing here yet. Add what this app needs, such as DATABASE_URL."}
+            </li>
+          )}
+        </ul>
       </section>
 
       {dirty && (
@@ -410,7 +412,7 @@ export function ManagedContractEditor({
               Discard
             </Button>
             <Button data-testid="contract-view-diff" onClick={() => setReview("view")}>
-              View diff
+              See changes
             </Button>
             <Button
               variant="primary"
@@ -447,172 +449,258 @@ export function ManagedContractEditor({
   );
 }
 
-function EditorRow({
+/** One setting as a sentence, or its form while open. */
+function SettingRow({
   row,
   filter,
   problem,
-  types,
-  onChange,
-  onRemove,
+  open,
+  onOpen,
   onRestore,
   onUndo,
+  children,
 }: {
   row: DraftRow;
   filter: string;
   problem: string | null;
-  types: ReturnType<typeof typeOptions>;
-  onChange: (patch: Partial<ContractItem>) => void;
-  onRemove: () => void;
+  open: boolean;
+  onOpen: () => void;
   onRestore: () => void;
   onUndo: () => void;
+  children: React.ReactNode;
 }) {
   const state = rowState(row);
-  const item = row.item;
-  const removed = row.removed;
-  const rk = requiredKey(item.required);
+  const { item, removed } = row;
   return (
-    <tr
+    <li
       data-contract-item={item.name}
       data-row-state={state}
+      data-row-key={row.key}
       className={cn(
-        "relative border-b border-bd align-top transition-colors",
-        state === "edited" && "bg-warn/[0.04]",
-        state === "new" && "bg-allow/[0.04]",
-        removed && "bg-deny/[0.04]",
+        "relative border-b border-bd px-5 py-4 transition-colors last:border-b-0 max-sm:px-4",
+        open ? "bg-hover/40" : state === "edited" ? "bg-warn/[0.04]" : state === "new" ? "bg-allow/[0.04]" : removed && "bg-deny/[0.04]",
       )}
     >
-      <td className="relative px-4 py-2">
-        {state !== "unchanged" && (
-          <span
-            aria-hidden="true"
-            className={cn("absolute inset-y-0 left-0 w-[3px]", state === "edited" ? "bg-warn" : state === "new" ? "bg-allow" : "bg-deny")}
-          />
-        )}
-        <div className="flex min-h-8 items-center gap-2">
-          {state === "edited" && <Badge tone="warn">edited</Badge>}
-          {state === "new" && <Badge tone="accent">new</Badge>}
-          {removed && <Badge tone="danger">removed</Badge>}
-          {row.origin ? (
-            <span className={cn("truncate font-mono text-[13px] font-medium text-fg", removed && "text-muted line-through")} title={item.name}>
-              <Highlight text={item.name} needle={filter} />
-            </span>
-          ) : (
+      {state !== "unchanged" && (
+        <span aria-hidden="true" className={cn("absolute inset-y-0 left-0 w-[3px]", state === "edited" ? "bg-warn" : state === "new" ? "bg-allow" : "bg-deny")} />
+      )}
+      {open ? (
+        children
+      ) : (
+        <div className="flex items-center gap-x-4 gap-y-2.5 max-sm:flex-wrap">
+          <div className="min-w-0 flex-1 max-sm:basis-full">
+            <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className={cn("break-all font-mono text-[13px] font-semibold text-fg", removed && "text-muted line-through")}>
+                <Highlight text={item.name} needle={filter} />
+              </span>
+              {item.sensitive && <Lock size={13} className="shrink-0 text-muted" aria-hidden="true" />}
+              {state === "edited" && <Badge tone="warn">changed</Badge>}
+              {state === "new" && <Badge tone="accent">new</Badge>}
+              {removed && <Badge tone="danger">removed</Badge>}
+            </p>
+            {item.description && <p className="mt-1 text-[13.5px] text-muted">{item.description}</p>}
+            {problem && <p className="mt-1 text-[13px] text-deny">{problem}</p>}
+          </div>
+          <span className="min-w-0 text-[13.5px] text-muted [overflow-wrap:anywhere] max-sm:flex-1 sm:max-w-[45%] sm:text-right">{settingSentence(item)}</span>
+          <span className="flex shrink-0 gap-1.5">
+            {state === "edited" && (
+              <Button size="sm" variant="ghost" icon={<Undo2 size={13} />} aria-label={`Undo changes to ${item.name}`} onClick={onUndo}>
+                Undo
+              </Button>
+            )}
+            {removed ? (
+              <Button size="sm" data-row-action icon={<RotateCcw size={13} />} aria-label={`Put ${item.name} back`} onClick={onRestore}>
+                Put back
+              </Button>
+            ) : (
+              <Button size="sm" data-row-action data-testid={`edit-item-${item.name}`} aria-label={`Edit ${item.name}`} onClick={onOpen}>
+                Edit
+              </Button>
+            )}
+          </span>
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** Four questions about a setting; what is rare folds away. */
+function SettingForm({
+  item,
+  nameable,
+  ids,
+  problem,
+  types,
+  typeNote,
+  requiredFrom,
+  doneLabel,
+  onChange,
+  onDone,
+  onCancel,
+  onRemove,
+}: {
+  item: ContractItem;
+  /** Not published yet, so its name can still change. */
+  nameable: boolean;
+  /** "contract-item" for the one being added, "row" for one in the list. */
+  ids: "contract-item" | "row";
+  problem: string | null;
+  types: ReturnType<typeof typeOptions>;
+  typeNote: string | undefined;
+  /** The published answer to when it is required, which stays on offer. */
+  requiredFrom?: Requiredness | undefined;
+  doneLabel: string;
+  onChange: (patch: Partial<ContractItem>) => void;
+  onDone: () => void;
+  onCancel: () => void;
+  onRemove?: () => void;
+}) {
+  const uid = useId();
+  const [more, setMore] = useState(Boolean(item.defaultValue || item.rotationHint || item.rotationGraceSeconds !== undefined));
+  const testId = (field: string) => (ids === "row" ? `row-${field}-${item.name}` : `contract-item-${field}`);
+  const named = item.name || "the new setting";
+  return (
+    <div
+      data-setting-form
+      // Enter in any text field is Done.
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" || (e.target as HTMLElement).tagName !== "INPUT") return;
+        e.preventDefault();
+        onDone();
+      }}
+    >
+      {!nameable && <p className="mb-4 break-all font-mono text-[13px] font-semibold text-fg">{item.name}</p>}
+      <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">
+        {nameable && (
+          <Field label="What is it called?" htmlFor={`${uid}-name`} className="sm:col-span-2">
             <Input
+              id={`${uid}-name`}
+              data-testid={testId("name")}
               mono
-              className="h-8 min-w-0 flex-1"
-              aria-label="Item name"
+              className="w-full"
+              placeholder="DATABASE_URL"
               value={item.name}
               invalid={Boolean(problem)}
               onChange={(e) => onChange({ name: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_") })}
             />
-          )}
-        </div>
-        {problem && <p className="mt-1 text-xs text-deny">{problem}</p>}
-      </td>
-      <td className="px-2 py-2">
-        <Select
-          aria-label={`Type of ${item.name}`}
-          data-testid={`row-type-${item.name}`}
-          className="w-full"
-          disabled={removed}
-          value={item.type}
-          onChange={(type) => onChange({ type, ...(type === "enum" && !item.enumValues ? { enumValues: [] } : {}) })}
-          options={types.map((t) => (t.value === item.type ? { ...t, disabled: false } : t))}
-        />
-        {item.type === "enum" && !removed && (
-          <Input
-            mono
-            className="mt-1.5 w-full"
-            aria-label={`Allowed values of ${item.name}`}
-            placeholder="a, b, c"
-            value={(item.enumValues ?? []).join(", ")}
-            onChange={(e) => onChange({ enumValues: e.target.value.split(",").map((v) => v.trimStart()) })}
-            onBlur={(e) => onChange({ enumValues: e.target.value.split(",").map((v) => v.trim()).filter(Boolean) })}
-          />
+          </Field>
         )}
-      </td>
-      <td className="px-2 py-2">
-        <Select
-          aria-label={`Required for ${item.name}`}
-          data-testid={`row-required-${item.name}`}
-          className="w-full"
-          disabled={removed}
-          value={rk}
-          onChange={(key) => onChange({ required: requiredFromKey(key, item.required) })}
-          options={requiredOptions(row.origin?.required ?? item.required)}
-        />
-      </td>
-      <td className="px-2 py-2">
-        <span className="flex h-8 items-center gap-1.5">
-          <Switch
-            label={`${item.name} is a secret`}
-            data-testid={`row-secret-${item.name}`}
-            checked={item.sensitive}
-            disabled={removed}
-            onChange={(sensitive) => onChange({ sensitive })}
+        <Field label="What is it for?" htmlFor={`${uid}-for`}>
+          <Input
+            id={`${uid}-for`}
+            data-testid={testId("description")}
+            className="w-full"
+            placeholder="A few words for whoever has to fill it in"
+            value={item.description ?? ""}
+            onChange={(e) => onChange({ description: e.target.value })}
           />
-          {item.sensitive && <Lock size={12} className="text-muted" aria-hidden="true" />}
-        </span>
-      </td>
-      <td className="px-2 py-2">
-        <Input
-          mono
-          className="w-full"
-          placeholder="none"
-          aria-label={`Default of ${item.name}`}
-          disabled={removed}
-          value={item.defaultValue ?? ""}
-          onChange={(e) => onChange({ defaultValue: e.target.value })}
-        />
-      </td>
-      <td className="px-2 py-2">
-        <input
-          className="h-8 w-full rounded-md border border-transparent bg-transparent px-2.5 text-[13px] text-muted placeholder:text-subtle transition-colors hover:border-bd focus:border-accent focus:bg-inset focus:text-fg focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-50"
-          placeholder="Add a description"
-          aria-label={`Description of ${item.name}`}
-          disabled={removed}
-          value={item.description ?? ""}
-          onChange={(e) => onChange({ description: e.target.value })}
-        />
-        <span className="mt-1 flex items-center gap-1.5">
-          <input
-            className="h-7 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2.5 text-xs text-muted placeholder:text-subtle transition-colors hover:border-bd focus:border-accent focus:bg-inset focus:text-fg focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-50"
-            placeholder="How to rotate it (optional, never a secret)"
-            aria-label={`Rotation hint of ${item.name}`}
-            data-testid={`row-rotation-hint-${item.name}`}
-            disabled={removed}
-            value={item.rotationHint ?? ""}
-            onChange={(e) => onChange({ rotationHint: e.target.value })}
+        </Field>
+        <Field label="What kind of value?" hint={typeNote && <span data-testid="integer-unavailable">{typeNote}</span>}>
+          <Select
+            aria-label={`What kind of value? ${named}`}
+            data-testid={testId("type")}
+            className="w-full"
+            value={item.type}
+            onChange={(type) => onChange({ type, ...(type === "enum" && !item.enumValues ? { enumValues: [] } : {}) })}
+            options={types.map((t) => (ids === "row" && t.value === item.type ? { ...t, disabled: false } : t))}
           />
-          <GraceInput
-            name={item.name}
-            seconds={item.rotationGraceSeconds}
-            disabled={removed}
-            onChange={(rotationGraceSeconds) => onChange({ rotationGraceSeconds })}
+          {item.type === "enum" && (
+            <Input
+              mono
+              className="mt-1.5 w-full"
+              aria-label={`Allowed values of ${named}`}
+              placeholder="The allowed values: debug, info, warn"
+              value={(item.enumValues ?? []).join(", ")}
+              onChange={(e) => onChange({ enumValues: e.target.value.split(",").map((v) => v.trimStart()) })}
+              onBlur={(e) => onChange({ enumValues: e.target.value.split(",").map((v) => v.trim()).filter(Boolean) })}
+            />
+          )}
+        </Field>
+        <Field label="When is it required?">
+          <Select
+            aria-label={`When is it required? ${named}`}
+            data-testid={testId("required")}
+            className="w-full"
+            value={requiredKey(item.required)}
+            onChange={(key) => onChange({ required: requiredFromKey(key, requiredFrom ?? item.required) })}
+            options={requiredOptions(requiredFrom ?? item.required)}
           />
-        </span>
-      </td>
-      <td className="py-2 pr-3">
-        <Menu
-          label={`Actions for ${item.name || "new item"}`}
-          buttonClassName="size-8 justify-center border border-bd"
-          items={[
-            ...(state === "edited" ? [{ label: "Undo changes", icon: <Undo2 size={14} />, onSelect: onUndo }] : []),
-            removed
-              ? { label: "Restore item", icon: <RotateCcw size={14} />, onSelect: onRestore }
-              : {
-                  label: row.origin ? "Remove item" : "Discard new item",
-                  danger: true,
-                  icon: <Trash2 size={14} />,
-                  "data-testid": `remove-item-${item.name}`,
-                  onSelect: onRemove,
-                },
-          ]}
-        >
-          <MoreHorizontal size={16} />
-        </Menu>
-      </td>
-    </tr>
+        </Field>
+        <Field label="Is it a secret?">
+          <Select
+            aria-label={`Is it a secret? ${named}`}
+            data-testid={testId("secret")}
+            className="w-full"
+            value={item.sensitive ? "yes" : "no"}
+            onChange={(v) => onChange({ sensitive: v === "yes" })}
+            options={SECRET_OPTIONS}
+          />
+        </Field>
+      </div>
+      <button
+        type="button"
+        aria-expanded={more}
+        data-testid={testId("more")}
+        className="mt-4 flex cursor-pointer items-center gap-1.5 rounded-md text-[13px] text-muted hover:text-fg"
+        onClick={() => setMore((m) => !m)}
+      >
+        <ChevronRight size={14} className={cn("transition-transform", more && "rotate-90")} />
+        More: default value, how to replace it
+      </button>
+      {more && (
+        <div className="mt-3 grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">
+          <Field label="Default value" htmlFor={`${uid}-default`} helpId={`${uid}-default-help`} hint="Used where nothing is set. Everyone who may read the contract sees it.">
+            <Input
+              id={`${uid}-default`}
+              aria-describedby={`${uid}-default-help`}
+              data-testid={testId("default")}
+              mono
+              className="w-full"
+              placeholder="none"
+              value={item.defaultValue ?? ""}
+              onChange={(e) => onChange({ defaultValue: e.target.value })}
+            />
+          </Field>
+          <Field label="Hours the old value keeps working" hint="When it is replaced with Rotate. Empty means no suggestion.">
+            <GraceInput
+              name={named}
+              testId={testId("rotation-grace")}
+              seconds={item.rotationGraceSeconds}
+              disabled={false}
+              onChange={(rotationGraceSeconds) => onChange({ rotationGraceSeconds })}
+            />
+          </Field>
+          <Field label="How to replace it" htmlFor={`${uid}-hint`} helpId={`${uid}-hint-help`} hint="Shown to whoever replaces it. Never write a secret here." className="sm:col-span-2">
+            <Input
+              id={`${uid}-hint`}
+              aria-describedby={`${uid}-hint-help`}
+              data-testid={testId("rotation-hint")}
+              className="w-full"
+              placeholder="Make a new key under Developers, API keys"
+              value={item.rotationHint ?? ""}
+              onChange={(e) => onChange({ rotationHint: e.target.value })}
+            />
+          </Field>
+        </div>
+      )}
+      {problem && (
+        <p role="alert" className="mt-4 text-[13px] text-deny" data-testid={testId("problem")}>
+          {problem}
+        </p>
+      )}
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {onRemove && (
+          <Button size="sm" variant="ghost" className="text-muted hover:text-deny" icon={<Trash2 size={13} />} data-testid={`remove-item-${item.name}`} onClick={onRemove}>
+            Remove
+          </Button>
+        )}
+        <span className="flex-1" />
+        <Button onClick={onCancel}>Cancel</Button>
+        <Button variant="primary" data-testid={ids === "row" ? `done-item-${item.name}` : "contract-add-item"} disabled={ids === "contract-item" && !item.name} onClick={onDone}>
+          {doneLabel}
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -623,30 +711,31 @@ function EditorRow({
  */
 export function GraceInput({
   name,
+  testId = `row-rotation-grace-${name}`,
   seconds,
   disabled,
   onChange,
 }: {
   name: string;
+  testId?: string;
   seconds: number | undefined;
   disabled: boolean;
   onChange: (seconds: number | undefined) => void;
 }) {
-  const [text, setText] = useState(seconds !== undefined ? graceHours(seconds) : "");
+  const [text, setText] = useState(seconds !== undefined && !Number.isNaN(seconds) ? graceHours(seconds) : "");
   useEffect(() => {
     // Follow outside changes (undo, restore), not our own echo: text that
     // parses to what the row holds, NaN for unfinished input such as "."
     // included, stays as typed.
-    setText((current) => (Object.is(graceSeconds(current), seconds) ? current : seconds !== undefined ? graceHours(seconds) : ""));
+    setText((current) => (Object.is(graceSeconds(current), seconds) ? current : seconds !== undefined && !Number.isNaN(seconds) ? graceHours(seconds) : ""));
   }, [seconds]);
   return (
-    <input
+    <Input
       inputMode="decimal"
-      className="h-7 w-20 rounded-md border border-transparent bg-transparent px-2 text-xs text-muted placeholder:text-subtle transition-colors hover:border-bd focus:border-accent focus:bg-inset focus:text-fg focus:outline-none focus:ring-2 focus:ring-accent/20 disabled:opacity-50"
-      placeholder="grace h"
-      title="Default rotation grace window, in hours"
-      aria-label={`Rotation grace of ${name}, in hours`}
-      data-testid={`row-rotation-grace-${name}`}
+      className="w-full"
+      placeholder="24"
+      aria-label={`Hours the old value of ${name} keeps working`}
+      data-testid={testId}
       disabled={disabled}
       value={text}
       onChange={(e) => {

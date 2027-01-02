@@ -16,6 +16,7 @@ import { errorMessage } from "../../shell/Shell";
 function ActionBadge({ action, conditioned }: { action: ReachAction; conditioned: boolean }) {
   return (
     <Badge
+      long
       tone={conditioned ? "info" : "mono"}
       className="font-mono"
       data-reach-action={action.action}
@@ -61,14 +62,14 @@ export function MachineReachPanel({ org, identity }: { org: string; identity: Or
   });
   const denied = reach.error instanceof VarlatchApiError && reach.error.status === 403;
   const data = reach.data;
-  const condition = (id: string) => data?.requirements.find((r) => r.id === id)?.condition ?? `Requirement ${id}`;
+  const condition = (id: string) => data?.requirements.find((r) => r.id === id)?.condition ?? `Network rule ${id}`;
   return (
     <div className="rounded-lg border border-bd bg-raised" data-testid={`reach-panel-${identity.id}`}>
       <div className="flex items-center justify-between gap-3 border-b border-bd px-4 py-2.5">
         <div>
-          <p className="text-[13px] font-semibold">Reach</p>
+          <p className="text-[13px] font-semibold">What it can do</p>
           <p className="text-xs text-muted">
-            What its grants allow. Conditions are network requirements a request must meet; they are listed here, not checked.
+            In full, by project. Network rules it has to meet are listed, not checked.
           </p>
         </div>
         {data && (
@@ -105,7 +106,7 @@ export function MachineReachPanel({ org, identity }: { org: string; identity: Or
           )}
           {data.projects.length === 0 && data.organizationActions.length === 0 && (
             <p className="text-muted" data-testid="reach-empty">
-              No grant allows it anything yet.
+              It can't do anything yet.
             </p>
           )}
           {data.projects.map((p) => (
@@ -129,7 +130,7 @@ export function MachineReachPanel({ org, identity }: { org: string; identity: Or
                       {conditions.length > 0 && (
                         <span className="mt-1 flex flex-wrap gap-1" data-testid="reach-conditions">
                           {conditions.map((id) => (
-                            <Badge key={id} tone="info" data-reach-condition={id} title="Value reads here need a device that meets this">
+                            <Badge key={id} long tone="info" data-reach-condition={id} title="Value reads here need a device that meets this">
                               {condition(id)}
                             </Badge>
                           ))}

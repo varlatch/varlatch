@@ -5,13 +5,13 @@ import { ExternalLink, Info, Network, TriangleAlert } from "lucide-react";
 import type { ObservedNode, TailnetListenerReport } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
 import { formatDateTime, timeAgo, timeUntil, useNow } from "../../lib/time";
-import { Callout, EmptyState, SectionCard, Segmented, Skeleton, Status, table, cn } from "../../components/ui";
+import { Callout, EmptyState, SectionCard, Skeleton, Status, table, cn } from "../../components/ui";
 import { CodeBlock } from "../../components/CodeBlock";
 import { errorMessage } from "../../shell/Shell";
 import {
   DOCS_ENDPOINT_URL,
   DOCS_TAILSCALE_URL,
-  addTailscaleLines,
+  addTailnetLines,
   checkRows,
   checkTone,
   enableEndpointLines,
@@ -20,14 +20,14 @@ import {
   ruleDestination,
   tailnetSummary,
   REASON_TEXT,
-  type Deployment,
 } from "./tailnetStatus";
+import { DeploymentChoice, restartNote, type Deployment } from "./deployment";
 
 /**
  * Tailscale on this installation, for Installation Admins: the tailnet
  * listeners as varlatchd configured and last checked them, and what the
- * operator runs on the host to change them. Read-only: setup happens on the
- * host (`varlatch setup`, or the deployment's own settings), never here.
+ * operator changes on the host. Read-only: the settings are varlatchd.conf's,
+ * never set here.
  */
 export function TailnetTab() {
   const { api } = useSession();
@@ -39,7 +39,7 @@ export function TailnetTab() {
     // varlatchd checks every 60 seconds.
     refetchInterval: 60_000,
   });
-  const [deployment, setDeployment] = useState<Deployment>("setup");
+  const [deployment, setDeployment] = useState<Deployment>("host");
 
   if (listeners.isLoading) return <Skeleton className="h-48" />;
   if (listeners.isError || !listeners.data) {
@@ -52,20 +52,7 @@ export function TailnetTab() {
   const report = listeners.data.tailnet;
   return (
     <div className="space-y-6">
-      {/* The dashboard cannot tell how the operator deploys: the fixes and the guidance follow this choice. */}
-      <div className="flex flex-wrap items-center gap-3 text-[13px]">
-        <span className="text-muted">Deployed with</span>
-        <Segmented
-          size="sm"
-          aria-label="How this installation is deployed"
-          value={deployment}
-          onChange={setDeployment}
-          options={[
-            { value: "setup", label: "varlatch setup", "data-testid": "tailnet-deployment-setup" },
-            { value: "coolify", label: "Coolify", "data-testid": "tailnet-deployment-coolify" },
-          ]}
-        />
-      </div>
+      <DeploymentChoice value={deployment} onChange={setDeployment} />
       {report ? <Report report={report} now={now} deployment={deployment} /> : <NotConfigured />}
       <Guidance report={report} deployment={deployment} />
     </div>
@@ -77,8 +64,8 @@ function NotConfigured() {
     <SectionCard title="Tailnet listener" data-testid="tailnet-not-configured">
       <EmptyState
         icon={<Network size={20} />}
-        title="No tailnet listener configured in Varlatch"
-        description="varlatchd serves no tailnet listener. This does not tell whether Tailscale is installed or joined elsewhere on the host."
+        title="Varlatch has no Tailscale connection of its own"
+        description="Tailscale may still run on this server; Varlatch can't tell."
         className="py-8"
       />
     </SectionCard>
@@ -90,10 +77,14 @@ function Report({ report, now, deployment }: { report: TailnetListenerReport; no
   const summary = tailnetSummary(report, now);
   return (
     <>
-      <SectionCard title="Configured" description="From varlatchd's configuration. Not a sign that anything works." data-testid="tailnet-configured">
-        <dl className="grid gap-x-8 gap-y-3 px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]">
+      <SectionCard title="What is set" description="From varlatchd.conf on the server. Whether it works is below." data-testid="tailnet-configured">
+        <dl className="grid grid-cols-1 gap-x-8 gap-y-3 px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]">
           <dt className="text-muted">Tailnet</dt>
           <dd className="font-mono text-[13px]">{configured.tailnet}</dd>
+          <dt className="text-muted">Control server</dt>
+          <dd data-testid="tailnet-control-server">
+            {configured.controlUrl ? <span className="font-mono text-[13px]">{configured.controlUrl}</span> : <span className="text-muted">Tailscale</span>}
+          </dd>
           <dt className="text-muted">Tailnet listener</dt>
           <dd>port {configured.listenerPort}</dd>
           <dt className="text-muted">Browser endpoint</dt>
@@ -102,8 +93,8 @@ function Report({ report, now, deployment }: { report: TailnetListenerReport; no
       </SectionCard>
 
       <SectionCard
-        title="Observed"
-        description="What varlatchd last read of its node and checked itself, at start and every 60 seconds."
+        title="Does it work?"
+        description="The server checks this itself, when it starts and every 60 seconds."
         bodyClassName={table.wrap}
         data-testid="tailnet-checks"
         actions={
@@ -113,6 +104,11 @@ function Report({ report, now, deployment }: { report: TailnetListenerReport; no
         }
       >
         <NodeDetails node={observed.node} />
+        {(observed.warnings ?? []).map((w) => (
+          <Callout key={w} tone="warn" icon={<TriangleAlert size={17} />} className="mx-5 my-4" data-testid="tailnet-warning">
+            {w}
+          </Callout>
+        ))}
         <div className="flex items-center gap-2 border-b border-bd px-5 py-3">
           <span data-testid="tailnet-summary" data-tone={summary.tone}>
             <Status tone={summary.tone}>{summary.headline}</Status>
@@ -143,7 +139,7 @@ function Report({ report, now, deployment }: { report: TailnetListenerReport; no
                     <Status tone={checkTone(check.status)}>{check.status}</Status>
                   </td>
                   <td className={cn(table.td, "text-[13px]")}>
-                    {check.reason ? <span className="block">{REASON_TEXT[check.reason]}</span> : <span className="block text-muted">{row.passes}</span>}
+                    {check.reason ? <span className="block">{REASON_TEXT[check.reason] ?? check.reason}</span> : <span className="block text-muted">{row.passes}</span>}
                     {check.certificateNotAfter && (
                       <span className="block text-muted">
                         {Date.parse(check.certificateNotAfter) > now
@@ -187,7 +183,7 @@ function NodeDetails({ node }: { node: ObservedNode | undefined }) {
     ["Node ID", node.nodeId ? <span className="font-mono text-[13px]">{node.nodeId}</span> : null],
   ];
   return (
-    <dl className="grid gap-x-8 gap-y-2 border-b border-bd px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]" data-testid="tailnet-node">
+    <dl className="grid grid-cols-1 gap-x-8 gap-y-2 border-b border-bd px-5 py-4 text-[14px] sm:grid-cols-[max-content_1fr]" data-testid="tailnet-node">
       {rows
         .filter(([, value]) => value !== null)
         .map(([label, value]) => (
@@ -204,50 +200,37 @@ function Guidance({ report, deployment }: { report: TailnetListenerReport | null
   const endpoint = report?.configured.browserEndpoint ?? null;
   const node = report?.observed.node;
   const destination = ruleDestination(node);
-  const setup = deployment === "setup";
   return (
     <SectionCard
       title={report ? (endpoint ? "Access rule" : "Turn on the browser endpoint") : "Set up Tailscale"}
-      description="For the operator: deployment changes on the host or in Coolify, access rules in the tailnet policy. The dashboard changes neither."
+      description="You do this in varlatchd.conf on the server and in your tailnet policy, not here."
       data-testid="tailnet-guidance"
     >
       <div className="space-y-4 px-5 py-4 text-[13px]">
         {!report && (
           <>
             <p>
-              {setup
-                ? "Add the Tailscale sidecar and the browser endpoint to this installation. Its address stays what it is. The node joins your tailnet once, with an auth key that is neither expired nor used up, and the tailnet needs HTTPS certificates enabled:"
-                : "Deploy the Compose file with the Tailscale sidecar and set these variables. Give the auth key as a host file, not as a Coolify variable: Coolify passes every variable to every service."}
+              Put these lines in <span className="font-mono">varlatchd.conf</span>, {restartNote(deployment)}. The address people
+              open stays what it is. The node joins your tailnet once, with the auth key in that file, readable by varlatchd&apos;s
+              user. The last line, for the dashboard, needs HTTPS certificates enabled for the tailnet:
             </p>
-            <CodeBlock lines={addTailscaleLines(deployment)} data-testid="tailnet-add-lines" />
-            {!setup && (
-              <>
-                <p>Once the node has joined, the browser endpoint takes these four, all together:</p>
-                <CodeBlock lines={enableEndpointLines(deployment, null)} data-testid="tailnet-endpoint-lines" />
-              </>
-            )}
-            {setup && (
-              <p className="text-muted">
-                A new installation reachable only on the tailnet uses <span className="font-mono">varlatch setup --ingress tailnet</span> instead.
-                Switching an existing installation to the tailnet ingress is not supported: set up a new installation on the
-                tailnet and restore an archive into it.
-              </p>
-            )}
+            <CodeBlock lines={addTailnetLines(deployment)} data-testid="tailnet-add-lines" />
           </>
         )}
         {report && !endpoint && (
           <>
             <p>
               The browser endpoint lets people on approved devices read tailnet-protected values in the dashboard. It needs HTTPS
-              certificates enabled for the tailnet.
+              certificates enabled for the tailnet. Put this line in <span className="font-mono">varlatchd.conf</span>,{" "}
+              {restartNote(deployment)}:
             </p>
-            <CodeBlock lines={enableEndpointLines(deployment, report.configured.tailnet, node)} data-testid="tailnet-endpoint-lines" />
+            <CodeBlock lines={enableEndpointLines()} data-testid="tailnet-endpoint-lines" />
           </>
         )}
         <p>
           {endpoint ? "Browsers" : "Then browsers"} reach the endpoint only where your tailnet policy lets their device connect
           to it. Start from this grant{destination.kind === "placeholder" ? ", put in the node," : ""} and narrow the source to the
-          people, groups or devices that may read tailnet-protected values. Network requirements still decide which of those
+          people, groups or devices that may read tailnet-protected values. Network rules still decide which of those
           devices may read which values.
         </p>
         <CodeBlock lines={endpointRule(endpoint, node).split("\n")} data-testid="tailnet-rule" />

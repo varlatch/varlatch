@@ -22,7 +22,8 @@ export type ReviewRow = {
   newText?: string | undefined;
 };
 
-export type ReviewGroup = { env: Environment; rows: ReviewRow[]; targets: string[] };
+/** `targets` is null when Varlatch could not check which integrations push the environment. */
+export type ReviewGroup = { env: Environment; rows: ReviewRow[]; targets: string[] | null };
 
 const OP: Record<ReviewRow["op"], { label: string; tone: "warn" | "accent" | "danger" }> = {
   change: { label: "CHANGE", tone: "warn" },
@@ -71,8 +72,8 @@ export function ReviewDialog({
       title={title}
       description={
         single
-          ? "Saved together as one atomic change set."
-          : "Each environment is saved as its own atomic change set, in the order shown."
+          ? "All of it is saved together, or none of it."
+          : "Each environment is saved by itself, in the order shown: all of its changes, or none."
       }
       footer={
         <>
@@ -80,6 +81,7 @@ export function ReviewDialog({
             Back to editing
           </Button>
           <Button
+            long
             variant="primary"
             data-testid="commit-changes"
             disabled={!ready}
@@ -87,7 +89,7 @@ export function ReviewDialog({
             onClick={onSave}
           >
             {production.length > 0 && groups.length === 1 ? `Save to ${single?.env.name}` : "Save changes"}
-            <Kbd className="border-accent-fg/20 bg-accent-fg/10 text-accent-fg/80">{mod === "⌘" ? "⌘↵" : "Ctrl ↵"}</Kbd>
+            <Kbd className="max-sm:hidden border-accent-fg/20 bg-accent-fg/10 text-accent-fg/80">{mod === "⌘" ? "⌘↵" : "Ctrl ↵"}</Kbd>
           </Button>
         </>
       }
@@ -112,23 +114,33 @@ export function ReviewDialog({
             )}
             <ul className="divide-y divide-bd overflow-hidden rounded-lg border border-bd bg-inset/40">
               {g.rows.map((r) => (
-                <li key={r.name} data-review-item={r.name} className="flex min-h-12 items-center gap-3 px-4 py-2.5">
+                <li key={r.name} data-review-item={r.name} className="flex min-h-12 items-center gap-3 px-4 py-2.5 max-sm:flex-wrap max-sm:gap-y-1">
                   <Badge tone={OP[r.op].tone} className="w-[68px] justify-center font-mono tracking-wide">
                     {OP[r.op].label}
                   </Badge>
                   <span className="flex w-5 shrink-0 justify-center text-muted">
                     {r.sensitive && <Lock size={13} aria-label="Secret" />}
                   </span>
-                  <span className="w-48 shrink-0 truncate font-mono text-[13px] text-fg" title={r.name}>
+                  <span className="truncate font-mono text-[13px] text-fg max-sm:flex-1 sm:w-48 sm:shrink-0" title={r.name}>
                     {r.name}
                   </span>
-                  <span className="min-w-0 flex-1">
+                  <span className="min-w-0 max-sm:w-full sm:flex-1">
                     <ChangeText row={r} />
                   </span>
                 </li>
               ))}
             </ul>
-            {g.targets.length > 0 && (
+            {g.targets === null ? (
+              <div
+                className="flex items-start gap-3 rounded-lg border border-bd bg-inset/40 px-4 py-3 text-[13px]"
+                data-testid="review-sync-unknown"
+              >
+                <RefreshCw size={15} className="mt-0.5 shrink-0 text-muted" />
+                <p className="text-muted">
+                  Varlatch could not check which integrations push {single ? "these changes" : `the ${g.env.name} changes`}.
+                </p>
+              </div>
+            ) : g.targets.length > 0 && (
               <div
                 className="flex items-start gap-3 rounded-lg border border-bd bg-inset/40 px-4 py-3 text-[13px]"
                 data-testid="review-sync-callout"

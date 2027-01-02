@@ -1,0 +1,4800 @@
+{
+  "schema": 1,
+  "description": "Every check a conformance run must account for (scripts/conformance/README.md). Check IDs are stable: rename one only together with every record that names it. externalSuites lists the suites the runner does not run (the lifecycle and installer suites, scripts/test-*.mjs), each with its replacement for gate mode. operations names the operations outside the OpenAPI document that suites need (the seed, the admin commands, browser routes outside /v1); each suite's operations lists every operation it needs (ADR-0059 step 3, decision 5), and a check may add its own.",
+  "features": {
+    "login-token": {
+      "title": "varlatch login --token: sign in with an existing credential",
+      "core": true,
+      "changelog": {
+        "release": "0.14.0",
+        "quote": "\"not authenticated\" message now suggests browser sign-in or `--token-stdin` instead of `--token <credential>`."
+      }
+    },
+    "whoami": {
+      "title": "varlatch whoami",
+      "core": true,
+      "changelog": {
+        "release": "0.17.0",
+        "quote": "CLI: `varlatch whoami [--server <url>] [--json]` prints the identity, organization, credential, listener, and device for the credential the CLI would use"
+      }
+    },
+    "env-list": {
+      "title": "varlatch env list",
+      "core": true,
+      "changelog": {
+        "release": "0.1.0",
+        "quote": "The `/v1` API, the SDK, and the CLI, including sign-in through the browser."
+      }
+    },
+    "run": {
+      "title": "varlatch run: a default run",
+      "core": true,
+      "changelog": {
+        "release": "0.1.0",
+        "quote": "The `/v1` API, the SDK, and the CLI, including sign-in through the browser."
+      }
+    },
+    "run-export-context": {
+      "title": "varlatch run --export-context",
+      "core": true,
+      "changelog": {
+        "release": "0.11.0",
+        "quote": "`varlatch run --export-context` gives the command `VARLATCH_RUN_CONTEXT` from a default run, with `mode: \"exported\"`"
+      }
+    },
+    "types-typescript": {
+      "title": "varlatch types: the TypeScript module and its Typed Accessor",
+      "core": true,
+      "changelog": {
+        "release": "0.11.0",
+        "quote": "`varlatch types --out <file.ts>` generates one TypeScript module from the active Contract Revision"
+      }
+    },
+    "types-python": {
+      "title": "varlatch types: the Python module and its Typed Accessor",
+      "core": true,
+      "changelog": {
+        "release": "0.12.0",
+        "quote": "`varlatch types --out app/varlatch_config.py` generates typed configuration for Python"
+      }
+    },
+    "login-browser": {
+      "title": "varlatch login: sign-in through the browser",
+      "core": true,
+      "changelog": {
+        "release": "0.1.0",
+        "quote": "The `/v1` API, the SDK, and the CLI, including sign-in through the browser."
+      }
+    },
+    "login-device": {
+      "title": "varlatch login --start and --wait: device sign-in",
+      "core": true,
+      "changelog": {
+        "release": "0.14.0",
+        "quote": "**Device sign-in.** `varlatch login --server <url> --start` prints an address and a short code and exits."
+      }
+    },
+    "run-redact": {
+      "title": "varlatch run --redact",
+      "introducedIn": "0.11.0",
+      "changelog": {
+        "release": "0.11.0",
+        "quote": "`varlatch run --redact` masks the Secrets delivered to the command in its stdout and stderr"
+      }
+    },
+    "scan": {
+      "title": "varlatch scan",
+      "introducedIn": "0.11.0",
+      "changelog": {
+        "release": "0.11.0",
+        "quote": "`varlatch scan --staged` checks what the next commit records, and `varlatch scan <path>...` checks build output"
+      }
+    },
+    "run-strict": {
+      "title": "varlatch run --strict",
+      "introducedIn": "0.11.0",
+      "changelog": {
+        "release": "0.11.0",
+        "quote": "`varlatch run --strict` starts the command only if the environment it would receive satisfies the active Contract."
+      }
+    },
+    "run-strict-agent-safe": {
+      "title": "varlatch run --strict --agent-safe",
+      "introducedIn": "0.11.0",
+      "changelog": {
+        "release": "0.11.0",
+        "quote": "`varlatch run --strict --agent-safe` applies the same checks while the Agent receives Placeholders for Secrets."
+      }
+    },
+    "agent-safe-run": {
+      "title": "varlatch run --agent-safe with --target and --omit, and --agent-metadata",
+      "introducedIn": "0.11.0",
+      "changelog": {
+        "release": "0.11.0",
+        "quote": "`varlatch run --agent-safe` takes `--target NAME=kind:location` (repeatable) and `--omit NAME`. Every stored Secret needs one or the other."
+      }
+    },
+    "maintenance-wait": {
+      "title": "the CLI waits out a maintenance window",
+      "introducedIn": "0.10.0",
+      "changelog": {
+        "release": "0.10.0",
+        "quote": "API clients, the CLI, and the dashboard wait out maintenance windows and say so, instead of failing."
+      }
+    },
+    "doctor": {
+      "title": "varlatch doctor",
+      "introducedIn": "0.10.0",
+      "changelog": {
+        "release": "0.10.0",
+        "quote": "`varlatch doctor` checks an installation's health without changing anything."
+      }
+    },
+    "mcp": {
+      "title": "varlatch mcp",
+      "introducedIn": "0.14.0",
+      "changelog": {
+        "release": "0.14.0",
+        "quote": "The MCP server ships inside the CLI as `varlatch mcp`, in every release and under the CLI's version."
+      }
+    },
+    "audit-export": {
+      "title": "varlatch audit-export: an Organization's audit log copied to a bucket it controls",
+      "introducedIn": "0.22.0",
+      "changelog": {
+        "release": "0.22.0",
+        "quote": "`varlatch audit-export create`, the Security page, or the API"
+      }
+    },
+    "incident-freeze": {
+      "title": "varlatch org freeze and org unfreeze: the incident freeze",
+      "introducedIn": "0.22.0",
+      "changelog": {
+        "release": "0.22.0",
+        "quote": "(`varlatch org freeze <slug> --reason <text> --confirm <slug>`)"
+      }
+    }
+  },
+  "operations": {
+    "seed": {
+      "title": "the runner's seed: as the admin identity (a CLI credential from admin-recover), organization acme, project api with two environments, an active Contract and two values (run.mjs seed)",
+      "uses": [
+        "admin-recover",
+        "createOrganization",
+        "createProject",
+        "createEnvironment",
+        "pushContractRevision",
+        "activateContractRevision",
+        "setValue"
+      ]
+    },
+    "admin-bootstrap": {
+      "title": "varlatchd admin bootstrap: the first enrollment URL (the target's bootstrap operation)",
+      "target": "bootstrap"
+    },
+    "admin-recover": {
+      "title": "varlatchd admin recover: an enrollment URL, or a CLI credential with --cli-credential (the target's recover operation)",
+      "target": "recover"
+    },
+    "serve-cli": {
+      "title": "the host operator turns serving the CLI and install scripts on and off (ADR-0058 Decision 3; the target's serveCli operation)",
+      "target": "serveCli"
+    },
+    "admin-audit-export": {
+      "title": "varlatchd admin audit-export discard-plan: the host's restart of an export's stream past a plan that can no longer be uploaded, refused for one that can (ADR-0056 Decision 2; the target's hostAdmin operation)",
+      "target": "hostAdmin"
+    },
+    "enroll-page": {
+      "title": "the enrollment page a grant URL opens, and its passkey registration",
+      "method": "GET",
+      "path": "/enroll"
+    },
+    "browser-session": {
+      "title": "the browser's session: passkey sign-in, sign-out and the bearer mint under /auth (POST /auth/varlatch-token)",
+      "method": "POST",
+      "path": "/auth/varlatch-token"
+    }
+  },
+  "suites": {
+    "reconcile": {
+      "title": "Application Plane reconciliation (ADR-0035 D3/D4; no admin key anywhere)",
+      "script": "scripts/conformance/suites/reconcile.mjs",
+      "needs": [
+        "ts-stack"
+      ]
+    },
+    "passkey": {
+      "title": "passkey bootstrap (ADR-0006/0008)",
+      "script": "apps/web/scripts/e2e-passkey.mjs",
+      "operations": [
+        "admin-bootstrap",
+        "enroll-page",
+        "browser-session",
+        "getMeta",
+        "listOrganizations"
+      ]
+    },
+    "cli-core": {
+      "title": "the CLI's compatibility core: token sign-in, whoami, env list",
+      "script": "scripts/conformance/suites/cli-core.mjs",
+      "operations": [
+        "admin-recover",
+        "getMeta",
+        "listOrganizations",
+        "whoami"
+      ],
+      "cliNeeds": [
+        "login-token"
+      ]
+    },
+    "cli-handover": {
+      "title": "the hand-over between the Go CLI and the TypeScript CLI: token and device sign-in both ways, the shared store, and run (internal docs/design/go-cli.md, decision 11)",
+      "script": "scripts/conformance/suites/cli-handover.mjs",
+      "client": "go",
+      "needs": [
+        "probe:expire-pending-device-sign-ins"
+      ],
+      "operations": [
+        "admin-recover",
+        "seed",
+        "getMeta",
+        "listOrganizations",
+        "whoami",
+        "listEnvironments",
+        "enroll-page",
+        "browser-session",
+        "getMyProfile",
+        "startDeviceSignIn",
+        "collectDeviceSignIn",
+        "lookupDeviceSignIn",
+        "decideDeviceSignIn"
+      ],
+      "cliNeeds": [
+        "login-token",
+        "whoami",
+        "env-list"
+      ]
+    },
+    "dashboard": {
+      "title": "dashboard (production container)",
+      "script": "apps/web/scripts/e2e-web.mjs",
+      "operations": [
+        "admin-recover",
+        "seed",
+        "enroll-page",
+        "browser-session",
+        "getMeta",
+        "listOrganizations",
+        "getMyProfile",
+        "getInstallationBackups",
+        "getInstallationRelease",
+        "getOrganization",
+        "listProjects",
+        "listEnvironments",
+        "getActiveContract",
+        "getEffectiveConfiguration"
+      ],
+      "groups": {
+        "audit-feed": {
+          "title": "the audit feed, and the strict policy check, which needs it loaded",
+          "operations": [
+            "listAuditEvents"
+          ]
+        }
+      }
+    },
+    "enroll-steps": {
+      "title": "the enroll page's next steps against a stub server (ADR-0058 Decision 4)",
+      "script": "apps/web/scripts/e2e-enroll-steps.mjs"
+    },
+    "values": {
+      "title": "values and matrix",
+      "script": "apps/web/scripts/e2e-values.mjs",
+      "operations": [
+        "admin-recover",
+        "seed",
+        "enroll-page",
+        "browser-session",
+        "getMeta",
+        "listOrganizations",
+        "getMyProfile",
+        "getInstallationBackups",
+        "getInstallationRelease",
+        "setValue",
+        "deleteValue",
+        "discloseSecrets",
+        "listEnvironments",
+        "createEnvironment",
+        "listProjects",
+        "getActiveContract",
+        "getEffectiveConfiguration",
+        "applyChangeSet",
+        "deleteEnvironment",
+        "getOrganization"
+      ],
+      "groups": {
+        "rotation": {
+          "title": "dual-phase rotation from the item panel",
+          "operations": [
+            "beginRotation",
+            "completeRotation"
+          ]
+        },
+        "tailnet": {
+          "title": "tailnet-only values: a Tailnet Requirement on production, what the dashboard then withholds, and its removal",
+          "operations": [
+            "createRequirement",
+            "deleteRequirement",
+            "listRequirements"
+          ]
+        }
+      }
+    },
+    "access": {
+      "title": "access",
+      "script": "apps/web/scripts/e2e-access.mjs",
+      "operations": [
+        "admin-recover",
+        "seed",
+        "enroll-page",
+        "browser-session",
+        "getMeta",
+        "listOrganizations",
+        "getMyProfile",
+        "getInstallationBackups",
+        "getInstallationRelease",
+        "listIdentities",
+        "getOrganization",
+        "listProjects",
+        "listEnvironments",
+        "getEnvironment",
+        "discloseSecrets",
+        "getEffectiveConfiguration",
+        "listMyCredentials"
+      ],
+      "groups": {
+        "machines": {
+          "title": "a machine identity and its credentials: shown once, limits echoed, another issued and revoked, default-deny before any Grant",
+          "operations": [
+            "createServiceIdentity",
+            "issueIdentityCredential",
+            "listIdentityCredentials",
+            "revokeIdentityCredential"
+          ]
+        },
+        "grants": {
+          "title": "preset and environment-scoped Grants on the machine, compiling to real access and revoked",
+          "operations": [
+            "createServiceIdentity",
+            "issueIdentityCredential",
+            "listIdentityCredentials",
+            "revokeIdentityCredential",
+            "createGrant",
+            "deleteGrant",
+            "listGrants"
+          ]
+        },
+        "invites": {
+          "title": "an invite link on the Members tab",
+          "operations": [
+            "createInvitation",
+            "listInvitations"
+          ]
+        },
+        "oidc": {
+          "title": "an OIDC binding on the machine, listed and revoked",
+          "operations": [
+            "createServiceIdentity",
+            "issueIdentityCredential",
+            "listIdentityCredentials",
+            "revokeIdentityCredential",
+            "listOidcBindings",
+            "createOidcBinding",
+            "revokeOidcBinding"
+          ]
+        },
+        "roles-groups-teams": {
+          "title": "a custom Role, a Group and a Team granting the machine access, edited, replaced and renamed in place",
+          "operations": [
+            "createServiceIdentity",
+            "issueIdentityCredential",
+            "listIdentityCredentials",
+            "revokeIdentityCredential",
+            "createGrant",
+            "deleteGrant",
+            "replaceGrant",
+            "createRole",
+            "updateRole",
+            "createGroup",
+            "updateGroup",
+            "addGroupMember",
+            "listGroupMembers",
+            "createTeam",
+            "updateTeam",
+            "addTeamProject",
+            "listTeamProjects",
+            "listGrants",
+            "listRoles",
+            "listGroups",
+            "listTeams"
+          ]
+        },
+        "requirements": {
+          "title": "Tailnet Requirements: created, reviewed before a loosening edit, device-pinned, a concurrent change, removed",
+          "operations": [
+            "listRequirements",
+            "createRequirement",
+            "updateRequirement",
+            "deleteRequirement"
+          ]
+        },
+        "capabilities": {
+          "title": "a Broker's Capability for an Agent, listed, revoked from the dashboard and refused at its next exercise",
+          "operations": [
+            "createServiceIdentity",
+            "issueCapability",
+            "listCapabilities",
+            "revokeCapability",
+            "exerciseCapability"
+          ]
+        }
+      }
+    },
+    "p4": {
+      "title": "audit, contract and palette (P4)",
+      "script": "apps/web/scripts/e2e-p4.mjs",
+      "operations": [
+        "admin-recover",
+        "seed",
+        "enroll-page",
+        "browser-session",
+        "getMeta",
+        "listOrganizations",
+        "getMyProfile",
+        "getInstallationBackups",
+        "getInstallationRelease",
+        "createProject",
+        "createEnvironment",
+        "pushContractRevision",
+        "activateContractRevision",
+        "getActiveContract",
+        "listMyCredentials",
+        "revokeMyCredential",
+        "getOrganization",
+        "listProjects",
+        "listEnvironments",
+        "searchConfigItems",
+        "getEffectiveConfiguration"
+      ],
+      "groups": {
+        "audit": {
+          "title": "the audit timeline: filters, the provenance drawer, sentences with names (the connection and Sync Target lists are background reads); it filters for identity.created events, which the service identities earlier suites create give it",
+          "operations": [
+            "listAuditEvents",
+            "listIdentities",
+            "listRoles",
+            "listGroups",
+            "listTeams",
+            "createServiceIdentity"
+          ]
+        },
+        "webhooks": {
+          "title": "webhooks: add, change and remove in Settings",
+          "operations": [
+            "listWebhooks",
+            "createWebhook",
+            "updateWebhook",
+            "revokeWebhook"
+          ]
+        }
+      }
+    },
+    "onboarding": {
+      "title": "onboarding",
+      "script": "apps/web/scripts/e2e-onboarding.mjs",
+      "operations": [
+        "admin-recover",
+        "enroll-page",
+        "browser-session",
+        "getMeta",
+        "listOrganizations",
+        "getMyProfile",
+        "getInstallationBackups",
+        "getInstallationRelease",
+        "createOrganization",
+        "pushContractRevision",
+        "activateContractRevision",
+        "setValue",
+        "getOrganization",
+        "listProjects",
+        "listEnvironments",
+        "getActiveContract",
+        "getEffectiveConfiguration",
+        "createProject",
+        "createEnvironment",
+        "renameProject"
+      ]
+    },
+    "realtime": {
+      "title": "degraded realtime: Convex down (ADR-0035 D10)",
+      "script": "apps/web/scripts/e2e-realtime.mjs",
+      "needs": [
+        "ts-stack"
+      ],
+      "cliNeeds": [
+        "login-token"
+      ]
+    },
+    "realtime-degraded": {
+      "title": "degraded live updates on any server: the connection cut in the page, the indicator, bounded polling, the refresh on reconnect (ADR-0035 D10, ADR-0059 Decision 4)",
+      "script": "apps/web/scripts/e2e-realtime-degraded.mjs",
+      "operations": [
+        "admin-recover",
+        "enroll-page",
+        "browser-session",
+        "getMeta",
+        "listOrganizations",
+        "getMyProfile",
+        "listMyCredentials",
+        "revokeMyCredential"
+      ]
+    },
+    "realtime-events": {
+      "title": "the Go server's live updates: G11's scope, closure and slow-client checks on its server-sent events (ADR-0059 Decision 4)",
+      "script": "scripts/conformance/suites/realtime-events.mjs",
+      "needs": [
+        "go-server"
+      ],
+      "operations": [
+        "browser-session",
+        "streamBrowserEvents",
+        "whoami",
+        "revokeMyCredential"
+      ]
+    },
+    "broker": {
+      "title": "credential broker (ADR-0022)",
+      "script": "apps/web/scripts/e2e-broker.mjs",
+      "operations": [
+        "admin-recover",
+        "seed",
+        "createServiceIdentity",
+        "getProject",
+        "createGrant",
+        "deleteGrant",
+        "issueCapability",
+        "exerciseCapability",
+        "revokeCapability",
+        "listCapabilities",
+        "setValue",
+        "deleteValue",
+        "getEffectiveConfiguration",
+        "exportAuditEvents",
+        "getMeta",
+        "listOrganizations",
+        "listIdentities",
+        "getActiveContract",
+        "issueIdentityCredential",
+        "revokeIdentityCredential"
+      ],
+      "cliNeeds": [
+        "login-token"
+      ]
+    },
+    "maintenance": {
+      "title": "isolating maintenance: dashboard and CLI ride it out (ADR-0036 D6)",
+      "script": "apps/web/scripts/e2e-maintenance.mjs",
+      "needs": [
+        "maintenance"
+      ],
+      "operations": [
+        "admin-recover",
+        "seed",
+        "enroll-page",
+        "browser-session",
+        "getMeta",
+        "listOrganizations",
+        "getMyProfile",
+        "getInstallationBackups",
+        "getInstallationRelease",
+        "getOrganization",
+        "listProjects",
+        "listEnvironments",
+        "getActiveContract",
+        "getEffectiveConfiguration",
+        "listAuditEvents"
+      ],
+      "cliNeeds": [
+        "login-token"
+      ]
+    },
+    "server-logs": {
+      "title": "no secret plaintext in the server's logs",
+      "script": "scripts/conformance/suites/server-logs.mjs",
+      "operations": [
+        "seed"
+      ]
+    },
+    "cli-login": {
+      "title": "CLI browser-handoff login (ADR-0017)",
+      "script": "apps/web/scripts/e2e-cli-login.mjs",
+      "operations": [
+        "admin-recover",
+        "enroll-page",
+        "browser-session",
+        "exchangeCliCredential",
+        "getMeta",
+        "listOrganizations"
+      ]
+    },
+    "device": {
+      "title": "device sign-in (login --start/--wait, dashboard /device approval with a passkey)",
+      "script": "apps/web/scripts/e2e-device.mjs",
+      "operations": [
+        "admin-recover",
+        "enroll-page",
+        "browser-session",
+        "getMeta",
+        "listOrganizations",
+        "getMyProfile",
+        "startDeviceSignIn",
+        "collectDeviceSignIn",
+        "lookupDeviceSignIn",
+        "decideDeviceSignIn"
+      ]
+    },
+    "proxy-probe": {
+      "title": "device sign-in behind a proxy: the caller's own address, forged headers ignored",
+      "script": "apps/web/scripts/e2e-proxy-probe.mjs",
+      "needs": [
+        "probe:expire-pending-device-sign-ins",
+        "probe:device-sign-in-addresses",
+        "probe:proxy-addresses"
+      ],
+      "operations": [
+        "startDeviceSignIn"
+      ]
+    },
+    "client-runtime": {
+      "title": "client runtime (run --redact, run --export-context, types, scan)",
+      "script": "apps/web/scripts/e2e-client-runtime.mjs",
+      "operations": [
+        "admin-recover",
+        "seed",
+        "createProject",
+        "getProject",
+        "createEnvironment",
+        "pushContractRevision",
+        "activateContractRevision",
+        "getActiveContract",
+        "setValue",
+        "getMeta",
+        "listOrganizations",
+        "getEffectiveConfiguration",
+        "discloseSecrets",
+        "getContractRevision"
+      ],
+      "groups": {
+        "service-identities": {
+          "title": "two service identities with partial grants (one without Secrets, one without the Contract), and the runs as them",
+          "operations": [
+            "createServiceIdentity",
+            "createGrant"
+          ]
+        },
+        "audit-export": {
+          "title": "what the audit export records: the scans' and runs' disclosures, and no value in it",
+          "operations": [
+            "exportAuditEvents"
+          ]
+        }
+      },
+      "cliNeeds": [
+        "login-token"
+      ]
+    },
+    "strict-run": {
+      "title": "strict startup (varlatch run --strict)",
+      "script": "apps/web/scripts/e2e-strict-run.mjs",
+      "operations": [
+        "admin-recover",
+        "seed",
+        "createProject",
+        "getProject",
+        "createEnvironment",
+        "pushContractRevision",
+        "activateContractRevision",
+        "setValue",
+        "deleteValue",
+        "getMeta",
+        "listOrganizations",
+        "strictRetrieval",
+        "getEffectiveConfiguration",
+        "discloseSecrets"
+      ],
+      "groups": {
+        "service-identities": {
+          "title": "two service identities with partial grants (one without Secrets, one without the Contract), and the strict runs as them",
+          "operations": [
+            "createServiceIdentity",
+            "createGrant"
+          ]
+        },
+        "agent-safe": {
+          "title": "agent-safe strict runs: a Broker, Agents, an operator without reveal, and the Capabilities issued and revoked",
+          "operations": [
+            "createServiceIdentity",
+            "createGrant",
+            "listIdentities",
+            "issueCapability",
+            "revokeCapability",
+            "listCapabilities"
+          ]
+        }
+      },
+      "cliNeeds": [
+        "login-token"
+      ]
+    },
+    "mcp": {
+      "title": "varlatch mcp over stdio",
+      "script": "scripts/conformance/suites/mcp.mjs",
+      "operations": [
+        "admin-recover",
+        "seed",
+        "getMeta",
+        "listOrganizations",
+        "getEffectiveConfiguration"
+      ],
+      "cliNeeds": [
+        "login-token"
+      ]
+    },
+    "sdk": {
+      "title": "packages/sdk smoke (the pinned release's sdk for --cli <version>)",
+      "script": "scripts/conformance/suites/sdk.mjs",
+      "operations": [
+        "admin-recover",
+        "seed",
+        "whoami",
+        "listOrganizations",
+        "listProjects",
+        "listEnvironments",
+        "createEnvironment",
+        "setValue",
+        "getEffectiveConfiguration",
+        "deleteEnvironment"
+      ]
+    },
+    "security": {
+      "title": "Security Controls over the API (ADR-0054): controls, changes and step-up approvals, report counts, approval keys",
+      "script": "scripts/conformance/suites/security.mjs",
+      "operations": [
+        "admin-recover",
+        "whoami",
+        "createOrganization",
+        "listSecurityControls",
+        "changeSecurityControl",
+        "cancelApproval",
+        "securityControlReport",
+        "securityApprovalKeys"
+      ]
+    },
+    "admin-cli": {
+      "title": "Organization administration with the CLI under test (slice 5.7a): one smoke check per command, exit 0 and --json parsing, in an Organization of its own",
+      "script": "scripts/conformance/suites/admin-cli.mjs",
+      "operations": [
+        "admin-recover",
+        "getMeta",
+        "listOrganizations",
+        "whoami",
+        "createOrganization",
+        "createProject",
+        "listProjects",
+        "renameProject",
+        "createEnvironment",
+        "listEnvironments",
+        "deleteEnvironment",
+        "createInvitation",
+        "listIdentities",
+        "changeMemberRole",
+        "memberExposure",
+        "createServiceIdentity",
+        "renameIdentity",
+        "machineReach",
+        "issueIdentityCredential",
+        "listIdentityCredentials",
+        "revokeIdentityCredential",
+        "retireIdentity",
+        "reactivateIdentity",
+        "createRequirement",
+        "listRequirements",
+        "deleteRequirement",
+        "listAuditEvents"
+      ]
+    },
+    "viewer-cli": {
+      "title": "The viewer Organization role with the CLI under test (ADR-0068): invite --role viewer, member list and member exposure (text and JSON) against an Organization with a viewer, and member role across Go and older TypeScript CLIs",
+      "script": "scripts/conformance/suites/viewer-cli.mjs",
+      "needs": [
+        "go-server"
+      ],
+      "operations": [
+        "admin-recover",
+        "getMeta",
+        "createOrganization",
+        "createProject",
+        "listProjects",
+        "createEnvironment",
+        "listEnvironments",
+        "createInvitation",
+        "enroll-page",
+        "browser-session",
+        "listIdentities",
+        "changeMemberRole",
+        "removeMember",
+        "memberExposure"
+      ]
+    },
+    "security-cli": {
+      "title": "The security commands with the CLI under test (slice 5.7b): one check per command, exit 0 and --json parsing, a loosening that waits for its approval, in an Organization of its own",
+      "script": "scripts/conformance/suites/security-cli.mjs",
+      "operations": [
+        "admin-recover",
+        "getMeta",
+        "whoami",
+        "createOrganization",
+        "listSecurityControls",
+        "changeSecurityControl",
+        "cancelApproval",
+        "myOrganizationPermissions",
+        "getIncidentFreeze",
+        "securityControlReport",
+        "securityApprovalKeys",
+        "credentialReview",
+        "refusedDestinations",
+        "listRequirements",
+        "getAuditExport"
+      ]
+    },
+    "audit-cli": {
+      "title": "The audit export, deletion and freezes with the CLI under test (slice 5.7c): each command against a real installation and a local S3 server with Object Lock, each destructive one refused unconfirmed with nothing changed, each approval-gated step stopping for its approval",
+      "script": "scripts/conformance/suites/audit-cli.mjs",
+      "needs": [
+        "object-store"
+      ],
+      "operations": [
+        "admin-recover",
+        "getMeta",
+        "whoami",
+        "createOrganization",
+        "createProject",
+        "listProjects",
+        "deleteProject",
+        "exportAuditEvents",
+        "exportDeletedOrganizationAuditEvents",
+        "getOrganization",
+        "getOrganizationDeletion",
+        "scheduleOrganizationDeletion",
+        "cancelOrganizationDeletion",
+        "getIncidentFreeze",
+        "freezeOrganization",
+        "liftIncidentFreeze",
+        "cancelApproval",
+        "getAuditExport",
+        "checkAuditExport",
+        "createAuditExport",
+        "changeAuditExport",
+        "removeAuditExport"
+      ]
+    },
+    "deletion": {
+      "title": "deletion over the API (ADR-0051): a Project's deletion, what it answers and what it leaves, and its approval under admin-step-up at enforce; an Organization's deletion scheduled, approved by a second admin, cancelled and run when due, and the audit-access tombstone's readers; what the due run tears down (a Sync Target and its Connection, a webhook, the GitHub App) and the audit export's drain, completed or abandoned at its deadline",
+      "script": "scripts/conformance/suites/deletion.mjs",
+      "needs": [
+        "probe:deletion-due",
+        "platform-fakes",
+        "webhook-receiver",
+        "object-store",
+        "probe:audit-export-drain-due",
+        "probe:deletion-teardown",
+        "probe:sync-runs"
+      ],
+      "operations": [
+        "createOrganization",
+        "createProject",
+        "createEnvironment",
+        "pushContractRevision",
+        "activateContractRevision",
+        "setValue",
+        "createTeam",
+        "addTeamProject",
+        "listTeamProjects",
+        "deleteProject",
+        "getProject",
+        "listProjects",
+        "listEnvironments",
+        "getEffectiveConfiguration",
+        "listAuditEvents",
+        "changeSecurityControl",
+        "cancelApproval",
+        "getOrganization",
+        "createServiceIdentity",
+        "listOrganizations",
+        "createInvitation",
+        "enroll-page",
+        "browser-session",
+        "getOrganizationDeletion",
+        "scheduleOrganizationDeletion",
+        "approveOrganizationDeletion",
+        "cancelOrganizationDeletion",
+        "listDeletedOrganizationAuditEvents",
+        "exportDeletedOrganizationAuditEvents",
+        "listDeletedOrganizations",
+        "removeDeletedOrganizationReader",
+        "createPlatformConnection",
+        "createSyncTarget",
+        "getSyncTarget",
+        "createWebhook",
+        "importGitHubApp",
+        "createAuditExport",
+        "pushSyncTarget",
+        "resumeSyncTarget"
+      ]
+    },
+    "doctor": {
+      "title": "read-only doctor of the Compose installation (ADR-0035 D8)",
+      "script": "scripts/conformance/suites/doctor.mjs",
+      "needs": [
+        "ts-stack",
+        "probe:audit-event-count"
+      ]
+    },
+    "go-doctor": {
+      "title": "read-only doctor of a Go installation on its host (ADR-0059 step 6.5)",
+      "script": "scripts/conformance/suites/go-doctor.mjs",
+      "needs": [
+        "go-server",
+        "go-host",
+        "probe:audit-event-count"
+      ]
+    },
+    "convex-down": {
+      "title": "dashboard keeps serving while Convex is down (ADR-0035 D5/D10)",
+      "script": "scripts/conformance/suites/convex-down.mjs",
+      "needs": [
+        "ts-stack"
+      ]
+    },
+    "cli-download-off": {
+      "title": "CLI and install scripts while serving is off (ADR-0058 Decision 3)",
+      "script": "scripts/conformance/suites/cli-download-off.mjs",
+      "operations": [
+        "getMeta"
+      ]
+    },
+    "cli-download-on": {
+      "title": "CLI and install scripts while serving is on (ADR-0058 Decision 3)",
+      "script": "scripts/conformance/suites/cli-download-on.mjs",
+      "needs": [
+        "serve-cli"
+      ],
+      "operations": [
+        "serve-cli",
+        "getMeta"
+      ]
+    },
+    "request-budget": {
+      "title": "request budget: the server refused nothing unexpectedly",
+      "runner": true
+    },
+    "webhooks": {
+      "title": "audit webhook delivery against a local receiver: signatures, filters, retries, updates, revocation, URL redaction, the outbound policy's refusals, suspension while a deletion is scheduled",
+      "script": "scripts/conformance/suites/webhooks.mjs",
+      "needs": [
+        "webhook-receiver"
+      ],
+      "operations": [
+        "admin-recover",
+        "whoami",
+        "createOrganization",
+        "createProject",
+        "listAuditEvents",
+        "listWebhooks",
+        "createWebhook",
+        "updateWebhook",
+        "revokeWebhook"
+      ],
+      "groups": {
+        "deletion": {
+          "title": "a webhook is suspended while its Organization's deletion is scheduled, and delivers what waited once the deletion is cancelled",
+          "operations": [
+            "scheduleOrganizationDeletion",
+            "cancelOrganizationDeletion"
+          ]
+        }
+      }
+    },
+    "audit-export": {
+      "title": "the audit export to object storage against a local S3 server with Object Lock: the probe, creation, changes with and without an approval, a refused endpoint, the stream the worker writes, and the host's discard-plan refusing a plan that can still be uploaded",
+      "script": "scripts/conformance/suites/audit-export.mjs",
+      "needs": [
+        "object-store",
+        "host-admin"
+      ],
+      "operations": [
+        "admin-recover",
+        "whoami",
+        "createOrganization",
+        "getAuditExport",
+        "createAuditExport",
+        "checkAuditExport",
+        "changeAuditExport",
+        "replaceAuditExportCredential",
+        "removeAuditExport",
+        "cancelApproval",
+        "admin-audit-export"
+      ]
+    },
+    "oidc": {
+      "title": "OIDC workload identity against a local issuer over https: discovery and keys, the exchange, claim matching, audiences, credential lifetimes, failures alike, a key rotation, revocation and a refused issuer address",
+      "script": "scripts/conformance/suites/oidc.mjs",
+      "needs": [
+        "oidc-issuer"
+      ],
+      "operations": [
+        "admin-recover",
+        "whoami",
+        "createOrganization",
+        "createServiceIdentity",
+        "listOidcBindings",
+        "createOidcBinding",
+        "revokeOidcBinding",
+        "exchangeOidcToken"
+      ]
+    },
+    "sync": {
+      "title": "Sync Targets delivered by the converge engine to fake GitHub, Coolify and Convex services: a push, the redeploy debt, credential expiry, a partial failure, pushSyncTarget, a deletion, the pause fence, drift put back by a repair pass, the repair cycle closing; a GitHub App against the fake GitHub: the manifest flow, an owner mismatch refused, an import, its installations, a Connection on one pushed with narrowed installation tokens, the key rotated, a pending conversion discarded and one ended by the sweep, the App removed",
+      "script": "scripts/conformance/suites/sync.mjs",
+      "needs": [
+        "platform-fakes",
+        "probe:sync-repair-due",
+        "probe:sync-trigger-position",
+        "probe:github-app-pending-expired"
+      ],
+      "operations": [
+        "admin-recover",
+        "whoami",
+        "createOrganization",
+        "createProject",
+        "createEnvironment",
+        "pushContractRevision",
+        "activateContractRevision",
+        "setValue",
+        "deleteValue",
+        "createPlatformConnection",
+        "getPlatformConnection",
+        "createSyncTarget",
+        "getSyncTarget",
+        "pushSyncTarget",
+        "pauseSyncTarget",
+        "resumeSyncTarget",
+        "listAuditEvents",
+        "startGitHubAppRegistration",
+        "completeGitHubAppRegistration",
+        "getGitHubApp",
+        "listGitHubAppInstallations",
+        "rotateGitHubAppKey",
+        "removeGitHubApp",
+        "importGitHubApp",
+        "discardGitHubAppRegistration",
+        "attachGitHubAppRegistration",
+        "changeSecurityControl",
+        "cancelApproval"
+      ]
+    }
+  },
+  "checks": {
+    "reconcile.derives-deployment-authority": {
+      "suite": "reconcile",
+      "kind": "ts-stack",
+      "title": "the reconcile job derives its admin key inside the job",
+      "replacement": {
+        "none": "Convex is not part of the Go server (ADR-0059): nothing to reconcile."
+      }
+    },
+    "reconcile.first-run-deploys": {
+      "suite": "reconcile",
+      "kind": "ts-stack",
+      "title": "the first reconcile deploys the functions",
+      "replacement": {
+        "none": "Convex is not part of the Go server (ADR-0059): nothing to reconcile."
+      }
+    },
+    "reconcile.unchanged-installation-no-op": {
+      "suite": "reconcile",
+      "kind": "ts-stack",
+      "title": "a reconcile of an unchanged installation changes nothing",
+      "replacement": {
+        "none": "Convex is not part of the Go server (ADR-0059): nothing to reconcile."
+      }
+    },
+    "passkey.abandoned-ceremony-start-accepted": {
+      "suite": "passkey",
+      "kind": "conformance",
+      "title": "abandoned ceremony start is accepted"
+    },
+    "passkey.passkey-enrollment-completes": {
+      "suite": "passkey",
+      "kind": "conformance",
+      "title": "passkey enrollment completes"
+    },
+    "passkey.exchange-yields-browser-bearer": {
+      "suite": "passkey",
+      "kind": "conformance",
+      "title": "exchange yields a browser bearer"
+    },
+    "passkey.browser-bearer-authenticates-v1": {
+      "suite": "passkey",
+      "kind": "conformance",
+      "title": "browser bearer authenticates /v1"
+    },
+    "passkey.setup-token-replay-rejected": {
+      "suite": "passkey",
+      "kind": "conformance",
+      "title": "setup token replay is rejected"
+    },
+    "passkey.passkey-sign-in-works-discoverable-credential": {
+      "suite": "passkey",
+      "kind": "conformance",
+      "title": "passkey sign-in works with a discoverable credential"
+    },
+    "passkey.sign-in-bearer-authenticates-v1": {
+      "suite": "passkey",
+      "kind": "conformance",
+      "title": "sign-in bearer authenticates /v1"
+    },
+    "passkey.sign-in-without-authenticator-fails": {
+      "suite": "passkey",
+      "kind": "conformance",
+      "title": "sign-in without an authenticator fails"
+    },
+    "cli-core.login-token-stores-credential": {
+      "suite": "cli-core",
+      "kind": "conformance",
+      "feature": "login-token",
+      "title": "login --token signs in and says so, without printing the credential"
+    },
+    "cli-core.whoami-names-signed-in-identity": {
+      "suite": "cli-core",
+      "kind": "conformance",
+      "feature": "whoami",
+      "title": "whoami --json names the identity and credential the server sees for the stored credential"
+    },
+    "cli-core.whoami-human-format": {
+      "suite": "cli-core",
+      "kind": "conformance",
+      "feature": "whoami",
+      "title": "whoami prints the identity and the server, one labeled line each"
+    },
+    "cli-core.env-list-frozen-format": {
+      "suite": "cli-core",
+      "kind": "conformance",
+      "feature": "env-list",
+      "title": "env list prints each environment as `<name>  (<tier>, <kind>[, selected])`",
+      "operations": [
+        "seed",
+        "listEnvironments"
+      ]
+    },
+    "cli-core.env-list-json": {
+      "suite": "cli-core",
+      "kind": "conformance",
+      "feature": "env-list",
+      "title": "env list --json lists the same environments with tier and kind",
+      "operations": [
+        "seed",
+        "listEnvironments"
+      ]
+    },
+    "cli-handover.ts-login-go-reads": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "title": "signed in with the TypeScript CLI (--token-stdin), the Go CLI finds the default server and the credential: whoami and env list"
+    },
+    "cli-handover.go-login-ts-reads": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "title": "signed in with the Go CLI (--token-stdin), the TypeScript CLI finds the default server and the credential: whoami and env list"
+    },
+    "cli-handover.store-written-alike": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "title": "both CLIs write credentials.json and settings.json alike: the same text but the token and the time, mode 0600"
+    },
+    "cli-handover.logout-seen-by-other": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "title": "a logout with either CLI empties the store and forgets the default server for the other: whoami is refused (77)"
+    },
+    "cli-handover.device-ts-start-go-waits": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "feature": "login-device",
+      "title": "a device sign-in started with the TypeScript CLI: the other's --wait reaches its deadline (75) with the entry kept, and the first continues it with the interval kept (no early poll); the file 0600 in a 0700 directory after each step"
+    },
+    "cli-handover.device-ts-start-go-collects": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "feature": "login-device",
+      "title": "approved in the browser, a device sign-in started with the TypeScript CLI is collected and stored by the other, and the entry removed"
+    },
+    "cli-handover.device-ts-start-go-denied": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "feature": "login-device",
+      "title": "denied in the browser, a device sign-in started with the TypeScript CLI ends for the other with 77, the entry removed and the stored credential kept"
+    },
+    "cli-handover.device-go-start-ts-waits": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "feature": "login-device",
+      "title": "a device sign-in started with the Go CLI: the other's --wait reaches its deadline (75) with the entry kept, and the first continues it with the interval kept (no early poll); the file 0600 in a 0700 directory after each step"
+    },
+    "cli-handover.device-go-start-ts-collects": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "feature": "login-device",
+      "title": "approved in the browser, a device sign-in started with the Go CLI is collected and stored by the other, and the entry removed"
+    },
+    "cli-handover.device-go-start-ts-denied": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "feature": "login-device",
+      "title": "denied in the browser, a device sign-in started with the Go CLI ends for the other with 77, the entry removed and the stored credential kept"
+    },
+    "cli-handover.device-refused-in-agent-run": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "feature": "login-device",
+      "title": "inside an agent-safe run, both CLIs refuse to start a device sign-in (64) and write no pending sign-in"
+    },
+    "cli-handover.ts-login-go-runs": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "feature": "run",
+      "title": "signed in with the TypeScript CLI, the Go CLI runs a command with the development environment's values (varlatch run)"
+    },
+    "cli-handover.store-holds-both": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "title": "after interleaved logins (the TypeScript CLI to one address of the server, the Go CLI to another), the store holds both entries, the first byte for byte, and both CLIs read both: status --json alike, whoami of each"
+    },
+    "cli-handover.default-server-both-ways": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "title": "a default server set with `server use` by one CLI is the one the other uses (whoami outside a repository), both ways, and both write settings.json alike"
+    },
+    "cli-handover.corrupt-store-both": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "title": "a corrupt credentials.json and settings.json are an empty store to both CLIs (status --json and whoami alike: no server, not authenticated), and a login by either replaces them with a store the other reads"
+    },
+    "cli-handover.device-ts-start-go-expired": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "feature": "login-device",
+      "title": "expired before approval, a device sign-in started with the TypeScript CLI ends for the other with 77, the entry removed and the stored credential kept"
+    },
+    "cli-handover.device-ts-slow-down-go-keeps": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "feature": "login-device",
+      "title": "a slow_down the TypeScript CLI was answered (a longer interval) is kept by the other: its --wait reaches its deadline (75) without polling, the entry as it was; the file 0600 in a 0700 directory"
+    },
+    "cli-handover.device-ts-collects-go-recovers": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "feature": "login-device",
+      "title": "a credential the TypeScript CLI collected but could not store is named for revocation by the other: --wait ends with 77 naming it, the entry removed, nothing stored"
+    },
+    "cli-handover.device-go-start-ts-expired": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "feature": "login-device",
+      "title": "expired before approval, a device sign-in started with the Go CLI ends for the other with 77, the entry removed and the stored credential kept"
+    },
+    "cli-handover.device-go-slow-down-ts-keeps": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "feature": "login-device",
+      "title": "a slow_down the Go CLI was answered (a longer interval) is kept by the other: its --wait reaches its deadline (75) without polling, the entry as it was; the file 0600 in a 0700 directory"
+    },
+    "cli-handover.device-go-collects-ts-recovers": {
+      "suite": "cli-handover",
+      "kind": "go-client",
+      "feature": "login-device",
+      "title": "a credential the Go CLI collected but could not store is named for revocation by the other: --wait ends with 77 naming it, the entry removed, nothing stored"
+    },
+    "dashboard.enrollment-dashboard-origin": {
+      "suite": "dashboard",
+      "kind": "conformance",
+      "title": "enrollment on dashboard origin"
+    },
+    "dashboard.invitation-shows-next-steps-install-sign": {
+      "suite": "dashboard",
+      "kind": "conformance",
+      "title": "invitation shows the next steps: install, sign in, run"
+    },
+    "dashboard.without-cli-download-verified-route-no-install-sh": {
+      "suite": "dashboard",
+      "kind": "conformance",
+      "title": "without cli.download, the verified route and no install.sh"
+    },
+    "dashboard.short-lived-credential-folded-away": {
+      "suite": "dashboard",
+      "kind": "conformance",
+      "title": "the short-lived credential is folded away"
+    },
+    "dashboard.csp-strict": {
+      "suite": "dashboard",
+      "kind": "conformance",
+      "group": "audit-feed",
+      "title": "the dashboard is served with a strict Content-Security-Policy, and the session, the /v1 views and the audit feed load under it"
+    },
+    "dashboard.csp-connect-src-convex": {
+      "suite": "dashboard",
+      "kind": "ts-stack",
+      "title": "its connect-src names the Convex origin the dashboard uses",
+      "replacement": "dashboard.csp-strict"
+    },
+    "dashboard.session-resume-whoami": {
+      "suite": "dashboard",
+      "kind": "conformance",
+      "title": "session resume + whoami"
+    },
+    "dashboard.org-deep-link-route": {
+      "suite": "dashboard",
+      "kind": "conformance",
+      "title": "org deep link route"
+    },
+    "dashboard.org-switcher-renders": {
+      "suite": "dashboard",
+      "kind": "conformance",
+      "title": "org switcher renders"
+    },
+    "dashboard.environment-health-renders-verdict": {
+      "suite": "dashboard",
+      "kind": "conformance",
+      "title": "environment health renders a verdict"
+    },
+    "dashboard.audit-feed-shows-events": {
+      "suite": "dashboard",
+      "kind": "conformance",
+      "group": "audit-feed",
+      "title": "reactive audit mirror shows events"
+    },
+    "dashboard.no-content-security-policy-violations": {
+      "suite": "dashboard",
+      "kind": "conformance",
+      "title": "no Content-Security-Policy violations"
+    },
+    "dashboard.enroll-steps-match-meta": {
+      "suite": "dashboard",
+      "kind": "conformance",
+      "title": "the enroll page's next steps match the server's /v1/meta"
+    },
+    "enroll-steps.cli-download-install-sh-line": {
+      "suite": "enroll-steps",
+      "kind": "component",
+      "title": "with cli.download: the install.sh line"
+    },
+    "enroll-steps.windows-tab-shows-install-ps1-line": {
+      "suite": "enroll-steps",
+      "kind": "component",
+      "title": "the Windows tab shows the install.ps1 line"
+    },
+    "enroll-steps.sign-in-run-steps": {
+      "suite": "enroll-steps",
+      "kind": "component",
+      "title": "the sign-in and run steps"
+    },
+    "enroll-steps.invited-person-greeted": {
+      "suite": "enroll-steps",
+      "kind": "component",
+      "title": "an invitation asks no name and greets its person"
+    },
+    "enroll-steps.command-line-folded-away": {
+      "suite": "enroll-steps",
+      "kind": "component",
+      "title": "the command line is folded away, Open Varlatch is not"
+    },
+    "enroll-steps.invited-person-not-sent-to-terminal": {
+      "suite": "enroll-steps",
+      "kind": "component",
+      "title": "an invited person is not sent to a terminal"
+    },
+    "enroll-steps.administrator-sent-back-to-setup": {
+      "suite": "enroll-steps",
+      "kind": "component",
+      "title": "the first administrator is greeted by name and sent back to setup"
+    },
+    "enroll-steps.meta-off-verified-route-only": {
+      "suite": "enroll-steps",
+      "kind": "component",
+      "title": "/v1/meta off: the verified route only"
+    },
+    "enroll-steps.meta-error-verified-route-only": {
+      "suite": "enroll-steps",
+      "kind": "component",
+      "title": "/v1/meta error: the verified route only"
+    },
+    "enroll-steps.stalled-meta-never-holds-steps": {
+      "suite": "enroll-steps",
+      "kind": "component",
+      "title": "a stalled /v1/meta never holds the steps"
+    },
+    "enroll-steps.credential-shown-while-meta-stalls": {
+      "suite": "enroll-steps",
+      "kind": "component",
+      "title": "the credential is on the page while /v1/meta stalls"
+    },
+    "enroll-steps.cli-hand-off-completes": {
+      "suite": "enroll-steps",
+      "kind": "component",
+      "title": "the CLI hand-off still completes"
+    },
+    "enroll-steps.cli-hand-off-never-asks-meta": {
+      "suite": "enroll-steps",
+      "kind": "component",
+      "title": "the CLI hand-off never asks /v1/meta"
+    },
+    "values.grid-set-cell": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "grid: set cell"
+    },
+    "values.grid-missing-required-production": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "grid: missing-required in production"
+    },
+    "values.grid-covered-by-default": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "grid: covered-by-default"
+    },
+    "values.grid-unset-optional": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "grid: unset-optional"
+    },
+    "values.grid-shows-non-secret-value": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "grid shows the non-secret value"
+    },
+    "values.grid-masks-secret": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "grid masks the secret"
+    },
+    "values.column-status-counts-what-missing": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "column status counts what is missing"
+    },
+    "values.column-reveal-requests-discloses-only-column": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "column reveal requests and discloses only that column's secrets"
+    },
+    "values.disclosure-notice-shown": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "disclosure notice shown"
+    },
+    "values.mask-all-hides-plaintext-again": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "mask all hides the plaintext again"
+    },
+    "values.save-bar-counts-drafts": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "save bar counts drafts"
+    },
+    "values.edited-cell-marked": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "edited cell is marked"
+    },
+    "values.review-shows-old-new-non-secret": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "review shows old -> new for a non-secret"
+    },
+    "values.review-hides-new-secret-value": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "review hides a new secret's value"
+    },
+    "values.change-set-committed-grid": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "change set committed from the grid"
+    },
+    "values.non-sensitive-value-visible": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "non-sensitive value visible"
+    },
+    "values.secret-masked-default": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "secret masked by default"
+    },
+    "values.row-says-value-last-changed-filtered": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "row says when the value last changed (filtered audit log)",
+      "operations": [
+        "listAuditEvents"
+      ]
+    },
+    "values.reveal-one-secret-discloses-only-secret": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "reveal of one Secret discloses only that Secret"
+    },
+    "values.concurrent-writer-succeeded": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "concurrent writer succeeded"
+    },
+    "values.live-update-reached-open-review": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "the live update reached the open review"
+    },
+    "values.stale-change-set-rejected-nothing-written": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "stale change set rejected, nothing written"
+    },
+    "values.draft-preserved-after-conflict": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "draft preserved after conflict"
+    },
+    "values.reference-value-written": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "reference value written"
+    },
+    "values.reference-displays-expanded-ref-chip": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "reference displays expanded with ref chip"
+    },
+    "values.editing-shows-literal-stored-not-expansion": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "editing shows the literal stored ${NAME}, not the expansion"
+    },
+    "values.esc-leaves-no-draft": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "Esc leaves no draft"
+    },
+    "values.rotating-badge-shown-after-begin": {
+      "suite": "values",
+      "kind": "conformance",
+      "group": "rotation",
+      "title": "rotating badge shown after begin"
+    },
+    "values.disclosure-returns-new-primary-retiring-value": {
+      "suite": "values",
+      "kind": "conformance",
+      "group": "rotation",
+      "title": "disclosure returns the new primary and the retiring value"
+    },
+    "values.retiring-value-dropped-after-finishing-rotation": {
+      "suite": "values",
+      "kind": "conformance",
+      "group": "rotation",
+      "title": "retiring value dropped after finishing rotation"
+    },
+    "values.grid-shows-stored-reference-text-ref": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "grid shows the stored reference text with a ref hint"
+    },
+    "values.drafted-secret-stays-masked-grid": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "drafted secret stays masked in the grid"
+    },
+    "values.production-commit-gated-checkbox": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "production commit gated on checkbox"
+    },
+    "values.production-save-explicit-confirmation": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "production save with explicit confirmation"
+    },
+    "values.blind-overwrite-required-no-disclosure": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "blind overwrite required no disclosure"
+    },
+    "values.reveal-all-requests-all-authorized-scope": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "reveal-all requests the all-authorized scope"
+    },
+    "values.reveal-1-reveals-once-audited": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "?reveal=1 reveals once, audited"
+    },
+    "values.reveal-1-leaves-url": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "?reveal=1 leaves the URL"
+    },
+    "values.item-opens-item-panel": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "?item= opens the item panel"
+    },
+    "values.item-history-lists-item-changes-filtered": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "item history lists this item's changes (filtered audit log)",
+      "operations": [
+        "listAuditEvents"
+      ]
+    },
+    "values.export-holds-non-secret-values-leaves-secrets": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "export holds non-secret values and leaves secrets out"
+    },
+    "values.export-made-no-disclosure": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "export made no disclosure"
+    },
+    "values.tailnet-requirement-production-created": {
+      "suite": "values",
+      "kind": "conformance",
+      "group": "tailnet",
+      "title": "tailnet requirement on production created"
+    },
+    "values.without-tailnet-endpoint-notice-offers-no": {
+      "suite": "values",
+      "kind": "conformance",
+      "group": "tailnet",
+      "title": "without a tailnet endpoint the notice offers no Connect"
+    },
+    "values.plaintext-revealed-before-requirement-leaves-open": {
+      "suite": "values",
+      "kind": "conformance",
+      "group": "tailnet",
+      "title": "plaintext revealed before the requirement leaves the open page"
+    },
+    "values.export-dialog-already-open-stops-offering": {
+      "suite": "values",
+      "kind": "conformance",
+      "group": "tailnet",
+      "title": "an export dialog already open stops offering Download"
+    },
+    "values.environments-say-which-values-need-tailnet": {
+      "suite": "values",
+      "kind": "conformance",
+      "group": "tailnet",
+      "title": "environments say which values need the tailnet"
+    },
+    "values.grid-column-has-no-reveal": {
+      "suite": "values",
+      "kind": "conformance",
+      "group": "tailnet",
+      "title": "grid column has no Reveal"
+    },
+    "values.bulk-reveal-leaves-production-out": {
+      "suite": "values",
+      "kind": "conformance",
+      "group": "tailnet",
+      "title": "bulk Reveal leaves production out"
+    },
+    "values.cell-menu-has-no-reveal": {
+      "suite": "values",
+      "kind": "conformance",
+      "group": "tailnet",
+      "title": "cell menu has no Reveal"
+    },
+    "values.export-explains-instead-exporting": {
+      "suite": "values",
+      "kind": "conformance",
+      "group": "tailnet",
+      "title": "export explains instead of exporting"
+    },
+    "values.environment-header-says-tailnet-only": {
+      "suite": "values",
+      "kind": "conformance",
+      "group": "tailnet",
+      "title": "environment header says tailnet only"
+    },
+    "values.editor-has-no-reveal-all-no": {
+      "suite": "values",
+      "kind": "conformance",
+      "group": "tailnet",
+      "title": "editor has no Reveal all and no row Reveal"
+    },
+    "values.item-panel-has-no-reveal": {
+      "suite": "values",
+      "kind": "conformance",
+      "group": "tailnet",
+      "title": "item panel has no Reveal"
+    },
+    "values.tailnet-only-environment-gets-no-disclosure-no": {
+      "suite": "values",
+      "kind": "conformance",
+      "group": "tailnet",
+      "title": "a tailnet-only environment gets no disclosure and no values request"
+    },
+    "values.tailnet-requirement-removed": {
+      "suite": "values",
+      "kind": "conformance",
+      "group": "tailnet",
+      "title": "tailnet requirement removed"
+    },
+    "values.scratch-environment-created": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "scratch environment created"
+    },
+    "values.non-production-delete-needs-no-typed-name": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "non-production delete needs no typed name"
+    },
+    "values.environment-deleted": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "environment deleted"
+    },
+    "values.production-delete-waits-typed-name": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "production delete waits for the typed name"
+    },
+    "values.no-content-security-policy-violations": {
+      "suite": "values",
+      "kind": "conformance",
+      "title": "no Content-Security-Policy violations"
+    },
+    "access.one-time-machine-credential-displayed": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "one-time machine credential displayed",
+      "group": "machines"
+    },
+    "access.credential-dismissed-not-re-shown": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "credential dismissed, not re-shown",
+      "group": "machines"
+    },
+    "access.credential-expiry-use-budget-echoed-creation": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "credential expiry and use budget echoed at creation",
+      "group": "machines"
+    },
+    "access.issued-credential-shown-once-new-service": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "issued credential shown once, a new service token",
+      "group": "machines"
+    },
+    "access.issued-credential-expiry-echoed": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "issued credential's expiry echoed",
+      "group": "machines"
+    },
+    "access.issued-credential-dismissed-not-re-shown": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "issued credential dismissed, not re-shown",
+      "group": "machines"
+    },
+    "access.issued-credential-listed-under-name": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "issued credential listed under its name",
+      "group": "machines"
+    },
+    "access.issued-credential-authenticates-machine-denied-not": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "issued credential authenticates as the machine (denied, not unauthenticated)",
+      "group": "machines"
+    },
+    "access.revoking-issued-credential-leaves-first-one": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "revoking the issued credential leaves the first one working",
+      "group": "machines"
+    },
+    "access.machine-denied-before-any-grant": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "machine denied before any grant",
+      "group": "machines"
+    },
+    "access.grant-row-reads-sentence-keeps-actions": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "grant row reads as a sentence and keeps its actions",
+      "group": "grants"
+    },
+    "access.machine-can-read-configuration-after-grant": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "machine can read configuration after grant",
+      "group": "grants"
+    },
+    "access.read-config-grant-does-not-allow-secret": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "read-config grant does NOT allow secret disclosure",
+      "group": "grants"
+    },
+    "access.machine-denied-after-grant-revocation": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "machine denied after grant revocation",
+      "group": "grants"
+    },
+    "access.environment-scoped-grant-row-lists-selector": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "environment-scoped grant row lists its selector",
+      "group": "grants"
+    },
+    "access.granted-environment-readable": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "granted environment readable",
+      "group": "grants"
+    },
+    "access.sibling-environment-denied": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "sibling environment still denied",
+      "group": "grants"
+    },
+    "access.invite-link-minted-dashboard-origin": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "invite link minted on dashboard origin",
+      "group": "invites"
+    },
+    "access.invite-link-enrolls-new-member": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "invite link enrolls a new member",
+      "group": "invites"
+    },
+    "access.oidc-binding-listed-issuer": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "oidc binding listed with issuer",
+      "group": "oidc"
+    },
+    "access.oidc-binding-revoked-dashboard": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "oidc binding revoked from dashboard",
+      "group": "oidc"
+    },
+    "access.machine-denied-before-role-group-grant": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "machine denied before role/group grant",
+      "group": "roles-groups-teams"
+    },
+    "access.custom-role-created": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "custom role created",
+      "group": "roles-groups-teams"
+    },
+    "access.identity-added-group": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "identity added to group",
+      "group": "roles-groups-teams"
+    },
+    "access.group-role-grant-lists-role": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "group+role grant lists the role",
+      "group": "roles-groups-teams"
+    },
+    "access.group-member-inherits-role-granted-access": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "group member inherits role-granted access",
+      "group": "roles-groups-teams"
+    },
+    "access.removing-action-role-narrows-member-immediately": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "removing an action from the role narrows the member immediately",
+      "group": "roles-groups-teams"
+    },
+    "access.adding-action-back-widens-without-touching": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "adding the action back widens without touching the grant",
+      "group": "roles-groups-teams"
+    },
+    "access.team-owns-project": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "team owns a project",
+      "group": "roles-groups-teams"
+    },
+    "access.revoking-group-grant-denies-member-again": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "revoking the group grant denies the member again",
+      "group": "roles-groups-teams"
+    },
+    "access.replaced-grant-row-now-cites-role": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "replaced grant row now cites the role",
+      "group": "roles-groups-teams"
+    },
+    "access.successor-grant-authorizes-via-role": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "successor grant authorizes via the role",
+      "group": "roles-groups-teams"
+    },
+    "access.group-renamed-place": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "group renamed in place",
+      "group": "roles-groups-teams"
+    },
+    "access.team-renamed-place-owning-project": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "team renamed in place, still owning its project",
+      "group": "roles-groups-teams"
+    },
+    "access.tailnet-requirement-listed": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "tailnet requirement listed",
+      "group": "requirements"
+    },
+    "access.loosening-edit-reviewed-scope-before-after": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "a loosening edit is reviewed with its scope, before and after",
+      "group": "requirements"
+    },
+    "access.requirement-selector-edited-place-after-confirmation": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "requirement selector edited in place after confirmation",
+      "group": "requirements"
+    },
+    "access.device-pinned-requirement-created-through-api": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "device-pinned requirement created through the API",
+      "group": "requirements"
+    },
+    "access.device-pinned-requirement-names-environment-device": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "device-pinned requirement names its environment and device",
+      "group": "requirements"
+    },
+    "access.review-names-environment-change-applies": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "the review names the environment the change applies to",
+      "group": "requirements"
+    },
+    "access.editing-keeps-environment-target-pinned-device": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "editing keeps the environment target and the pinned device",
+      "group": "requirements"
+    },
+    "access.concurrent-change-through-api": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "concurrent change through the API",
+      "group": "requirements"
+    },
+    "access.review-confirmation-gone": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "the review and its confirmation are gone",
+      "group": "requirements"
+    },
+    "access.nothing-stale-edit-was-saved": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "nothing from the stale edit was saved",
+      "group": "requirements"
+    },
+    "access.starting-over-loads-current-version": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "starting over loads the current version",
+      "group": "requirements"
+    },
+    "access.device-pinned-requirement-removed": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "device-pinned requirement removed",
+      "group": "requirements"
+    },
+    "access.broker-issued-capability-ui-test": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "broker issued a capability for the UI test",
+      "group": "capabilities"
+    },
+    "access.capability-row-shows-agent-broker-items": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "capability row shows agent, broker, items, destination, run",
+      "group": "capabilities"
+    },
+    "access.capability-revoked-dashboard": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "capability revoked from the dashboard",
+      "group": "capabilities"
+    },
+    "access.dashboard-revocation-denies-next-exercise": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "dashboard revocation denies the next exercise",
+      "group": "capabilities"
+    },
+    "access.own-credential-listed-session-marker": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "own credential listed with session marker"
+    },
+    "access.no-content-security-policy-violations": {
+      "suite": "access",
+      "kind": "conformance",
+      "title": "no Content-Security-Policy violations"
+    },
+    "p4.managed-project-seeded": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "managed project seeded"
+    },
+    "p4.server-supports-semantics-version-3": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "server supports semantics version 3"
+    },
+    "p4.legacy-git-project-seeded": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "legacy git project seeded"
+    },
+    "p4.authoritative-audit-history-renders": {
+      "suite": "p4",
+      "kind": "conformance",
+      "group": "audit",
+      "title": "authoritative audit history renders"
+    },
+    "p4.text-filter-narrows-timeline": {
+      "suite": "p4",
+      "kind": "conformance",
+      "group": "audit",
+      "title": "text filter narrows the timeline"
+    },
+    "p4.filter-keeps-only-matching-events": {
+      "suite": "p4",
+      "kind": "conformance",
+      "group": "audit",
+      "title": "filter keeps only matching events"
+    },
+    "p4.provenance-drawer-shows-event-request-ids": {
+      "suite": "p4",
+      "kind": "conformance",
+      "group": "audit",
+      "title": "provenance drawer shows event + request ids"
+    },
+    "p4.timeline-reads-sentences-names-not-raw": {
+      "suite": "p4",
+      "kind": "conformance",
+      "group": "audit",
+      "title": "timeline reads as sentences with names, not raw IDs"
+    },
+    "p4.decision-filter-applies": {
+      "suite": "p4",
+      "kind": "conformance",
+      "group": "audit",
+      "title": "the Changes choice shows what changed and nothing else"
+    },
+    "p4.webhook-signing-secret-shown-once": {
+      "suite": "p4",
+      "kind": "conformance",
+      "group": "webhooks",
+      "title": "webhook signing secret shown once"
+    },
+    "p4.webhook-secret-dismissed-not-re-shown": {
+      "suite": "p4",
+      "kind": "conformance",
+      "group": "webhooks",
+      "title": "webhook secret dismissed, not re-shown"
+    },
+    "p4.webhook-row-lists-event-type-filter": {
+      "suite": "p4",
+      "kind": "conformance",
+      "group": "webhooks",
+      "title": "webhook row lists its event-type filter"
+    },
+    "p4.webhook-edited-place-new-url-filter": {
+      "suite": "p4",
+      "kind": "conformance",
+      "group": "webhooks",
+      "title": "webhook edited in place: new URL, filter cleared to all events"
+    },
+    "p4.no-new-signing-secret-shown-edit": {
+      "suite": "p4",
+      "kind": "conformance",
+      "group": "webhooks",
+      "title": "no new signing secret shown on edit"
+    },
+    "p4.webhook-revoked-dashboard": {
+      "suite": "p4",
+      "kind": "conformance",
+      "group": "webhooks",
+      "title": "webhook revoked from dashboard"
+    },
+    "p4.git-contract-items-render": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "git contract items render"
+    },
+    "p4.git-authority-shown": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "git authority shown"
+    },
+    "p4.no-managed-editor-git-projects": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "no managed editor for git projects"
+    },
+    "p4.git-project-offers-moving-newest-rules": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "git project offers moving to the newest rules"
+    },
+    "p4.git-project-has-no-managed-editor": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "git project still has no managed editor"
+    },
+    "p4.review-diff-shows-only-semantics-version": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "review diff shows only the semantics version change"
+    },
+    "p4.review-explains-version-3-step-only": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "review explains the version 3 step only"
+    },
+    "p4.review-tells-git-projects-later-pushes": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "review tells git projects later pushes keep the version"
+    },
+    "p4.pushed-revision-not-active-before-confirmation": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "pushed revision is not active before confirmation"
+    },
+    "p4.cancel-leaves-active-revision-place": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "cancel leaves the active revision in place"
+    },
+    "p4.git-project-moved-newest-version": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "git project moved to the newest version"
+    },
+    "p4.move-changed-version-nothing-else-git": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "the move changed the version and nothing else (git)"
+    },
+    "p4.publishing-security-relevant-change-asks-acknowledgement": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "publishing a security-relevant change asks for the acknowledgement"
+    },
+    "p4.new-row-shows-draft-before-publishing": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "the new row shows in the draft before publishing"
+    },
+    "p4.managed-publish-activates-revision-new-item": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "managed publish activates a revision with the new item"
+    },
+    "p4.edit-keeps-semantics-version": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "an edit keeps the semantics version"
+    },
+    "p4.integer-not-offered-version-1": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "integer is not offered at version 1"
+    },
+    "p4.editor-says-integer-needs-version-3": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "the editor says integer needs version 3"
+    },
+    "p4.managed-review-diff-shows-only-semantics": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "managed review diff shows only the semantics version change"
+    },
+    "p4.managed-review-explains-step-consequences": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "managed review explains every step and the consequences"
+    },
+    "p4.managed-project-moved-newest-version": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "managed project moved to the newest version"
+    },
+    "p4.move-changed-version-nothing-else-managed": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "the move changed the version and nothing else (managed)"
+    },
+    "p4.integer-offered-version-3": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "integer is offered at version 3"
+    },
+    "p4.integer-item-publishes-version-3": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "an integer item publishes at version 3"
+    },
+    "p4.edited-row-marked-draft": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "an edited row is marked in the draft"
+    },
+    "p4.description-only-change-publishes-directly": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "a description-only change publishes directly"
+    },
+    "p4.contract-tab-has-no-environment-name-mapping": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "contract tab has no environment-name mapping card"
+    },
+    "p4.palette-navigates-project": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "palette navigates to a project"
+    },
+    "p4.palette-item-hit-deep-links-item-name": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "palette item hit deep-links with the item name"
+    },
+    "p4.deep-link-selects-item": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "deep link selects the item"
+    },
+    "p4.palette-action-switches-theme": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "palette action switches the theme"
+    },
+    "p4.palette-opens-keyboard-shortcuts": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "palette opens the keyboard shortcuts"
+    },
+    "p4.theme-restored": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "theme restored"
+    },
+    "p4.settings-shows-server-reported-version": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "settings shows the server's reported version"
+    },
+    "p4.disposable-credential-identified": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "disposable credential identified"
+    },
+    "p4.disposable-credential-listed-active": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "disposable credential listed as active"
+    },
+    "p4.credential-revoked-via-api": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "credential revoked via the API"
+    },
+    "p4.credentials-page-refreshed-reactively-identity-signal": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "credentials page refreshed reactively on the identity signal"
+    },
+    "p4.no-content-security-policy-violations": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "no Content-Security-Policy violations"
+    },
+    "p4.managed-app-seeded-semantics-version-1": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "managed-app seeded at semantics version 1"
+    },
+    "p4.legacy-git-seeded-semantics-version-2": {
+      "suite": "p4",
+      "kind": "conformance",
+      "title": "legacy-git seeded at semantics version 2"
+    },
+    "onboarding.fresh-org-seeded": {
+      "suite": "onboarding",
+      "kind": "conformance",
+      "title": "fresh org seeded"
+    },
+    "onboarding.fresh-org-shows-all-required-steps": {
+      "suite": "onboarding",
+      "kind": "conformance",
+      "title": "fresh org shows all required steps pending"
+    },
+    "onboarding.progress-derives-0-4": {
+      "suite": "onboarding",
+      "kind": "conformance",
+      "title": "progress derives 0 of 4"
+    },
+    "onboarding.workload-invite-recommended-not-required": {
+      "suite": "onboarding",
+      "kind": "conformance",
+      "title": "workload + invite are recommended, not required",
+      "operations": [
+        "listIdentities"
+      ]
+    },
+    "onboarding.no-empty-project-list": {
+      "suite": "onboarding",
+      "kind": "conformance",
+      "title": "no empty project list"
+    },
+    "onboarding.git-default-contract-location": {
+      "suite": "onboarding",
+      "kind": "conformance",
+      "title": "git is the default contract location"
+    },
+    "onboarding.project-step-checks-off-authoritative-state": {
+      "suite": "onboarding",
+      "kind": "conformance",
+      "title": "project step checks off from authoritative state"
+    },
+    "onboarding.environments-step-pending-all-environment-toggles": {
+      "suite": "onboarding",
+      "kind": "conformance",
+      "title": "environments step still pending (all environment toggles were off)"
+    },
+    "onboarding.git-authority-branches-cli-contract-push": {
+      "suite": "onboarding",
+      "kind": "conformance",
+      "title": "git authority branches to CLI contract push snippet"
+    },
+    "onboarding.environments-step-checks-off-authoritative-state": {
+      "suite": "onboarding",
+      "kind": "conformance",
+      "title": "environments step checks off from authoritative state"
+    },
+    "onboarding.project-row-lists-new-environments": {
+      "suite": "onboarding",
+      "kind": "conformance",
+      "title": "the project row lists the new environments"
+    },
+    "onboarding.new-environment-project-menu": {
+      "suite": "onboarding",
+      "kind": "conformance",
+      "title": "new environment from the project menu"
+    },
+    "onboarding.rename-project-menu-shows-new-display": {
+      "suite": "onboarding",
+      "kind": "conformance",
+      "title": "rename from the project menu shows the new display name"
+    },
+    "onboarding.contract-step-checks-off-after-push": {
+      "suite": "onboarding",
+      "kind": "conformance",
+      "title": "contract step checks off after push+activate"
+    },
+    "onboarding.completed-solo-org-hides-checklist": {
+      "suite": "onboarding",
+      "kind": "conformance",
+      "title": "completed solo org hides the checklist"
+    },
+    "onboarding.projects-page-renders-normally": {
+      "suite": "onboarding",
+      "kind": "conformance",
+      "title": "projects page still renders normally"
+    },
+    "onboarding.no-content-security-policy-violations": {
+      "suite": "onboarding",
+      "kind": "conformance",
+      "title": "no Content-Security-Policy violations"
+    },
+    "realtime.no-indicator-live-updates-work": {
+      "suite": "realtime",
+      "kind": "ts-stack",
+      "title": "no indicator while live updates work",
+      "replacement": "realtime-degraded.no-indicator-while-live",
+      "cliNeeds": [
+        "env-list",
+        "run"
+      ]
+    },
+    "realtime.dashboard-says-live-updates-reconnecting": {
+      "suite": "realtime",
+      "kind": "ts-stack",
+      "title": "the dashboard says live updates are reconnecting",
+      "replacement": "realtime-degraded.says-reconnecting",
+      "cliNeeds": [
+        "env-list",
+        "run"
+      ]
+    },
+    "realtime.api-accepts-change-convex-down": {
+      "suite": "realtime",
+      "kind": "ts-stack",
+      "title": "the API accepts a change while Convex is down",
+      "replacement": {
+        "none": "Convex is not part of the Go server (ADR-0059): writes through the API, the dashboard and the CLI are conformance checks in values, onboarding and client-runtime."
+      },
+      "cliNeeds": [
+        "env-list",
+        "run"
+      ]
+    },
+    "realtime.change-made-elsewhere-shows-up-polling": {
+      "suite": "realtime",
+      "kind": "ts-stack",
+      "title": "a change made elsewhere shows up by polling /v1",
+      "replacement": "realtime-degraded.change-shows-up-by-polling",
+      "cliNeeds": [
+        "env-list",
+        "run"
+      ]
+    },
+    "realtime.dashboard-writes-convex-down": {
+      "suite": "realtime",
+      "kind": "ts-stack",
+      "title": "the dashboard writes while Convex is down",
+      "replacement": {
+        "none": "Convex is not part of the Go server (ADR-0059): writes through the API, the dashboard and the CLI are conformance checks in values, onboarding and client-runtime."
+      },
+      "cliNeeds": [
+        "env-list",
+        "run"
+      ]
+    },
+    "realtime.cli-env-list-works-convex-down": {
+      "suite": "realtime",
+      "kind": "ts-stack",
+      "feature": "env-list",
+      "title": "CLI env list works while Convex is down",
+      "replacement": {
+        "none": "Convex is not part of the Go server (ADR-0059): writes through the API, the dashboard and the CLI are conformance checks in values, onboarding and client-runtime."
+      }
+    },
+    "realtime.cli-run-injects-current-value-convex": {
+      "suite": "realtime",
+      "kind": "ts-stack",
+      "feature": "run",
+      "title": "CLI run injects the current value while Convex is down",
+      "replacement": {
+        "none": "Convex is not part of the Go server (ADR-0059): writes through the API, the dashboard and the CLI are conformance checks in values, onboarding and client-runtime."
+      }
+    },
+    "realtime.indicator-clears-convex-returns": {
+      "suite": "realtime",
+      "kind": "ts-stack",
+      "title": "the indicator clears when Convex returns",
+      "replacement": "realtime-degraded.indicator-clears-on-reconnect",
+      "cliNeeds": [
+        "env-list",
+        "run"
+      ]
+    },
+    "realtime.live-signals-drive-updates-again": {
+      "suite": "realtime",
+      "kind": "ts-stack",
+      "title": "live signals drive updates again",
+      "replacement": "realtime-degraded.live-signals-drive-updates-again",
+      "cliNeeds": [
+        "env-list",
+        "run"
+      ]
+    },
+    "realtime.no-page-reload-throughout": {
+      "suite": "realtime",
+      "kind": "ts-stack",
+      "title": "no page reload throughout",
+      "replacement": "realtime-degraded.no-page-reload",
+      "cliNeeds": [
+        "env-list",
+        "run"
+      ]
+    },
+    "realtime.no-content-security-policy-violations": {
+      "suite": "realtime",
+      "kind": "ts-stack",
+      "title": "no Content-Security-Policy violations",
+      "replacement": "dashboard.csp-strict",
+      "cliNeeds": [
+        "env-list",
+        "run"
+      ]
+    },
+    "realtime-degraded.no-indicator-while-live": {
+      "suite": "realtime-degraded",
+      "kind": "conformance",
+      "title": "no indicator while live updates work"
+    },
+    "realtime-degraded.says-reconnecting": {
+      "suite": "realtime-degraded",
+      "kind": "conformance",
+      "title": "with the live-update connection cut, the dashboard says live updates are reconnecting, and that it refreshes what is on screen"
+    },
+    "realtime-degraded.change-shows-up-by-polling": {
+      "suite": "realtime-degraded",
+      "kind": "conformance",
+      "title": "a change made elsewhere shows up by polling /v1 while live updates are down"
+    },
+    "realtime-degraded.polling-is-bounded": {
+      "suite": "realtime-degraded",
+      "kind": "conformance",
+      "title": "polling while disconnected is bounded: at least 12 s between refreshes of what is on screen"
+    },
+    "realtime-degraded.indicator-clears-on-reconnect": {
+      "suite": "realtime-degraded",
+      "kind": "conformance",
+      "title": "the indicator clears when live updates return"
+    },
+    "realtime-degraded.reconnect-refresh-covers-missed-signal": {
+      "suite": "realtime-degraded",
+      "kind": "conformance",
+      "title": "G11: a signal missed while live updates were down is covered by the refresh on reconnect"
+    },
+    "realtime-degraded.live-signals-drive-updates-again": {
+      "suite": "realtime-degraded",
+      "kind": "conformance",
+      "title": "live signals drive updates again"
+    },
+    "realtime-degraded.no-page-reload": {
+      "suite": "realtime-degraded",
+      "kind": "conformance",
+      "title": "no page reload throughout"
+    },
+    "realtime-degraded.no-content-security-policy-violations": {
+      "suite": "realtime-degraded",
+      "kind": "conformance",
+      "title": "no Content-Security-Policy violations"
+    },
+    "realtime-events.no-signal-crosses-organizations": {
+      "suite": "realtime-events",
+      "kind": "go-server",
+      "title": "G11: no signal crosses organizations: a stream carries only its person's organizations' changeSignals and its own identitySignal, metadata only"
+    },
+    "realtime-events.revocation-and-removal-close-streams": {
+      "suite": "realtime-events",
+      "kind": "go-server",
+      "title": "G11: revocation and removal close streams: sign-out, a revoked session credential and removal from an organization end the stream with the reason, and other streams stay open"
+    },
+    "realtime-events.slow-client-cut-off-alone": {
+      "suite": "realtime-events",
+      "kind": "go-server",
+      "title": "G11: a slow client is cut off without affecting others: a stream that is not read is disconnected, another receives every signal"
+    },
+    "broker.agent-identity-created-no-credential": {
+      "suite": "broker",
+      "kind": "conformance",
+      "title": "agent identity created with no credential"
+    },
+    "broker.run-untargeted-secret-refuses-start-naming": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "a run with an untargeted Secret refuses to start, naming the item and the flags"
+    },
+    "broker.refused-run-issued-no-capability": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "the refused run issued no Capability"
+    },
+    "broker.agent-env-contains-no-stored-secret": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "agent env contains no stored Secret plaintext"
+    },
+    "broker.agent-holds-no-reusable-varlatch-credential": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "agent holds no reusable Varlatch credential"
+    },
+    "broker.secret-injected-opaque-placeholder": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "Secret injected as an opaque placeholder"
+    },
+    "broker.non-sensitive-value-injected-plaintext": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "non-sensitive value injected as plaintext"
+    },
+    "broker.omitted-secret-shell-stale-copies-never": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "an omitted Secret and the shell's stale copies never reach the Agent"
+    },
+    "broker.run-names-inherited-secrets-removed": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "the run names the inherited Secrets it removed"
+    },
+    "broker.node-fetch-pointed-broker-node-use": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "Node's fetch is pointed at the Broker (NODE_USE_ENV_PROXY=1)"
+    },
+    "broker.reflected-credential-comes-back-placeholder-body": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "a reflected credential comes back as the Placeholder (body and header)"
+    },
+    "broker.gzip-coded-reflection-decoded-scrubbed": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "a gzip-coded reflection is decoded and scrubbed"
+    },
+    "broker.no-response-agent-carries-secret": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "no response to the Agent carries the Secret"
+    },
+    "broker.destination-received-real-credential-asked-echo": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "the destination still received the real credential when asked to echo it"
+    },
+    "broker.run-reports-what-scrubbed-item-count": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "the run reports what it scrubbed, by item and count"
+    },
+    "broker.placeholder-outside-targets-blocks-diagnostic-naming": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "a Placeholder outside its targets blocks with a diagnostic naming item and location"
+    },
+    "broker.blocked-request-never-reached-destination": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "the blocked request never reached the destination"
+    },
+    "broker.stray-placeholder-untargeted-surface-forwarded": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "a stray Placeholder in an untargeted surface is forwarded unchanged"
+    },
+    "broker.allowed-inspectable-request-succeeded-through-broker": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "allowed inspectable request succeeded through the broker"
+    },
+    "broker.proxy-requires-per-run-token": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "proxy requires the per-run token"
+    },
+    "broker.redirect-relayed-agent-not-followed": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "redirect relayed to the agent, not followed"
+    },
+    "broker.connect-secret-using-destination-refused-diagnostic": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "CONNECT to secret-using destination refused with diagnostic"
+    },
+    "broker.upstream-received-real-credential-over-tls": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "upstream received the real credential over TLS"
+    },
+    "broker.redirect-request-itself-carried-real-credential": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "redirect request itself carried the real credential to the allowed host"
+    },
+    "broker.unauthorized-host-received-only-placeholders-never": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "unauthorized host received only placeholders, never the secret"
+    },
+    "broker.metadata-mode-injects-short-lived-agent-run-bearer": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "metadata mode injects a short-lived agent-run bearer"
+    },
+    "broker.agent-reads-configuration-metadata-directly": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "agent reads configuration metadata directly"
+    },
+    "broker.metadata-response-carries-no-secret-plaintext": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "metadata response carries no Secret plaintext"
+    },
+    "broker.agent-run-credential-read-only-http-layer": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "agent-run credential is read-only at the HTTP layer"
+    },
+    "broker.agent-run-credential-revoked-run-exits": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "agent-run credential is revoked when the run exits"
+    },
+    "broker.issuance-without-targets-refused-naming-minimum": {
+      "suite": "broker",
+      "kind": "conformance",
+      "title": "issuance without targets is refused, naming the minimum CLI version"
+    },
+    "broker.issuance-records-returns-targets": {
+      "suite": "broker",
+      "kind": "conformance",
+      "title": "issuance records and returns the targets"
+    },
+    "broker.exercise-naming-target-capability-does-not": {
+      "suite": "broker",
+      "kind": "conformance",
+      "title": "an exercise naming a target the Capability does not hold is denied"
+    },
+    "broker.exercise-succeeds-grant-stands": {
+      "suite": "broker",
+      "kind": "conformance",
+      "title": "exercise succeeds while the Grant stands"
+    },
+    "broker.revoking-secret-use-denies-very-next-exercise": {
+      "suite": "broker",
+      "kind": "conformance",
+      "title": "revoking secret.use denies the very next exercise"
+    },
+    "broker.revoking-capability-denies-next-exercise": {
+      "suite": "broker",
+      "kind": "conformance",
+      "title": "revoking the Capability denies the next exercise"
+    },
+    "broker.expired-capability-fails-closed": {
+      "suite": "broker",
+      "kind": "conformance",
+      "title": "expired Capability fails closed"
+    },
+    "broker.rotation-picked-up-next-exercise-model": {
+      "suite": "broker",
+      "kind": "conformance",
+      "title": "rotation is picked up at the next exercise (Model B)"
+    },
+    "broker.unbound-secret-reference-denies-exercise": {
+      "suite": "broker",
+      "kind": "conformance",
+      "title": "unbound secret reference denies the exercise"
+    },
+    "broker.plain-reference-without-config-value-read-denies": {
+      "suite": "broker",
+      "kind": "conformance",
+      "title": "plain reference without config.value.read denies the exercise"
+    },
+    "broker.bound-secret-authorized-plain-references-expand": {
+      "suite": "broker",
+      "kind": "conformance",
+      "title": "bound-secret and authorized plain references expand at exercise"
+    },
+    "broker.only-placed-secret-returned-bound-dependency": {
+      "suite": "broker",
+      "kind": "conformance",
+      "title": "only the placed Secret is returned; the bound dependency is not"
+    },
+    "broker.exercise-audit-identifies-agent-broker-destination": {
+      "suite": "broker",
+      "kind": "conformance",
+      "title": "exercise audit identifies agent, broker, destination, item@version"
+    },
+    "broker.denial-audit-records-internal-reason": {
+      "suite": "broker",
+      "kind": "conformance",
+      "title": "denial audit records the internal reason"
+    },
+    "broker.issuance-audit-records-targets-exercise-audit": {
+      "suite": "broker",
+      "kind": "conformance",
+      "feature": "agent-safe-run",
+      "title": "issuance audit records the targets, exercise audit the placements"
+    },
+    "broker.bound-dependency-audited-reference-expansion-before": {
+      "suite": "broker",
+      "kind": "conformance",
+      "title": "a bound dependency is audited as a reference expansion before it is decrypted"
+    },
+    "broker.audit-export-contains-no-secret-plaintext": {
+      "suite": "broker",
+      "kind": "conformance",
+      "title": "audit export contains no secret plaintext"
+    },
+    "broker.convex-down-throughout": {
+      "suite": "broker",
+      "kind": "ts-stack",
+      "title": "the broker suite ran with Convex stopped throughout, and Convex came back after it",
+      "replacement": {
+        "none": "Convex is not part of the Go server (ADR-0059): the broker checks themselves are conformance."
+      },
+      "reportedBy": "runner"
+    },
+    "maintenance.signed-in-dashboard-shows-maintenance-banner": {
+      "suite": "maintenance",
+      "kind": "conformance",
+      "title": "a signed-in dashboard shows the maintenance banner",
+      "cliNeeds": [
+        "maintenance-wait"
+      ]
+    },
+    "maintenance.not-sign-in-screen": {
+      "suite": "maintenance",
+      "kind": "conformance",
+      "title": "…and not the sign-in screen",
+      "cliNeeds": [
+        "maintenance-wait"
+      ]
+    },
+    "maintenance.dashboard-opened-during-maintenance-shows": {
+      "suite": "maintenance",
+      "kind": "conformance",
+      "title": "a dashboard opened during maintenance shows the maintenance screen, not sign-in",
+      "cliNeeds": [
+        "maintenance-wait"
+      ]
+    },
+    "maintenance.cli-waits-out-maintenance-succeeds": {
+      "suite": "maintenance",
+      "kind": "conformance",
+      "feature": "maintenance-wait",
+      "title": "the CLI waits out maintenance and succeeds"
+    },
+    "maintenance.saying-once-stderr-only": {
+      "suite": "maintenance",
+      "kind": "conformance",
+      "feature": "maintenance-wait",
+      "title": "…saying so once, on stderr only"
+    },
+    "maintenance.page-opened-during-maintenance-continues-app": {
+      "suite": "maintenance",
+      "kind": "conformance",
+      "title": "the page opened during maintenance continues into the app by itself",
+      "cliNeeds": [
+        "maintenance-wait"
+      ]
+    },
+    "maintenance.banner-clears-once-installation-answers-again": {
+      "suite": "maintenance",
+      "kind": "conformance",
+      "title": "the banner clears once the installation answers again",
+      "cliNeeds": [
+        "maintenance-wait"
+      ]
+    },
+    "maintenance.no-content-security-policy-violations": {
+      "suite": "maintenance",
+      "kind": "conformance",
+      "title": "no Content-Security-Policy violations",
+      "cliNeeds": [
+        "maintenance-wait"
+      ]
+    },
+    "server-logs.no-secret-plaintext": {
+      "suite": "server-logs",
+      "kind": "conformance",
+      "title": "no secret plaintext in the server's logs"
+    },
+    "cli-login.recovery-passkey-enrolled": {
+      "suite": "cli-login",
+      "kind": "conformance",
+      "feature": "login-browser",
+      "title": "recovery passkey enrolled"
+    },
+    "cli-login.cli-printed-handoff-url": {
+      "suite": "cli-login",
+      "kind": "conformance",
+      "feature": "login-browser",
+      "title": "CLI printed handoff URL"
+    },
+    "cli-login.browser-delivered-credential-cli-callback": {
+      "suite": "cli-login",
+      "kind": "conformance",
+      "feature": "login-browser",
+      "title": "browser delivered the credential to the CLI callback"
+    },
+    "cli-login.login-completed": {
+      "suite": "cli-login",
+      "kind": "conformance",
+      "feature": "login-browser",
+      "title": "varlatch login completed"
+    },
+    "device.passkey-enrolled": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "passkey enrolled"
+    },
+    "device.dashboard-passkey-sign-in": {
+      "suite": "device",
+      "kind": "conformance",
+      "title": "the dashboard's sign-in screen signs in with the passkey",
+      "cliNeeds": [
+        "login-device"
+      ]
+    },
+    "device.login-start-exits-0-address-code": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "login --start exits 0 with the address and code"
+    },
+    "device.device-code-only-pending-file": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "the device code is only in the pending file"
+    },
+    "device.pending-file-0600-0700-directory": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "the pending file is 0600 in a 0700 directory"
+    },
+    "device.login-wait-before-approval-exits-75": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "login --wait before approval exits 75 and keeps the entry"
+    },
+    "device.get-device-served-cache-control-no-store": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "GET /device is served with Cache-Control: no-store"
+    },
+    "device.code-never-prefilled-url": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "the code is never prefilled from the URL"
+    },
+    "device.wrong-code-refused": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "a wrong code is refused"
+    },
+    "device.confirmation-says-cli-signs-you-how": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "the confirmation says the CLI signs in as you, for how long"
+    },
+    "device.confirmation-names-requester-address-user-agent": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "the confirmation names the requester's address and user agent"
+    },
+    "device.approval-fresh-passkey-assertion": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "approval with a fresh passkey assertion"
+    },
+    "device.login-wait-exits-0-stores-credential": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "login --wait exits 0 and stores the credential"
+    },
+    "device.credential-never-appears-cli-output": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "the credential never appears in the CLI's output"
+    },
+    "device.pending-entry-removed": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "the pending entry is removed"
+    },
+    "device.stored-credential-works": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "the stored credential works"
+    },
+    "device.second-wait-finds-nothing-collect-64": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "a second --wait finds nothing to collect (64)"
+    },
+    "device.assisted-login-no-method-starts-device": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "assisted login with no method starts a device sign-in"
+    },
+    "device.denial-recorded": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "denial recorded"
+    },
+    "device.login-wait-after-denial-exits-77": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "login --wait after a denial exits 77 and keeps the existing credential"
+    },
+    "device.no-passkey-no-approval": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "no passkey, no approval"
+    },
+    "device.sign-in-pending-75": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "the sign-in is still pending (75)"
+    },
+    "device.no-content-security-policy-violations": {
+      "suite": "device",
+      "kind": "conformance",
+      "feature": "login-device",
+      "title": "no Content-Security-Policy violations"
+    },
+    "proxy-probe.forged-addresses-meet-pending-cap": {
+      "suite": "proxy-probe",
+      "kind": "conformance",
+      "title": "requests with different forged addresses created sign-ins, then the per-client pending cap refused"
+    },
+    "proxy-probe.records-caller-address": {
+      "suite": "proxy-probe",
+      "kind": "conformance",
+      "title": "every probe sign-in records one requester, the caller, never a forged address or a proxy"
+    },
+    "client-runtime.redact-run-exits-child-status": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "run-redact",
+      "title": "--redact: the run exits with the child's status"
+    },
+    "client-runtime.redact-secret-never-appears-stdout-stderr": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "run-redact",
+      "title": "--redact: the Secret never appears on stdout or stderr"
+    },
+    "client-runtime.redact-stdout-keeps-lines-order-secret": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "run-redact",
+      "title": "--redact: stdout keeps its lines and order, with each Secret replaced by its marker"
+    },
+    "client-runtime.redact-stderr-masked-too-including-value": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "run-redact",
+      "title": "--redact: stderr is masked too, including a value split across writes"
+    },
+    "client-runtime.redact-non-sensitive-value-passes-through": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "run-redact",
+      "title": "--redact: a non-sensitive value passes through"
+    },
+    "client-runtime.redact-secret-shorter-than-8-bytes": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "run-redact",
+      "title": "--redact: a Secret shorter than 8 bytes is named, never shown, as passing through"
+    },
+    "client-runtime.without-redact-same-run-relays-output": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "run-redact",
+      "title": "without --redact the same run relays the output unchanged"
+    },
+    "client-runtime.export-context-default-run-starts-child": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "run-export-context",
+      "title": "--export-context: a default run starts the child"
+    },
+    "client-runtime.export-context-delivered-secret-replaces": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "run-export-context",
+      "title": "--export-context: a delivered Secret replaces the parent's copy"
+    },
+    "client-runtime.export-context-item-not-stored-inherited": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "run-export-context",
+      "title": "--export-context: an item that is not stored is inherited from the parent"
+    },
+    "client-runtime.export-context-no-default-applied-nothing": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "run-export-context",
+      "title": "--export-context: no default is applied and nothing is invented"
+    },
+    "client-runtime.export-context-context-names-active-revision": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "run-export-context",
+      "title": "--export-context: the context names the active revision, its hash, semantics, the environment, and each item's status"
+    },
+    "client-runtime.export-context-context-holds-no-value": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "run-export-context",
+      "title": "--export-context: the context holds no value"
+    },
+    "client-runtime.export-context-identity-without-secret-reveal": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "group": "service-identities",
+      "feature": "run-export-context",
+      "title": "--export-context: an identity without secret.reveal still starts the child"
+    },
+    "client-runtime.export-context-withheld-secret-left-parent": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "group": "service-identities",
+      "feature": "run-export-context",
+      "title": "--export-context: a withheld Secret is left to the parent's copy"
+    },
+    "client-runtime.export-context-withheld-secrets-recorded": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "group": "service-identities",
+      "feature": "run-export-context",
+      "title": "--export-context: withheld Secrets are recorded as withheld, inherited or absent"
+    },
+    "client-runtime.export-context-withheld-run-context-holds-no": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "group": "service-identities",
+      "feature": "run-export-context",
+      "title": "--export-context: the withheld run's context holds no value"
+    },
+    "client-runtime.export-context-without-contract-read-starts": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "group": "service-identities",
+      "feature": "run-export-context",
+      "title": "--export-context without contract.read starts nothing and says why"
+    },
+    "client-runtime.export-context-run-cannot-export-context": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "group": "service-identities",
+      "feature": "run-export-context",
+      "title": "--export-context: a run that cannot export its context discloses no Secret",
+      "operations": [
+        "exportAuditEvents"
+      ]
+    },
+    "client-runtime.same-identity-default-run-without-flag": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "group": "service-identities",
+      "feature": "run",
+      "title": "the same identity's default run, without the flag, gets no context"
+    },
+    "client-runtime.types-module-generated-active-revision": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-typescript",
+      "title": "types: the module is generated from the active revision"
+    },
+    "client-runtime.types-header-records-active-revision-content": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-typescript",
+      "title": "types: the header records the active revision and its content hash"
+    },
+    "client-runtime.types-module-holds-no-value": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-typescript",
+      "title": "types: the module holds no value"
+    },
+    "client-runtime.types-regenerating-unchanged-revision-leaves": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-typescript",
+      "title": "types: regenerating an unchanged revision leaves the file untouched"
+    },
+    "client-runtime.types-check-passes-module-matches-active": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-typescript",
+      "title": "types --check passes while the module matches the active revision"
+    },
+    "client-runtime.types-module-application-using-compile-under": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-typescript",
+      "title": "types: the module and an application using it compile under strict settings"
+    },
+    "client-runtime.types-application-starts-under-export-context": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-typescript",
+      "cliNeeds": [
+        "run-export-context"
+      ],
+      "title": "types: the application starts under --export-context"
+    },
+    "client-runtime.types-accessor-returns-typed-values-number": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-typescript",
+      "cliNeeds": [
+        "run-export-context"
+      ],
+      "title": "types: the accessor returns typed values (number, boolean, enum)"
+    },
+    "client-runtime.types-accessor-reads-exported-context-same": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-typescript",
+      "cliNeeds": [
+        "run-export-context"
+      ],
+      "title": "types: the accessor reads the exported context of the same revision, without warnings"
+    },
+    "client-runtime.types-application-output-holds-no-secret": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-typescript",
+      "cliNeeds": [
+        "run-export-context"
+      ],
+      "title": "types: the application's output holds no Secret"
+    },
+    "client-runtime.types-python-module-generated-active-revision": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-python",
+      "title": "types (Python): the module is generated from the active revision and holds no value"
+    },
+    "client-runtime.types-python-check-passes-module-matches": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-python",
+      "title": "types --check (Python) passes while the module matches the active revision"
+    },
+    "client-runtime.types-python-reads-exported-context": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-python",
+      "cliNeeds": [
+        "run-export-context"
+      ],
+      "title": "types (Python): the module reads the exported context of the same revision, with typed values and no warnings"
+    },
+    "client-runtime.types-python-output-holds-no-secret": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-python",
+      "cliNeeds": [
+        "run-export-context"
+      ],
+      "title": "types (Python): the application's output holds no Secret"
+    },
+    "client-runtime.types-check-fails-once-changed-contract": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-typescript",
+      "title": "types --check fails once a changed Contract is active"
+    },
+    "client-runtime.types-old-module-warns-types-stale": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-typescript",
+      "cliNeeds": [
+        "run-export-context"
+      ],
+      "title": "types: the old module warns that its types are stale for this run"
+    },
+    "client-runtime.types-regenerating-makes-check-pass-again": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-typescript",
+      "title": "types: regenerating makes --check pass again"
+    },
+    "client-runtime.types-regenerated-module-compiles": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-typescript",
+      "title": "types: the regenerated module compiles"
+    },
+    "client-runtime.types-regenerated-module-reads-run-without": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-typescript",
+      "cliNeeds": [
+        "run-export-context"
+      ],
+      "title": "types: the regenerated module reads the run without warnings"
+    },
+    "client-runtime.types-required-secret-withheld-server-one": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "group": "service-identities",
+      "feature": "types-typescript",
+      "cliNeeds": [
+        "run-export-context"
+      ],
+      "title": "types: a required Secret withheld by the server is one ConfigError issue"
+    },
+    "client-runtime.types-invalid-values-throw-one-configerror": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-typescript",
+      "cliNeeds": [
+        "run-export-context"
+      ],
+      "title": "types: invalid values throw one ConfigError listing every item"
+    },
+    "client-runtime.types-error-names-items-reasons-never": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "types-typescript",
+      "cliNeeds": [
+        "run-export-context"
+      ],
+      "title": "types: the error names items and reasons, never a value"
+    },
+    "client-runtime.scan-nothing-staged-scan-reads-nothing": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "scan",
+      "title": "scan: with nothing staged, the scan reads nothing and exits 0"
+    },
+    "client-runtime.scan-nothing-read-nothing-disclosed": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "group": "audit-export",
+      "feature": "scan",
+      "title": "scan: with nothing to read, nothing is disclosed"
+    },
+    "client-runtime.scan-staged-staged-secret-finding-scan": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "scan",
+      "title": "scan --staged: a staged Secret is a finding and the scan exits non-zero"
+    },
+    "client-runtime.scan-staged-finding-names-path-line": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "scan",
+      "title": "scan --staged: each finding names the path, line, column, item, and stored version"
+    },
+    "client-runtime.scan-staged-output-never-shows-value": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "scan",
+      "title": "scan --staged: the output never shows the value"
+    },
+    "client-runtime.scan-staged-secret-shorter-than-8": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "scan",
+      "title": "scan --staged: a Secret shorter than 8 bytes is named as not checked"
+    },
+    "client-runtime.scan-staged-json-report-matches-server": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "scan",
+      "title": "scan --staged --json: the report matches the server's stored version"
+    },
+    "client-runtime.scan-staged-json-report-never-shows": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "scan",
+      "title": "scan --staged --json: the report never shows the value"
+    },
+    "client-runtime.scan-path-clean-path-exits-0": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "feature": "scan",
+      "title": "scan <path>: a clean path exits 0 with no findings"
+    },
+    "client-runtime.scan-scan-read-files-one-audited": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "group": "audit-export",
+      "feature": "scan",
+      "title": "scan: each scan that read files is one audited disclosure with purpose \"scan\""
+    },
+    "client-runtime.run-disclosures-audited-without-purpose": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "group": "audit-export",
+      "feature": "run",
+      "title": "run disclosures are audited without a purpose"
+    },
+    "client-runtime.audit-export-holds-no-value": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "group": "audit-export",
+      "title": "the audit export holds no value"
+    },
+    "client-runtime.varlatchd-logs-hold-no-value": {
+      "suite": "client-runtime",
+      "kind": "conformance",
+      "title": "varlatchd logs hold no value"
+    },
+    "strict-run.valid-configuration-starts-child": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "feature": "run-strict",
+      "title": "a valid configuration starts the child"
+    },
+    "strict-run.child-receives-delivered-secret": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "feature": "run-strict",
+      "title": "the child receives the delivered Secret"
+    },
+    "strict-run.contract-default-fills-item-not-stored": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "feature": "run-strict",
+      "title": "a Contract default fills an item that is not stored"
+    },
+    "strict-run.run-context-replaces-inherited-one": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "feature": "run-strict",
+      "title": "the run context replaces an inherited one"
+    },
+    "strict-run.run-context-records-server-status-delivery": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "feature": "run-strict",
+      "title": "the run context records server status and delivery separately"
+    },
+    "strict-run.run-context-holds-names-only": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "feature": "run-strict",
+      "title": "the run context holds names only"
+    },
+    "strict-run.missing-required-item-stops-startup-exit": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "feature": "run-strict",
+      "title": "a missing required item stops startup with exit 78"
+    },
+    "strict-run.violation-named": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "feature": "run-strict",
+      "title": "the violation is named"
+    },
+    "strict-run.no-value-printed": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "feature": "run-strict",
+      "title": "no value is printed"
+    },
+    "strict-run.parent-only-value-violation-without-allowance": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "feature": "run-strict",
+      "title": "a parent-only value is a violation without an allowance"
+    },
+    "strict-run.allow-inherited-accepts-parent-value": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "feature": "run-strict",
+      "title": "--allow-inherited accepts the parent's value"
+    },
+    "strict-run.allow-inherited-name-outside-contract-usage-error": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "feature": "run-strict",
+      "title": "an --allow-inherited name outside the Contract is a usage error"
+    },
+    "strict-run.invalid-delivered-value-stops-startup": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "feature": "run-strict",
+      "title": "an invalid delivered value stops startup"
+    },
+    "strict-run.invalid-value-not-printed": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "feature": "run-strict",
+      "title": "the invalid value is not printed"
+    },
+    "strict-run.reference-left-literal-stops-startup": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "feature": "run-strict",
+      "title": "a reference left literal stops startup"
+    },
+    "strict-run.withheld-required-secret-stops-startup-default": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "group": "service-identities",
+      "feature": "run-strict",
+      "title": "a withheld required Secret stops startup; its default does not replace it"
+    },
+    "strict-run.parent-value-does-not-replace-withheld": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "group": "service-identities",
+      "feature": "run-strict",
+      "title": "a parent value does not replace a withheld one without an allowance"
+    },
+    "strict-run.allowed-inherited-value-stands-withheld-one": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "group": "service-identities",
+      "feature": "run-strict",
+      "title": "an allowed inherited value stands in for a withheld one"
+    },
+    "strict-run.run-context-records-withheld-inherited": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "group": "service-identities",
+      "feature": "run-strict",
+      "title": "the run context records it as withheld and inherited"
+    },
+    "strict-run.allowed-inherited-value-validated": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "group": "service-identities",
+      "feature": "run-strict",
+      "title": "an allowed inherited value is validated"
+    },
+    "strict-run.without-contract-read-strict-startup-does-not": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "group": "service-identities",
+      "feature": "run-strict",
+      "title": "without contract.read, strict startup does not start the child"
+    },
+    "strict-run.agent-safe-strict-starts-agent-preflight-passes": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "group": "agent-safe",
+      "feature": "run-strict-agent-safe",
+      "title": "agent-safe strict starts the Agent when the preflight passes"
+    },
+    "strict-run.agent-receives-placeholder-never-secret-parent": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "group": "agent-safe",
+      "feature": "run-strict-agent-safe",
+      "title": "the Agent receives a Placeholder, never the Secret or the parent's copy"
+    },
+    "strict-run.non-sensitive-values-defaults-arrive": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "group": "agent-safe",
+      "feature": "run-strict-agent-safe",
+      "title": "non-sensitive values and defaults still arrive"
+    },
+    "strict-run.run-context-records-secret-delivered-varlatch": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "group": "agent-safe",
+      "feature": "run-strict-agent-safe",
+      "title": "the run context records the Secret as delivered by Varlatch"
+    },
+    "strict-run.no-secret-value-appears-agent-environment": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "group": "agent-safe",
+      "feature": "run-strict-agent-safe",
+      "title": "no Secret value appears in the Agent's environment or the output"
+    },
+    "strict-run.agent-without-secret-use-issuance-does-not": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "group": "agent-safe",
+      "feature": "run-strict-agent-safe",
+      "title": "an Agent without secret.use at issuance does not start"
+    },
+    "strict-run.operator-who-cannot-validate-secrets-does": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "group": "agent-safe",
+      "feature": "run-strict-agent-safe",
+      "title": "an operator who cannot validate Secrets does not start the Agent"
+    },
+    "strict-run.agent-safe-strict-run-untargeted-secret-does": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "group": "agent-safe",
+      "feature": "run-strict-agent-safe",
+      "title": "an agent-safe strict run with an untargeted Secret does not start"
+    },
+    "strict-run.omitting-required-secret-startup-violation": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "group": "agent-safe",
+      "feature": "run-strict-agent-safe",
+      "title": "omitting a required Secret is a startup violation"
+    },
+    "strict-run.allow-inherited-may-not-name-secret-agent-safe": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "group": "agent-safe",
+      "feature": "run-strict-agent-safe",
+      "title": "--allow-inherited may not name a Secret in an agent-safe run"
+    },
+    "strict-run.refused-run-leaves-no-live-capability": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "group": "agent-safe",
+      "feature": "run-strict-agent-safe",
+      "title": "a refused run leaves no live Capability behind"
+    },
+    "strict-run.default-run-starts-delivers": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "feature": "run",
+      "title": "a default run still starts and delivers"
+    },
+    "strict-run.default-run-removes-inherited-run-context": {
+      "suite": "strict-run",
+      "kind": "conformance",
+      "feature": "run",
+      "title": "a default run removes an inherited run context"
+    },
+    "mcp.initializes-over-stdio": {
+      "suite": "mcp",
+      "kind": "conformance",
+      "feature": "mcp",
+      "title": "varlatch mcp answers initialize over stdio and offers tools"
+    },
+    "mcp.lists-read-tools-only": {
+      "suite": "mcp",
+      "kind": "conformance",
+      "feature": "mcp",
+      "title": "tools/list names the read tools, and no write or disclosure tool without --allow-writes"
+    },
+    "mcp.reads-effective-configuration": {
+      "suite": "mcp",
+      "kind": "conformance",
+      "feature": "mcp",
+      "title": "a read tool answers with the target's own data: every item of acme/api development's effective configuration"
+    },
+    "mcp.read-holds-no-secret": {
+      "suite": "mcp",
+      "kind": "conformance",
+      "feature": "mcp",
+      "title": "no message from varlatch mcp carries the Secret's value or the credential"
+    },
+    "mcp.exits-when-stdin-closes": {
+      "suite": "mcp",
+      "kind": "conformance",
+      "feature": "mcp",
+      "title": "varlatch mcp exits 0 when the host closes its input"
+    },
+    "sdk.token-sign-in": {
+      "suite": "sdk",
+      "kind": "conformance",
+      "title": "with a token the sdk is signed in: whoami names an identity and its credential"
+    },
+    "sdk.reads": {
+      "suite": "sdk",
+      "kind": "conformance",
+      "title": "the sdk reads organizations, projects and environments"
+    },
+    "sdk.value-write": {
+      "suite": "sdk",
+      "kind": "conformance",
+      "title": "a value written through the sdk is stored: its version is the one the effective configuration shows"
+    },
+    "sdk.no-value-in-metadata": {
+      "suite": "sdk",
+      "kind": "conformance",
+      "title": "the write's answer and the metadata read hold no value"
+    },
+    "sdk.refused-credential-is-api-error": {
+      "suite": "sdk",
+      "kind": "conformance",
+      "title": "a refused credential surfaces as the sdk's VarlatchApiError with status 401"
+    },
+    "security.new-organization-all-off": {
+      "suite": "security",
+      "kind": "conformance",
+      "title": "a new Organization's Security Controls are all off at version 0, never changed, each offering off, report and enforce"
+    },
+    "security.tightening-changes-without-approval": {
+      "suite": "security",
+      "kind": "conformance",
+      "title": "turning a control from off to report needs no approval: it changes at once, to version 1, recorded as the caller's change"
+    },
+    "security.stale-version-conflict": {
+      "suite": "security",
+      "kind": "conformance",
+      "title": "a change at a version the control has left answers VERSION_CONFLICT with the current version, and changes nothing"
+    },
+    "security.loosening-asks-for-approval": {
+      "suite": "security",
+      "kind": "conformance",
+      "title": "turning a control off without an approval answers STEP_UP_REQUIRED with a pending approval for exactly that change, and changes nothing"
+    },
+    "security.pending-approval-refused": {
+      "suite": "security",
+      "kind": "conformance",
+      "title": "the same change repeated with the approval before it is approved answers APPROVAL_INVALID (pending)"
+    },
+    "security.enforce-passkey-verification-self-lockout-refused": {
+      "suite": "security",
+      "kind": "conformance",
+      "title": "enforcing passkey-verification from a sign-in it would refuse is refused (PASSKEY_VERIFICATION_REQUIRED, change refused) and changes nothing"
+    },
+    "security.report-counts-accesses": {
+      "suite": "security",
+      "kind": "conformance",
+      "title": "passkey-verification at report counts each access it would have refused, in the current hour, not yet summarized, under the action and the person"
+    },
+    "security.report-window-bounded": {
+      "suite": "security",
+      "kind": "conformance",
+      "title": "a report window beyond 30 days is refused (VALIDATION_FAILED)"
+    },
+    "security.approval-keys-list-admins": {
+      "suite": "security",
+      "kind": "conformance",
+      "title": "the approval keys list the Organization's admins with their passkeys' trust, names and dates, never a credential id or key"
+    },
+    "admin-cli.org-create": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "org create makes an organization the caller administers"
+    },
+    "admin-cli.org-list-json": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "org list --json lists it"
+    },
+    "admin-cli.project-create": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "project create --org makes a project"
+    },
+    "admin-cli.project-list-json": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "project list --json lists it"
+    },
+    "admin-cli.project-rename": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "project rename renames it (project list shows the new name)"
+    },
+    "admin-cli.env-create": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "env-create makes a root environment (the environment list has it)"
+    },
+    "admin-cli.env-delete": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "env-delete deletes it (the environment list has it no more)"
+    },
+    "admin-cli.invite": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "invite prints a one-time enrollment link with its invitation token"
+    },
+    "admin-cli.member-list-json": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "member list --json lists the caller"
+    },
+    "admin-cli.member-role": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "member role to the role the caller has changes nothing (member list agrees)"
+    },
+    "admin-cli.member-exposure-json": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "member exposure --json is NDJSON, the member first"
+    },
+    "admin-cli.identity-list-json": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "identity list --json lists the machine"
+    },
+    "admin-cli.identity-rename": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "identity rename renames it"
+    },
+    "admin-cli.identity-reach-json": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "identity reach --json shows its reach"
+    },
+    "admin-cli.credential-issue-json": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "credential issue --json writes the token to a new 0600 file only, and refuses an --out that exists"
+    },
+    "admin-cli.credential-list-json": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "credential list --json lists it"
+    },
+    "admin-cli.credential-revoke": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "credential revoke revokes it"
+    },
+    "admin-cli.identity-retire": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "identity retire --confirm retires it (identity list shows it retired)"
+    },
+    "admin-cli.identity-reactivate": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "identity reactivate reactivates it (identity list shows it active)"
+    },
+    "admin-cli.tailnet-require": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "tailnet require makes a Tailnet Requirement"
+    },
+    "admin-cli.tailnet-requirements-json": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "tailnet requirements --json lists it"
+    },
+    "admin-cli.tailnet-remove": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "tailnet remove removes it"
+    },
+    "admin-cli.audit-list-json": {
+      "suite": "admin-cli",
+      "kind": "conformance",
+      "title": "audit list --json lists the organization's events"
+    },
+    "viewer-cli.invite-viewer": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "invite --role viewer prints a one-time enrollment link for a viewer"
+    },
+    "viewer-cli.member-list-text": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "member list (text) succeeds against an Organization with a viewer and shows viewer"
+    },
+    "viewer-cli.member-list-json": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "member list --json succeeds against an Organization with a viewer and reports role viewer"
+    },
+    "viewer-cli.member-exposure-text": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "member exposure (text) succeeds for a viewer and shows viewer"
+    },
+    "viewer-cli.member-exposure-json": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "member exposure --json succeeds for a viewer as NDJSON with role viewer"
+    },
+    "viewer-cli.member-role": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "member role moves between viewer and member with the Go CLI, or is refused locally by older CLIs"
+    },
+    "viewer-cli.member-exposure-removed-text": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "member exposure (text) succeeds for a removed former viewer and shows authority at removal"
+    },
+    "viewer-cli.member-exposure-removed-json": {
+      "suite": "viewer-cli",
+      "kind": "go-server",
+      "title": "member exposure --json succeeds for a removed former viewer as NDJSON with viewer role provenance"
+    },
+    "security-cli.controls": {
+      "suite": "security-cli",
+      "kind": "conformance",
+      "title": "security controls lists the organization's controls"
+    },
+    "security-cli.controls-json": {
+      "suite": "security-cli",
+      "kind": "conformance",
+      "title": "security controls --json lists them"
+    },
+    "security-cli.set": {
+      "suite": "security-cli",
+      "kind": "conformance",
+      "title": "security set turns a control up at once (security controls agrees)"
+    },
+    "security-cli.set-json": {
+      "suite": "security-cli",
+      "kind": "conformance",
+      "title": "security set --json prints the change"
+    },
+    "security-cli.set-loosen-waits": {
+      "suite": "security-cli",
+      "kind": "conformance",
+      "title": "a loosening in assisted mode stops for the approval (75), unchanged and with no credential printed"
+    },
+    "security-cli.status": {
+      "suite": "security-cli",
+      "kind": "conformance",
+      "title": "security status shows the organization's security"
+    },
+    "security-cli.status-json": {
+      "suite": "security-cli",
+      "kind": "conformance",
+      "title": "security status --json shows it"
+    },
+    "security-cli.report": {
+      "suite": "security-cli",
+      "kind": "conformance",
+      "title": "security report shows the credential review"
+    },
+    "security-cli.report-json": {
+      "suite": "security-cli",
+      "kind": "conformance",
+      "title": "security report --json shows it"
+    },
+    "audit-cli.project-delete-unconfirmed": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "project delete without --confirm refuses (64) and deletes nothing"
+    },
+    "audit-cli.project-delete": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "project delete --confirm deletes the Project"
+    },
+    "audit-cli.audit-export-ndjson": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "audit export prints the log as NDJSON"
+    },
+    "audit-cli.audit-export-deleted-unknown": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "audit export --deleted-org of an unknown id fails with the server's 404 (1)"
+    },
+    "audit-cli.org-delete-unconfirmed": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "org delete without --confirm refuses (64) and schedules nothing"
+    },
+    "audit-cli.org-delete-schedule": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "org delete --confirm schedules the deletion"
+    },
+    "audit-cli.org-deletion-json": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "org deletion --json shows it"
+    },
+    "audit-cli.org-delete-cancel": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "org delete --cancel cancels it"
+    },
+    "audit-cli.org-freeze-unconfirmed": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "org freeze without --confirm refuses (64) and freezes nothing",
+      "feature": "incident-freeze"
+    },
+    "audit-cli.org-freeze": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "org freeze --confirm freezes it",
+      "feature": "incident-freeze"
+    },
+    "audit-cli.org-unfreeze-waits": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "org unfreeze in assisted mode stops for the passkey approval (75), still frozen",
+      "feature": "incident-freeze"
+    },
+    "audit-cli.audit-export-show-json": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "audit-export show --json shows no export yet",
+      "feature": "audit-export"
+    },
+    "audit-cli.audit-export-check": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "audit-export check passes a destination, saves nothing, never shows the key",
+      "feature": "audit-export"
+    },
+    "audit-cli.audit-export-create": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "audit-export create --json makes the export, never showing the key",
+      "feature": "audit-export"
+    },
+    "audit-cli.audit-export-change": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "audit-export change --retention longer applies at once",
+      "feature": "audit-export"
+    },
+    "audit-cli.audit-export-show": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "audit-export show shows it active",
+      "feature": "audit-export"
+    },
+    "audit-cli.audit-export-remove-unconfirmed": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "audit-export remove without --confirm refuses (64), the export kept",
+      "feature": "audit-export"
+    },
+    "audit-cli.audit-export-remove-waits": {
+      "suite": "audit-cli",
+      "kind": "conformance",
+      "title": "audit-export remove in assisted mode stops for the passkey approval (75), the export kept",
+      "feature": "audit-export"
+    },
+    "deletion.project-deleted": {
+      "suite": "deletion",
+      "kind": "conformance",
+      "title": "deleting a Project answers what it ended: its live environments, its values, the versions erased, the Team links removed"
+    },
+    "deletion.project-gone": {
+      "suite": "deletion",
+      "kind": "conformance",
+      "title": "a deleted Project and its environments and values are not found, a second deletion too; it is no longer listed or linked to its Team, and its slug can be used again"
+    },
+    "deletion.project-audited": {
+      "suite": "deletion",
+      "kind": "conformance",
+      "title": "the deletion is recorded as project.deleted, under project.manage, with the Project's slug and name and the counts"
+    },
+    "deletion.project-step-up": {
+      "suite": "deletion",
+      "kind": "conformance",
+      "title": "under admin-step-up at enforce, deleting a Project answers STEP_UP_REQUIRED with an approval for project.delete that names the Project and its environment, and deletes nothing"
+    },
+    "deletion.organization-scheduled": {
+      "suite": "deletion",
+      "kind": "conformance",
+      "title": "scheduling an Organization's deletion answers the request (an approval required with two admins, due after the waiting period) and shows it; writes are refused with ORGANIZATION_DELETING and its machine identities are suspended"
+    },
+    "deletion.organization-approval-by-another-admin": {
+      "suite": "deletion",
+      "kind": "conformance",
+      "title": "the admin who scheduled an Organization's deletion cannot approve it; another admin can, and approving again answers the same approval"
+    },
+    "deletion.organization-cancelled": {
+      "suite": "deletion",
+      "kind": "conformance",
+      "title": "cancelling a scheduled deletion ends the request, restores the machine identities it suspended and writes again; a second cancel is refused"
+    },
+    "deletion.scheduling-fences-runs": {
+      "suite": "deletion",
+      "kind": "conformance",
+      "title": "a Sync Target run in flight when its Organization's deletion is scheduled reaches the platform but cannot commit: once that run has ended and the deletion is cancelled and the Target resumed (it stays paused) and pushed, the change is written again, while a push with nothing changed writes nothing"
+    },
+    "deletion.organization-deleted-when-due": {
+      "suite": "deletion",
+      "kind": "conformance",
+      "title": "once due and approved, the deletion loop deletes the Organization: it is not found, its machine credentials are refused, and its audit records organization.deleted with what it ended"
+    },
+    "deletion.tombstone-readers": {
+      "suite": "deletion",
+      "kind": "conformance",
+      "title": "a deleted Organization's audit is read and exported by the admins fixed as its readers; the Installation Admin lists the tombstone with its readers and removes one, who then reads nothing"
+    },
+    "deletion.teardown-suspended": {
+      "suite": "deletion",
+      "kind": "conformance",
+      "title": "scheduling the deletion pauses the Organization's Sync Targets (a Target that was pushed is paused) and suspends its webhooks, and organization.deletion_scheduled counts them"
+    },
+    "deletion.teardown-ended": {
+      "suite": "deletion",
+      "kind": "conformance",
+      "title": "the due run revokes the Organization's Sync Targets and their Connections, removes its webhooks and its GitHub App (its key deleted), as stored, and organization.deleted counts them"
+    },
+    "deletion.audit-export-drained": {
+      "suite": "deletion",
+      "kind": "conformance",
+      "title": "after the deletion its audit export drains: the final events, organization.deleted among them, reach the bucket, and the drain completes (audit_export.completed in the deleted Organization's audit)"
+    },
+    "deletion.audit-export-drain-deadline": {
+      "suite": "deletion",
+      "kind": "conformance",
+      "title": "an audit export that cannot deliver its final events is abandoned once its drain deadline passes: audit_export.abandoned with the deadline, never completed"
+    },
+    "doctor.exits-0": {
+      "suite": "doctor",
+      "kind": "ts-stack",
+      "feature": "doctor",
+      "title": "doctor exits 0 (no mandatory failure)",
+      "replacement": "go-doctor.exits-0"
+    },
+    "doctor.services-running": {
+      "suite": "doctor",
+      "kind": "ts-stack",
+      "feature": "doctor",
+      "title": "doctor: services.running passes",
+      "replacement": "go-doctor.services-running"
+    },
+    "doctor.secret-plane-ready": {
+      "suite": "doctor",
+      "kind": "ts-stack",
+      "feature": "doctor",
+      "title": "doctor: secret-plane.ready passes",
+      "replacement": "go-doctor.secret-plane-ready"
+    },
+    "doctor.config-public-url": {
+      "suite": "doctor",
+      "kind": "ts-stack",
+      "feature": "doctor",
+      "title": "doctor: config.public-url passes",
+      "replacement": "go-doctor.config-public-url"
+    },
+    "doctor.mirror-catch-up": {
+      "suite": "doctor",
+      "kind": "ts-stack",
+      "feature": "doctor",
+      "title": "doctor: mirror.catch-up passes",
+      "replacement": {
+        "none": "Convex is not part of the Go server (ADR-0059): no audit mirror to catch up."
+      }
+    },
+    "doctor.application-plane-functions": {
+      "suite": "doctor",
+      "kind": "ts-stack",
+      "feature": "doctor",
+      "title": "doctor: application-plane.functions passes",
+      "replacement": {
+        "none": "Convex is not part of the Go server (ADR-0059): no Application Plane functions."
+      }
+    },
+    "doctor.release-pending-upgrade": {
+      "suite": "doctor",
+      "kind": "ts-stack",
+      "feature": "doctor",
+      "title": "doctor: release.pending-upgrade passes",
+      "replacement": {
+        "none": "Not a check of `varlatchd admin doctor`, which the suite go-doctor runs: `varlatch doctor`, the CLI in front of it, adds release.pending-upgrade from the upgrade journal on its host (ADR-0059 steps 6.5 and 6.6). Its Go counterparts are Go tests, in the step 'Test' of go.yml: go/cmd/varlatch/internal/cli.TestDoctorFrontsVarlatchd (it passes with nothing pending and one release, and fails with varlatch and varlatchd of two), go/cmd/varlatch/internal/cli.TestDoctorReadsTheUpgradeJournal (an upgrade interrupted at its start or after a step, one whose undo failed, and a rollback fail it, each named with what to do; one done or undone passes; a journal that cannot be read is unknown) and go/cmd/varlatch/internal/cli.TestDoctorWithTheRealVarlatchd (it passes with the real varlatchd, built from the commit)."
+      }
+    },
+    "doctor.browser-reachability-unknown": {
+      "suite": "doctor",
+      "kind": "ts-stack",
+      "feature": "doctor",
+      "title": "doctor: browser reachability is reported unknown",
+      "replacement": "go-doctor.browser-reachability-unknown"
+    },
+    "doctor.no-audit-events": {
+      "suite": "doctor",
+      "kind": "ts-stack",
+      "feature": "doctor",
+      "title": "doctor wrote no audit events",
+      "replacement": "go-doctor.no-audit-events"
+    },
+    "go-doctor.exits-0": {
+      "suite": "go-doctor",
+      "kind": "go-server",
+      "title": "doctor exits 0 (no mandatory failure)"
+    },
+    "go-doctor.services-running": {
+      "suite": "go-doctor",
+      "kind": "go-server",
+      "title": "doctor: varlatchd answered on its control socket"
+    },
+    "go-doctor.secret-plane-ready": {
+      "suite": "go-doctor",
+      "kind": "go-server",
+      "title": "doctor: secret-plane.ready passes"
+    },
+    "go-doctor.config-public-url": {
+      "suite": "go-doctor",
+      "kind": "go-server",
+      "title": "doctor: config.public-url passes"
+    },
+    "go-doctor.browser-reachability-unknown": {
+      "suite": "go-doctor",
+      "kind": "go-server",
+      "title": "doctor: browser reachability is reported unknown"
+    },
+    "go-doctor.no-audit-events": {
+      "suite": "go-doctor",
+      "kind": "go-server",
+      "title": "doctor wrote no audit events"
+    },
+    "convex-down.dashboard-serves": {
+      "suite": "convex-down",
+      "kind": "ts-stack",
+      "title": "the dashboard serves while Convex is down",
+      "replacement": {
+        "none": "Convex is not part of the Go server (ADR-0059): the dashboard and /v1 have no Convex backend to lose."
+      }
+    },
+    "convex-down.api-serves": {
+      "suite": "convex-down",
+      "kind": "ts-stack",
+      "title": "/v1 serves while Convex is down",
+      "replacement": {
+        "none": "Convex is not part of the Go server (ADR-0059): the dashboard and /v1 have no Convex backend to lose."
+      }
+    },
+    "convex-down.convex-gateway-error": {
+      "suite": "convex-down",
+      "kind": "ts-stack",
+      "title": "/convex answers a gateway error while the backend is down",
+      "replacement": {
+        "none": "Convex is not part of the Go server (ADR-0059): the dashboard and /v1 have no Convex backend to lose."
+      }
+    },
+    "convex-down.convex-fails-fast": {
+      "suite": "convex-down",
+      "kind": "ts-stack",
+      "title": "/convex fails fast while the backend is down",
+      "replacement": {
+        "none": "Convex is not part of the Go server (ADR-0059): the dashboard and /v1 have no Convex backend to lose."
+      }
+    },
+    "convex-down.web-restarts-without-convex": {
+      "suite": "convex-down",
+      "kind": "ts-stack",
+      "title": "the dashboard restarts while Convex is down",
+      "replacement": {
+        "none": "Convex is not part of the Go server (ADR-0059): the dashboard and /v1 have no Convex backend to lose."
+      }
+    },
+    "convex-down.convex-recovers": {
+      "suite": "convex-down",
+      "kind": "ts-stack",
+      "title": "/convex recovers when the backend returns",
+      "replacement": {
+        "none": "Convex is not part of the Go server (ADR-0059): the dashboard and /v1 have no Convex backend to lose."
+      }
+    },
+    "cli-download-off.install-sh-404": {
+      "suite": "cli-download-off",
+      "kind": "conformance",
+      "title": "/install.sh answers 404 while serving is off (not the dashboard)"
+    },
+    "cli-download-off.install-ps1-404": {
+      "suite": "cli-download-off",
+      "kind": "conformance",
+      "title": "/install.ps1 answers 404 while serving is off (not the dashboard)"
+    },
+    "cli-download-off.cli-bundle-404": {
+      "suite": "cli-download-off",
+      "kind": "conformance",
+      "title": "/cli/varlatch.cjs answers 404 while serving is off (not the dashboard)"
+    },
+    "cli-download-off.meta-omits-cli-download": {
+      "suite": "cli-download-off",
+      "kind": "conformance",
+      "title": "/v1/meta does not list cli.download while serving is off"
+    },
+    "cli-download-on.meta-lists-cli-download": {
+      "suite": "cli-download-on",
+      "kind": "conformance",
+      "title": "/v1/meta lists cli.download with serving on"
+    },
+    "cli-download-on.install-sh-names-origin": {
+      "suite": "cli-download-on",
+      "kind": "conformance",
+      "title": "install.sh names the server's origin"
+    },
+    "cli-download-on.install-ps1-names-origin": {
+      "suite": "cli-download-on",
+      "kind": "conformance",
+      "title": "install.ps1 names the server's origin"
+    },
+    "cli-download-on.install-sh-installs": {
+      "suite": "cli-download-on",
+      "kind": "conformance",
+      "title": "install.sh through the server installs the CLI"
+    },
+    "cli-download-on.installed-version-matches-server": {
+      "suite": "cli-download-on",
+      "kind": "conformance",
+      "title": "the installed CLI reports the server's own version"
+    },
+    "cli-download-on.install-names-next-step": {
+      "suite": "cli-download-on",
+      "kind": "conformance",
+      "title": "install.sh names the next step"
+    },
+    "request-budget.no-unexpected-429": {
+      "suite": "request-budget",
+      "kind": "conformance",
+      "title": "the server answered no 429 other than the proxy probe's pending cap"
+    },
+    "webhooks.secret-shown-once": {
+      "suite": "webhooks",
+      "kind": "conformance",
+      "title": "registering a webhook answers its signing secret once; listing never shows it"
+    },
+    "webhooks.delivery-signed": {
+      "suite": "webhooks",
+      "kind": "conformance",
+      "title": "a delivery is a signed JSON POST of the Organization's events after the registration, the Project's creation among them"
+    },
+    "webhooks.event-type-filter": {
+      "suite": "webhooks",
+      "kind": "conformance",
+      "title": "a webhook with an event-type filter receives only those events"
+    },
+    "webhooks.retry-after-failure": {
+      "suite": "webhooks",
+      "kind": "conformance",
+      "title": "a batch the endpoint failed is sent again from the same event on the next pass; the webhook then shows the success"
+    },
+    "webhooks.update-keeps-secret": {
+      "suite": "webhooks",
+      "kind": "conformance",
+      "title": "a webhook moved to another URL in place delivers there, signed with its first secret, and nothing after the move goes to the old URL"
+    },
+    "webhooks.revoked-receives-nothing": {
+      "suite": "webhooks",
+      "kind": "conformance",
+      "title": "a revoked webhook receives nothing after its revocation"
+    },
+    "webhooks.url-redacted-in-audit": {
+      "suite": "webhooks",
+      "kind": "conformance",
+      "title": "webhook audit events show the URL with its path and query redacted, never a token in it"
+    },
+    "webhooks.private-destination-refused": {
+      "suite": "webhooks",
+      "kind": "conformance",
+      "title": "registering a webhook to a private address is refused with the outbound policy's reason, never the address"
+    },
+    "webhooks.refusal-recorded": {
+      "suite": "webhooks",
+      "kind": "conformance",
+      "title": "the refused registration is recorded as outbound.refused: purpose, phase, host, port and reason, no path or query"
+    },
+    "webhooks.suspended-while-deleting": {
+      "suite": "webhooks",
+      "kind": "conformance",
+      "group": "deletion",
+      "title": "nothing is delivered while the Organization's deletion is scheduled; once it is cancelled, what waited is delivered, without the deletion's own events"
+    },
+    "audit-export.check-probes": {
+      "suite": "audit-export",
+      "kind": "conformance",
+      "title": "checking a destination writes conditionally, reads the object and its retention back, and saves nothing"
+    },
+    "audit-export.create": {
+      "suite": "audit-export",
+      "kind": "conformance",
+      "title": "creating the export probes it and answers it active from the beginning of the log, Object Lock verified, never the key"
+    },
+    "audit-export.probe-objects-stay": {
+      "suite": "audit-export",
+      "kind": "conformance",
+      "title": "the probe's test objects stay in the bucket under the Organization's probe prefix"
+    },
+    "audit-export.stream": {
+      "suite": "audit-export",
+      "kind": "conformance",
+      "title": "the worker writes the stream on its own: its manifest, the hour's heartbeat, then the log from its beginning as gzipped NDJSON, each event with its position, under the export's retention"
+    },
+    "audit-export.host-discard-refused": {
+      "suite": "audit-export",
+      "kind": "conformance",
+      "title": "admin audit-export discard-plan refuses a pending plan that can still be uploaded, or finds none, and the stream goes on"
+    },
+    "audit-export.one-per-organization": {
+      "suite": "audit-export",
+      "kind": "conformance",
+      "title": "a second export is refused while one is live"
+    },
+    "audit-export.tighten-without-approval": {
+      "suite": "audit-export",
+      "kind": "conformance",
+      "title": "a longer or stronger retention changes at once, without an approval"
+    },
+    "audit-export.loosening-needs-approval": {
+      "suite": "audit-export",
+      "kind": "conformance",
+      "title": "removing the retention, another destination, a new key and removal each ask for the requester's approval, and change nothing meanwhile"
+    },
+    "audit-export.private-endpoint-refused": {
+      "suite": "audit-export",
+      "kind": "conformance",
+      "title": "an endpoint at a private address is refused with the outbound policy's reason, before the key goes anywhere"
+    },
+    "oidc.exchange": {
+      "suite": "oidc",
+      "kind": "conformance",
+      "title": "a token the bound issuer signed is exchanged for a short-lived oidc credential of the bound identity, which authenticates; the issuer's discovery document and keys are fetched once"
+    },
+    "oidc.lifetimes": {
+      "suite": "oidc",
+      "kind": "conformance",
+      "title": "the credential lives as long as asked, up to an hour, ten minutes by default; a longer lifetime is refused"
+    },
+    "oidc.claim-matching": {
+      "suite": "oidc",
+      "kind": "conformance",
+      "title": "a subject ending in * matches by prefix, any other exactly; every claim the binding names must be equal"
+    },
+    "oidc.audiences": {
+      "suite": "oidc",
+      "kind": "conformance",
+      "title": "the binding's audience may be the token's aud or one of its members; another audience is refused"
+    },
+    "oidc.failures-alike": {
+      "suite": "oidc",
+      "kind": "conformance",
+      "title": "an expired token, a bad signature, an unknown issuer and a malformed token all answer the same 401 INVALID_CREDENTIAL, telling nothing apart"
+    },
+    "oidc.key-rotation": {
+      "suite": "oidc",
+      "kind": "conformance",
+      "title": "after the issuer rotates its keys, a token by the new key is accepted after one refresh of its keys, and the old key's tokens are refused"
+    },
+    "oidc.revocation": {
+      "suite": "oidc",
+      "kind": "conformance",
+      "title": "a revoked binding is no longer listed and its tokens are no longer exchanged"
+    },
+    "oidc.refused-issuer": {
+      "suite": "oidc",
+      "kind": "conformance",
+      "title": "an issuer at a private address the host has not allowed is refused with the outbound policy's reason"
+    },
+    "sync.push-converges": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "every Target's destination holds what its mapping selects, and each Target reports its run succeeded"
+    },
+    "sync.redeploy-paid": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "a Target that redeploys on change has its application redeployed: it runs what it stores"
+    },
+    "sync.credential-expiry": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "the expiry a platform reports for a stored credential is recorded on its Connection"
+    },
+    "sync.partial-failure": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "a name the platform refuses degrades its Target and counts a failure; its other names stay, and other Targets are unaffected"
+    },
+    "sync.push-scheduled": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "pushSyncTarget answers 202 and the Target runs again at the next pass, its backoff cleared"
+    },
+    "sync.deletion": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "a value removed from the environment is deleted from the destinations of Targets that remove orphans"
+    },
+    "sync.pause-fence": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "a paused Target answers paused once no run of it can send, sends nothing while paused, and converges once resumed"
+    },
+    "sync.drift-put-back": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "a repair pass finds a value changed on the platform, records sync.drift_detected (names, never values) and the Target's last drift, puts the value back and redeploys the application"
+    },
+    "sync.repair-cycle-closes": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "after its repair pass a converged Target is not due again: the next passes send its destination nothing"
+    },
+    "sync.github-app-registered": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "a registration started for a GitHub account names GitHub's form and a single-use state; completing it with GitHub's code stores the App GitHub handed over, never showing its key, and the state cannot complete again"
+    },
+    "sync.github-app-installations": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "the App's installations are listed as GitHub answers them to the App, each with its account"
+    },
+    "sync.github-app-connection-pushes": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "a Connection on an installation of the App takes the installation's account as its base identity, and its Target is pushed with installation tokens minted narrowed to the Target's repository"
+    },
+    "sync.github-app-key-rotation": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "rotating the App's key verifies the new key as the App first (a key GitHub does not know is refused, nothing changes), takes it at the App's version, refuses a stale version, and pushes with it"
+    },
+    "sync.github-app-removed": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "removing the App revokes every Connection on it and disables their Targets; the Organization has no App afterwards"
+    },
+    "sync.github-app-owner-mismatch": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "an App GitHub created on another account than the one named is refused with where to delete it, and nothing is kept"
+    },
+    "sync.github-app-import": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "an App is imported by its id and private key, verified as the App first: a key that does not sign for it is refused; the slug, client id and owner come from GitHub"
+    },
+    "sync.github-app-pending-discard": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "under admin-step-up at enforce, completing a registration keeps GitHub's App pending and asks for an approval to attach it; the person who started it discards it, with where to delete the App; discarding again changes nothing, and attaching it then is refused before any approval"
+    },
+    "sync.github-app-sweep": {
+      "suite": "sync",
+      "kind": "conformance",
+      "title": "a pending conversion not attached within its hour is ended by the registration sweep (recorded with reason expired, its key deleted); discarding it afterwards changes nothing"
+    }
+  },
+  "goServerChecks": {
+    "realtime-events.no-signal-crosses-organizations": "It reads the Go server's own event stream (GET /auth/events). The TypeScript server's live updates are Convex subscriptions, scoped by the claims of a Convex token, which this suite cannot open as a stream.",
+    "realtime-events.revocation-and-removal-close-streams": "The TypeScript server cannot pass it: a Convex subscription stays open until its 10-minute Convex token expires or is minted again, whatever was signed out, revoked or removed.",
+    "realtime-events.slow-client-cut-off-alone": "It needs the Go server's bounded per-stream buffer. On the TypeScript server, Convex serves the subscriptions and its own buffering is not varlatchd's to bound.",
+    "go-doctor.exits-0": "It runs the Go installation's own host command (varlatchd admin doctor) on its host; the TypeScript installation's doctor is the TypeScript CLI's over Compose (the ts-stack doctor checks it replaces).",
+    "go-doctor.services-running": "It runs the Go installation's own host command (varlatchd admin doctor) on its host; the TypeScript installation's doctor is the TypeScript CLI's over Compose (the ts-stack doctor checks it replaces).",
+    "go-doctor.secret-plane-ready": "It runs the Go installation's own host command (varlatchd admin doctor) on its host; the TypeScript installation's doctor is the TypeScript CLI's over Compose (the ts-stack doctor checks it replaces).",
+    "go-doctor.config-public-url": "It runs the Go installation's own host command (varlatchd admin doctor) on its host; the TypeScript installation's doctor is the TypeScript CLI's over Compose (the ts-stack doctor checks it replaces).",
+    "go-doctor.browser-reachability-unknown": "It runs the Go installation's own host command (varlatchd admin doctor) on its host; the TypeScript installation's doctor is the TypeScript CLI's over Compose (the ts-stack doctor checks it replaces).",
+    "go-doctor.no-audit-events": "It runs the Go installation's own host command (varlatchd admin doctor) on its host; the TypeScript installation's doctor is the TypeScript CLI's over Compose (the ts-stack doctor checks it replaces).",
+    "viewer-cli.invite-viewer": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
+    "viewer-cli.member-list-text": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
+    "viewer-cli.member-list-json": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
+    "viewer-cli.member-exposure-text": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
+    "viewer-cli.member-exposure-json": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
+    "viewer-cli.member-role": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
+    "viewer-cli.member-exposure-removed-text": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships.",
+    "viewer-cli.member-exposure-removed-json": "The TypeScript server has no viewer Organization role; only the Go server accepts viewer invitations and memberships."
+  },
+  "externalSuites": {
+    "setup": {
+      "title": "varlatch setup end to end: one command from an empty directory, resumable",
+      "script": "scripts/test-setup.mjs",
+      "kind": "ts-stack",
+      "replacement": {
+        "none": "Its Go counterparts are Go tests and steps of the Go workflow (.github/workflows/go.yml), not runner checks. In the step 'Test', on a stand-in host: go/cmd/varlatch/internal/setup.TestNonInteractiveSetup, go/cmd/varlatch/internal/setup.TestRerunChangesNothing, go/cmd/varlatch/internal/setup.TestInterruptedAtEachStep and go/cmd/varlatch/internal/setup.TestFailureThenResume (one command from nothing, a rerun changes nothing, resumable after an interruption at each step), and the refusal and pending cases of the old suite: go/cmd/varlatch/internal/setup.TestADatabaseIsARestore (a data directory holding a database it did not make is refused), go/cmd/varlatch/internal/setup.TestAnswersAreFinal (an answer given differently is refused), go/cmd/varlatch/internal/setup.TestFirstAdministrator (the enrollment link written to its file, setup pending until the passkey, a rerun issuing a new link) and go/cmd/varlatch/internal/setup.TestCustodyAttestation (the attestation needs --attest without a terminal). In the step \"varlatch setup from an empty host, on this runner's systemd\": go/install/test-setup.sh, which on a GitHub-hosted runner runs the built varlatch setup as root against the real systemd of the runner, from an empty host, for the localhost, own proxy and public (against Pebble) ingress modes; checks each installation (the unit ready, the keys and their copies, the custody attested, the first backup verified, no key in any output); reruns it; restores the archive of the localhost installation with setup --restore; and stops it after each step and resumes it (ADR-0059 step 6.4a, varlatch/varlatch#341). The tailnet ingress is not among those modes: ingress-tailnet stays open."
+      }
+    },
+    "adopt": {
+      "title": "varlatch adopt: a hand-configured Compose installation taken over by setup",
+      "script": "scripts/test-adopt.mjs",
+      "kind": "ts-stack",
+      "replacement": {
+        "none": "The Go CLI has no adopt, and needs none: it never manages a Compose installation, so there is nothing to make a hand-configured one into (decision 9 of internal docs/design/go-cli.md, which dropped adopt; step 6's plan, internal docs/design/go-step6.md, keeps it dropped). The TypeScript suite still runs on the TypeScript stack (ci.yml). What takes such an installation over is `varlatch migrate`; whether it does that on a production-shaped one is the entry prod-shape's, below."
+      }
+    },
+    "backup-compose": {
+      "title": "both Compose deployment variants enforce the same recovery gate",
+      "script": "scripts/test-backup-compose.mjs",
+      "kind": "ts-stack",
+      "replacement": {
+        "none": "Its Go counterpart is go/image/check-image.mjs, not a runner check: the Go workflow (.github/workflows/go.yml) runs it in the job go-image, in the step 'The image as an operator runs it', against the single-container image built from the commit (go/image/Dockerfile): the user, entrypoint, volume and license label of the image; a key in the environment refused by varlatchd and by the CLI in the image (exit 78, the variable named, never its value); an installation on a new volume, owned by the image user alone and run as that user; no key in docker inspect or /proc/1/environ; the recovery gate (a maintenance lease) held in the volume across containers until it ends; and a backup restored into a new volume through the image alone, served and its canary opened. The job go-container runs the conformance suites against the image nightly (target go-container)."
+      }
+    },
+    "backup-e2e": {
+      "title": "backup and interrupted-restore recovery on a real stack",
+      "script": "scripts/test-backup-e2e.mjs",
+      "kind": "ts-stack",
+      "replacement": {
+        "none": "Its Go counterparts are Go tests and steps of the Go workflow (.github/workflows/go.yml), not runner checks: go/server/daemon.TestBackupRestoreEndToEnd (a backup while varlatchd stays ready and every disclosure is answered, a restore onto a fresh host from the archive and the two keys, the secret disclosed there, installation.restored naming the archive, a failed restore isolated across restarts and completed by a rerun), go/server/daemon.TestBackupAndMaintenanceCommands (a lease isolates the running server, ends by itself, and its id is refused afterwards), go/server/maintenance.TestLease, go/server/backups.TestFailedRestoreStaysIsolatedAndResumes and go/server/backups.TestRun, all in the step 'Test'; and the steps 'Restore a Go archive in a fresh container' and 'Run the conformance suites against the restored varlatchd'."
+      }
+    },
+    "backup-s3": {
+      "title": "backup transfers to an S3 server, single and multipart",
+      "script": "scripts/test-backup-s3.mjs",
+      "kind": "ts-stack",
+      "replacement": {
+        "none": "Its Go counterpart is a step of the Go workflow (.github/workflows/go.yml), not a runner check: 'G13, the S3 client and the bucket test against a local S3 with Object Lock' runs go/lib/backup.TestS3UploadDownload (one request and multipart at 17 MiB, byte for byte, with and without Object Lock, a missing object), go/lib/backup.TestS3MultipartAbortAndRetry and go/lib/backup.TestBucketTest against the pinned MinIO image, with VARLATCH_REQUIRE_S3=1 so that none of them can skip."
+      }
+    },
+    "backup-upgrade": {
+      "title": "a published release upgraded (the upgrade gate, a stale supervisor), and its pre-upgrade archive recovered",
+      "script": "scripts/test-backup-upgrade.mjs",
+      "kind": "ts-stack",
+      "replacement": {
+        "none": "An upgrade, its undo and an archive as the way back have Go counterparts: in the step 'Test' of go.yml, go/cmd/varlatch/internal/upgrade.TestAFailedHealthCheckIsUndone, go/cmd/varlatch/internal/upgrade.TestAKilledUpgradeIsFinishedOrUndone, go/cmd/varlatch/internal/upgrade.TestARollbackFromTheSnapshotListsWhatIsLost and go/cmd/varlatch/internal/upgrade.TestAFullDiskIsUndone, and the G6 steps of go.yml (the released schema and binary); go/install/test-upgrade.sh on systemd (upgrade-systemd.yml, run 45505154993 at 526fac1b and run 45542620862 at 05eeb638). Recovery from an archive taken before the migration, on a fresh host: the step 8 rehearsal B6, item 14, which restored the production archive with the release CLI before migrating it, then converted and restored it into a fresh Go data directory (2026-11-25, v0.50.0-rc.4 at 526fac1b, internal docs/evidence/step8-rehearsals/2026-11-25-b6/)."
+      }
+    },
+    "backup-v0100-restore": {
+      "title": "a published 0.10.0 archive restored across the mapping removal (migration 21)",
+      "script": "scripts/test-backup-v0100-restore.mjs",
+      "kind": "ts-stack",
+      "replacement": {
+        "none": "The converter (varlatch migrate --from-archive, varlatch/varlatch#362): the nightly job converter of go.yml converts archives of formats 1 and 2, one of a published 0.7.0 installation among them, and restores the converted archives (go/cmd/varlatch/internal/migrate.TestConvertArchives, run 45505151102 at 526fac1b), and the step 8 rehearsal B6 converted the production archive (all rows, all checks true) and restored the converted format 3 archive into a fresh data directory with canary and row counts verified (2026-11-25, v0.50.0-rc.4 at 526fac1b, internal docs/evidence/step8-rehearsals/2026-11-25-b6/). Not in either: the environment-name mapping of a 0.10.0 archive, which the migration of schema 21 removes: the TypeScript suite covers it (ci.yml), and no Go archive has it."
+      }
+    },
+    "prod-shape": {
+      "title": "a production-shaped installation upgraded, adopted and recovered",
+      "script": "scripts/test-prod-shape.mjs",
+      "kind": "ts-stack",
+      "replacement": {
+        "none": "The step 8 rehearsals: B3 (production topology, 2026-11-24, 108 of 108 checks at b3adad45 and 107 of 108 at 7a4e45d9, where one check of the harness ran 0.7 s before Coolify wrote its file; internal docs/evidence/step8-rehearsals/2026-11-24-b3-combined/) and B6 (a restored copy of production migrated, rolled back after a day of changes, migrated again and finished; 2026-11-25, v0.50.0-rc.4 at 526fac1b, internal docs/evidence/step8-rehearsals/2026-11-25-b6/, 55 of 56 checks, where the one harness failure was forward parity arithmetic comparing copied rows against exported rows without adding the browser sessions the migration ended under browser-sessions-end, while migrate checks all passed)."
+      }
+    },
+    "sidecar-restart": {
+      "title": "the Tailscale sidecar restarts without stranding varlatchd",
+      "script": "scripts/test-sidecar-restart.mjs",
+      "kind": "ts-stack",
+      "replacement": {
+        "none": "The Go installation has no Tailscale sidecar: varlatchd is its own tailnet node, in process (tsnet, ADR-0059 Decision 5), so no sidecar can restart and strand it. What the suite guarded, the tailnet listener serving again after its node restarts, is go/server/daemon.TestTailnetListener in the step 'Test' of go.yml (restarted without its auth key, the node rejoins and the listener serves)."
+      }
+    },
+    "ingress-public": {
+      "title": "public ingress through setup, with Caddy and a real ACME exchange",
+      "script": "scripts/test-ingress-public.mjs",
+      "kind": "ts-stack",
+      "replacement": {
+        "none": "Its Go counterparts are Go tests and steps of the Go workflow (.github/workflows/go.yml), not runner checks. In the step 'Public HTTPS against Pebble', varlatchd itself against Pebble: go/server/daemon.TestPublicHTTPSAgainstPebble (over HTTP-01: /readyz over HTTPS, HTTP/2, with the certificate chain verified against the Pebble root; the plain listener only a 308 redirect to the public URL, a forged Host included; another SNI name refused; the ACME store 0700) and go/server/daemon.TestPublicHTTPSTLSALPNAgainstPebble (over TLS-ALPN-01 alone: no plain listener open); and, in the same step, the certificate manager on its own, behind a stand-in handler: go/server/publictls.TestPebbleIssuanceAndRenewal and go/server/publictls.TestPebbleFailureAndBackoff (issuance, renewal before expiry, a failed challenge retried with backoff). The Go installation has no Caddy. In the step \"varlatch setup from an empty host, on this runner's systemd\": go/install/test-setup.sh runs varlatch setup with the public ingress against Pebble from an empty host and checks that HTTPS answers /readyz with 200 (curl -k: it checks no chain; the daemon tests above do) (ADR-0059 steps 6.3 and 6.4a)."
+      }
+    },
+    "ingress-tailnet": {
+      "title": "tailnet ingress through setup on a real tailnet (manual)",
+      "script": "scripts/test-ingress-tailnet.mjs",
+      "kind": "ts-stack",
+      "replacement": {
+        "none": "Run by hand on a real tailnet, as the suite is: `varlatch setup --ingress tailnet` on 2026-11-25 at 526fac1b (the real-Tailscale step of the G1 walkthrough, its Section 5.1; record: internal docs/evidence/2026-11-25-tailscale-run/). It joined under the name and tag it was given, asked for and copied the auth key, showed the enrollment link on its configured public URL, took a phone passkey there, and ended with `varlatch doctor`; the tailnet listener and the plain one answered as they must (`./g1 tailnet check`: 16 of 16 PASS). The questions and settings are Go tests too, in the step 'Test' of go.yml: go/cmd/varlatch/internal/setup.TestTailnetSetup."
+      }
+    },
+    "tailnet-endpoint": {
+      "title": "the tailnet browser endpoint through setup on a real tailnet (manual)",
+      "script": "scripts/test-tailnet-endpoint.mjs",
+      "kind": "ts-stack",
+      "replacement": {
+        "none": "Run by hand on a real tailnet, as the suite is: the endpoint that setup turned on (tailnet_https_port) in the same run as ingress-tailnet (2026-11-25, 526fac1b; record: internal docs/evidence/2026-11-25-tailscale-run/): its certificate verified; case 1, the values read, revealed and exported over the tailnet by the approved device, refused with Tailscale off; case 8, the node on the Tailnet page; case 9, Add this device; the refusal of case 4 on the plain listener; no line of the content policy in the console of the browser. The rest are tests of their own: case 2 (the Requirement names another device), go/server/tailnet.TestTheBrowserEndpointRefusesADeviceThatDoesNotMeetTheRequirement and, in the dashboard, tailnetConnection.test.tsx and tailnetRouting.test.tsx (apps/web/test); case 4 (the other listeners), go/server/tailnet.TestTypeScriptFixture and go/server/httpserver.TestPrivateNetworkPreflight; case 5 (forged headers, another Host, a PROXY preamble), go/server/daemon.TestForgedIdentityOnTheTailnetListeners and go/server/daemon.TestBrowserEndpoint; case 7 (the node cannot say), go/server/tailnet.TestResolve and the test of case 2; cases 9, 10 and 11 (the requirement editor), requirementThisDevice.test.tsx; the peer beside the server, go/server/daemon.TestForgedIdentityOnTheTailnetListeners (no tailnet port listens on the host) and go/server/daemon.TestTailnetListener; the policy, go/server/httpserver.TestDashboardCSPNamesTheBrowserEndpoint."
+      }
+    },
+    "move": {
+      "title": "moving an installation to another public URL, end to end",
+      "script": "scripts/test-move.mjs",
+      "kind": "ts-stack",
+      "replacement": {
+        "none": "Its Go counterparts are Go tests and steps of the Go workflow (.github/workflows/go.yml), not runner checks: go/server/daemon.TestPublicHTTPSMoveAgainstPebble in the step 'Public HTTPS against Pebble' (varlatch move, built from the commit, takes an installation on the public ingress from one name to another: an archive first, the certificate for the new name from Pebble, the passkey of the old address removed once and the old name no longer served, one re-enrollment link per person, never in the journal of the move or a log, the Installation Admin re-enrolled over HTTPS at the new origin on the same identity, and a rerun closing the move); and in the step 'Test': go/server/daemon.TestMoveKeepsTheTailnetNode (the settings, pin and state of the tailnet node unchanged by a move, and a move to the tailnet ingress refused), go/server/daemon.TestMoveCommands (admin public-url-changed and admin reenroll through the socket, else offline: passkeys and browser sessions removed once, one live link per person, no link in an audit event or a log), go/server/httpserver.TestMoveReenrollsAtTheNewRelyingParty (the relying party is the new host: an old passkey refused there, a re-enrollment link used once from the new origin only), go/cmd/varlatch/internal/cli.TestMoveRefusals, go/cmd/varlatch/internal/cli.TestMovedConfig and go/cmd/varlatch/internal/cli.TestAdminReenroll."
+      }
+    },
+    "installers": {
+      "title": "the install scripts an installation serves, checked where they run",
+      "script": "scripts/test-installers.mjs",
+      "kind": "ts-stack",
+      "replacement": {
+        "none": "Its Go counterparts are Go tests and steps of the Go workflows (.github/workflows/go.yml, and published-release.yml), not runner checks. In the step 'Test': go/install.TestEveryPrefixRunsNothingOrEverything, go/install.TestInstallCLIRerun, go/install.TestInstallRefuses, go/install.TestInstallRefusesOtherPlatforms and go/install.TestInstallFromAnInstallation (install.sh: every prefix under sh, dash and bash runs nothing or everything, a rerun changes nothing, the refusals, another platform refused, the script an installation serves). In the step 'install.ps1 under PowerShell 5.1 and 7' (the windows job, on windows-latest): go/install.TestPS1EveryPrefix and go/install.TestPS1EndToEnd (install.ps1 under both PowerShells; they skip off Windows). In the step 'install.sh, the G9a runner, the restore drill, G6, the setup and the upgrade test pass shellcheck': install.sh under shellcheck. The published release, as people install it, on Linux, macOS and Windows: go/install.TestPublishedInstallSh, go/install.TestPublishedInstallPS1 and go/install.TestPublishedIdentity, run by the workflow published-release.yml (their VARLATCH_TEST_PUBLISHED unset, they skip in go.yml), after the Release workflow publishes a release of the Go line (prereleases and final releases) or by hand with a tag; its run 44931411499 on v0.50.0-rc.1 passed (ADR-0059 G8, step 6.1)."
+      }
+    },
+    "coolify-live": {
+      "title": "the Coolify adapter's service support against a real Coolify (manual)",
+      "script": "scripts/test-coolify-live.mjs",
+      "kind": "ts-stack",
+      "replacement": {
+        "none": "replaced by the manual Go live check go/lib/sync.TestCoolifyLiveServices (build tag coolifylive, varlatch#239), run on the lab Coolify 4.7.5 on 2026-11-17: 84 of 85, the one failure a recorded 4.7.5 difference (internal docs/evidence/adr-0059-step4-coolify-live)"
+      }
+    },
+    "coolify-live-expands": {
+      "title": "names Coolify resolves, checked against a real Coolify (manual)",
+      "script": "scripts/test-coolify-live-expands.mjs",
+      "kind": "ts-stack",
+      "replacement": {
+        "none": "replaced by the manual Go live check go/lib/sync.TestCoolifyLiveExpands (build tag coolifylive, varlatch#239), run on the lab Coolify 4.7.5 on 2026-11-17: 56 of 56 (internal docs/evidence/adr-0059-step4-coolify-live)"
+      }
+    }
+  }
+}

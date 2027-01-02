@@ -11,8 +11,10 @@ import { PanelSection } from "../../components/Drawer";
 import { CopyButton } from "../../components/CodeBlock";
 import { PlatformLogo } from "../../components/brand-logos";
 import { Avatar, Badge, Button, Skeleton, cn } from "../../components/ui";
+import { useOrganizationPermission } from "../access/shared";
 import { useCapability } from "../projects/hooks";
 import {
+  codeLabel,
   draftKind,
   requirednessLabel,
   type CellState,
@@ -21,8 +23,13 @@ import {
   type ServerItem,
 } from "../values/model";
 import type { Disclosed } from "../values/useDisclosure";
-import { DraftMarker, SecretMask } from "../values/bits";
+import type { ContractStatus } from "../values/queries";
+import { CodeValue, ConnectionValue, DraftMarker, SecretMask } from "../values/bits";
+import { OAuthPanel } from "../oauth/OAuthPanel";
+import { connectionLabel } from "../oauth/model";
+import { EntryLinksPanel } from "../entry/EntryLinksPanel";
 import { itemLedgerEntry, syncTargetItemStatus, targetLabel, targetPlatform } from "../sync/syncStatus";
+import { itemEventLabel, unnamedActor } from "./itemHistory";
 
 export type PanelActions = {
   reveal: () => void;
@@ -32,6 +39,8 @@ export type PanelActions = {
   remove: () => void;
   rotate: () => void;
   finishRotation: () => void;
+  /** The item changed on the server, not through a draft. */
+  changed: () => void;
 };
 
 /**
@@ -46,6 +55,7 @@ export function ItemPanelBody({
   name,
   server,
   contract,
+  contractStatus = "ready",
   sensitive,
   state,
   draft,
@@ -56,6 +66,8 @@ export function ItemPanelBody({
   targets,
   connections,
   busy,
+  canWrite = true,
+  canReveal = true,
   actions,
 }: {
   org: string;
@@ -64,6 +76,7 @@ export function ItemPanelBody({
   name: string;
   server: ServerItem | undefined;
   contract: ContractItemMeta | undefined;
+  contractStatus?: ContractStatus;
   sensitive: boolean;
   state: CellState;
   draft: Draft | undefined;
@@ -73,9 +86,14 @@ export function ItemPanelBody({
   tailnetOnly?: boolean;
   /** Known only when the rotation was started from this page. */
   rotationDeadline: string | undefined;
-  targets: SyncTarget[];
+  /** The integrations that push this item; null when they could not be checked. */
+  targets: SyncTarget[] | null;
   connections: PlatformConnection[] | undefined;
   busy: { reveal?: boolean; finish?: boolean };
+  /** Whether the caller holds config.value.write in this environment. */
+  canWrite?: boolean;
+  /** Whether the caller holds secret.reveal in this environment. */
+  canReveal?: boolean;
   actions: PanelActions;
 }) {
   const now = useNow(30_000);
@@ -83,22 +101,40 @@ export function ItemPanelBody({
   const disclosed = tailnetOnly ? undefined : revealed;
   const kind = draftKind(draft, server);
   const own = server?.source === "self";
+  const entryLinks = useCapability("values.entry-links");
+  const contractKnown = contractStatus === "ready" || contractStatus === "none";
   return (
     <>
       {contract?.description ? (
         <p className="-mt-2 text-[13px] text-muted">{contract.description}</p>
+      ) : contractStatus === "denied" ? (
+        <p className="-mt-2 text-[13px] text-muted" data-testid="panel-contract-unreadable">
+          Your access does not include reading the contract.
+        </p>
+      ) : contractStatus === "error" ? (
+        <p className="-mt-2 text-[13px] text-muted" data-testid="panel-contract-error">
+          The contract could not be loaded.
+        </p>
+      ) : contractStatus === "loading" ? (
+        <p className="-mt-2 text-[13px] text-muted" data-testid="panel-contract-loading">
+          Loading contract…
+        </p>
       ) : !contract ? (
         <p className="-mt-2 text-[13px] text-muted">Not in the contract. Values outside the contract are treated as secrets.</p>
       ) : null}
 
-      <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1.5 text-[13px]">
-        <dt className="text-muted">Type</dt>
-        <dd className="font-mono text-[12.5px]">
-          {contract?.type ?? "string"}
-          {contract?.enumValues?.length ? <span className="text-muted"> · {contract.enumValues.join(", ")}</span> : null}
-        </dd>
-        <dt className="text-muted">Required</dt>
-        <dd>{requirednessLabel(contract, env)}</dd>
+      <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[13px]">
+        {contractKnown && (
+          <>
+            <dt className="text-muted">Type</dt>
+            <dd className="font-mono text-[12.5px]">
+              {contract?.type ?? "string"}
+              {contract?.enumValues?.length ? <span className="text-muted"> · {contract.enumValues.join(", ")}</span> : null}
+            </dd>
+            <dt className="text-muted">Required</dt>
+            <dd>{requirednessLabel(contract, env)}</dd>
+          </>
+        )}
         {contract?.defaultValue !== undefined && (
           <>
             <dt className="text-muted">Default</dt>
@@ -136,7 +172,7 @@ export function ItemPanelBody({
               contract={contract}
             />
           </div>
-          {sensitive && server && !draft && !tailnetOnly && (
+          {canReveal && sensitive && server && !server.oauth && !draft && !tailnetOnly && (
             <Button
               className="h-auto min-h-10 flex-col gap-0 px-3 py-1 leading-tight"
               data-testid="panel-reveal"
@@ -145,25 +181,31 @@ export function ItemPanelBody({
             >
               <span className="flex items-center gap-1.5">
                 {disclosed ? <EyeOff size={14} /> : <Eye size={14} />}
-                {disclosed ? "Hide" : "Reveal"}
+                {disclosed ? "Hide" : server.totp ? "Show seed" : "Show"}
               </span>
               {!disclosed && <span className="text-[10.5px] font-normal text-muted">audited</span>}
             </Button>
           )}
           {(() => {
             const copy = sensitive ? disclosed?.value : !withheld ? server?.value : undefined;
-            if (draft || !server) return null;
+            if (draft || !server || server.oauth) return null;
             return copy !== undefined && copy !== null ? (
               <CopyButton value={copy} className="h-auto min-h-10" data-testid="panel-copy">
                 Copy
               </CopyButton>
-            ) : sensitive && !tailnetOnly ? (
-              <Button className="h-auto min-h-10" disabled title="Reveal first to copy a secret">
+            ) : canReveal && sensitive && !tailnetOnly ? (
+              <Button className="h-auto min-h-10" disabled title="Show it first to copy it">
                 Copy
               </Button>
             ) : null;
           })()}
         </div>
+        {server?.totp && !draft && (
+          <p className="mt-2 text-xs text-muted" data-testid="panel-code">
+            {server.totp.digits} digits, every {server.totp.periodSeconds} seconds, {server.totp.algorithm}. A Capability that names this item gives its
+            Broker the code; the seed is delivered nowhere.
+          </p>
+        )}
         {server?.rawValue !== undefined && !draft && (
           <p className="mt-2 text-xs text-muted">
             Stored with a reference: <span className="font-mono text-fg/90">{server.rawValue}</span>
@@ -175,33 +217,41 @@ export function ItemPanelBody({
             )}
           </p>
         )}
-        <div className="mt-3 flex flex-wrap gap-2">
-          {kind !== "deleted" && (
-            <Button size="sm" icon={<Pencil size={13} />} onClick={actions.edit} data-testid="panel-edit">
-              {sensitive && server ? "Overwrite…" : server || draft ? "Edit" : "Set value"}
-            </Button>
-          )}
-          {draft && (
-            <Button size="sm" variant="ghost" icon={<Undo2 size={13} />} onClick={actions.revert}>
-              Revert change
-            </Button>
-          )}
-          {own && draft?.op !== "delete" && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-muted hover:text-deny"
-              icon={<Trash2 size={13} />}
-              onClick={actions.remove}
-              data-testid={`delete-${name}`}
-            >
-              Delete value
-            </Button>
-          )}
-        </div>
+        {((canWrite && kind !== "deleted" && !server?.oauth) || Boolean(draft) || (canWrite && own && draft?.op !== "delete")) && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {canWrite && kind !== "deleted" && !server?.oauth && (
+              <Button size="sm" icon={<Pencil size={13} />} onClick={actions.edit} data-testid="panel-edit">
+                {server?.totp ? "Replace seed…" : sensitive && server ? "Overwrite…" : server || draft ? "Edit" : "Set value"}
+              </Button>
+            )}
+            {draft && (
+              <Button size="sm" variant="ghost" icon={<Undo2 size={13} />} onClick={actions.revert}>
+                Revert change
+              </Button>
+            )}
+            {canWrite && own && draft?.op !== "delete" && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-muted hover:text-deny"
+                icon={<Trash2 size={13} />}
+                onClick={actions.remove}
+                data-testid={`delete-${name}`}
+              >
+                {server?.oauth ? "Delete connection" : "Delete value"}
+              </Button>
+            )}
+          </div>
+        )}
       </PanelSection>
 
-      {own && (
+      {server?.oauth && (
+        <PanelSection title="OAuth connection">
+          <OAuthPanel org={org} project={project} env={env.name} item={name} own={own} canWrite={canWrite} onChanged={actions.changed} />
+        </PanelSection>
+      )}
+
+      {own && !server?.oauth && (server?.rotating || canWrite) && (
         <PanelSection title="Rotation">
           {server?.rotating ? (
             <div className="space-y-3" data-testid="panel-rotation">
@@ -227,15 +277,17 @@ export function ItemPanelBody({
                   Previous value: <span className="font-mono text-fg/90">{disclosed.retiring}</span>
                 </p>
               )}
-              <Button
-                variant="primary"
-                size="sm"
-                data-testid={`complete-rotation-${name}`}
-                loading={busy.finish}
-                onClick={actions.finishRotation}
-              >
-                Finish rotation
-              </Button>
+              {canWrite && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  data-testid={`complete-rotation-${name}`}
+                  loading={busy.finish}
+                  onClick={actions.finishRotation}
+                >
+                  Finish rotation
+                </Button>
+              )}
             </div>
           ) : (
             <div className="flex items-center justify-between gap-3">
@@ -259,6 +311,12 @@ export function ItemPanelBody({
               </Button>
             </div>
           )}
+        </PanelSection>
+      )}
+
+      {entryLinks && sensitive && !server?.oauth && !server?.rotating && !draft && (
+        <PanelSection title="Entry link">
+          <EntryLinksPanel org={org} project={project} env={env.name} item={name} has={server !== undefined} seed={Boolean(server?.totp)} canCreate={canWrite} />
         </PanelSection>
       )}
 
@@ -292,12 +350,14 @@ function ValueText({
     return sensitive ? <SecretMask className="text-fg/80" /> : <span className={mono}>{draft.value || <em className="text-muted">(empty)</em>}</span>;
   }
   if (draft?.op === "delete") return sensitive ? <SecretMask /> : <span className={cn(mono, "text-muted")}>{server?.rawValue ?? server?.value}</span>;
-  if (state === "missing_required") return <span className="text-[13px] font-medium text-deny">missing · required</span>;
+  if (state === "missing_required") return <span className="text-[13px] font-medium text-deny">Missing</span>;
   if (state === "covered_by_default") {
     return <span className="font-mono text-[13px] italic text-muted">default {contract?.defaultValue}</span>;
   }
   if (!server) return <span className="text-[13px] text-muted">Not set</span>;
   if (tailnetOnly) return <span className="text-[13px] text-muted">Set. {TAILNET_ONLY_GUIDANCE}</span>;
+  if (server.oauth) return <ConnectionValue label={connectionLabel(server.oauth) ?? ""} />;
+  if (server.totp && !disclosed) return <CodeValue label={codeLabel(server) ?? ""} />;
   if (sensitive) return disclosed ? <span className={mono}>{disclosed.value}</span> : <SecretMask />;
   if (withheld) return <span className="text-[13px] text-muted">Set; your access does not include reading it</span>;
   return <span className={mono}>{server.value === "" ? <em className="text-muted">(empty)</em> : server.value}</span>;
@@ -315,13 +375,13 @@ function SyncedTo({
   project: string;
   env: Environment;
   name: string;
-  targets: SyncTarget[];
+  targets: SyncTarget[] | null;
   connections: PlatformConnection[] | undefined;
 }) {
   const { api } = useSession();
   const now = useNow(60_000);
   const details = useQueries({
-    queries: targets.map((t) => ({
+    queries: (targets ?? []).map((t) => ({
       queryKey: ["sync-target", org, project, env.name, t.id],
       queryFn: () => api.getSyncTarget(org, project, env.name, t.id),
       retry: false,
@@ -329,7 +389,11 @@ function SyncedTo({
   });
   return (
     <PanelSection title="Synced to">
-      {targets.length === 0 ? (
+      {targets === null ? (
+        <p className="text-[13px] text-muted" data-testid="panel-sync-unknown">
+          Varlatch could not check which integrations push this item.
+        </p>
+      ) : targets.length === 0 ? (
         <p className="text-[13px] text-muted">No integration pushes this item.</p>
       ) : (
         <ul className="divide-y divide-bd overflow-hidden rounded-lg border border-bd" data-testid="panel-sync">
@@ -372,21 +436,6 @@ function SyncedTo({
   );
 }
 
-const EVENT_LABEL: Record<string, string> = {
-  "value.written": "set the value",
-  "value.deleted": "deleted the value",
-  "value.rotation_started": "started a rotation",
-  "value.rotation_completed": "finished the rotation",
-  "secret.disclosed": "revealed it",
-  "value.disclosed": "read it",
-  "secret.validated": "validated it",
-  "value.validated": "validated it",
-  "sync.push_attempted": "pushed it to an integration",
-  "sync.drift_detected": "found it differed from what Varlatch last wrote to an integration",
-  "capability.issued": "issued a capability for it",
-  "capability.exercised": "used it through a capability",
-};
-
 /** Bookkeeping that accompanies another event in the list; shown once, not twice. */
 const COMPANION = new Set(["sync.values_decrypted"]);
 
@@ -395,16 +444,20 @@ type AuditEvent = {
   eventType: string;
   occurredAt: string;
   actorIdentityId?: string | null;
+  resource?: unknown;
+  metadata?: unknown;
 };
 
 /** Item history: only on servers that can filter the audit log by item. */
 function History({ org, env, name }: { org: string; env: Environment; name: string }) {
   const supported = useCapability("audit.filters");
+  const auditRead = useOrganizationPermission(org, "audit.read");
+  const identityRead = useOrganizationPermission(org, "identity.read");
   const { api } = useSession();
   const now = useNow(60_000);
   const events = useQuery({
     queryKey: ["audit-item", org, env.id, name],
-    enabled: supported,
+    enabled: supported && auditRead !== "denied",
     retry: false,
     queryFn: async () =>
       ((await api.listAuditEvents(org, { item: name, environmentId: env.id, limit: 25 })).items as AuditEvent[])
@@ -414,12 +467,14 @@ function History({ org, env, name }: { org: string; env: Environment; name: stri
   const identities = useQuery({
     queryKey: ["identities", org],
     queryFn: () => api.listIdentities(org),
-    enabled: supported,
+    enabled: supported && auditRead !== "denied" && identityRead !== "denied",
     retry: false,
   });
-  if (!supported) return null;
-  const who = (id: string | null | undefined) =>
-    (id && identities.data?.items.find((i) => i.id === id)?.name) || (id ? shortId(id) : "Varlatch");
+  if (!supported || auditRead === "denied") return null;
+  const who = (e: AuditEvent) => {
+    const id = e.actorIdentityId;
+    return id ? (identities.data?.items.find((i) => i.id === id)?.name ?? shortId(id)) : unnamedActor(e);
+  };
   return (
     <PanelSection title="History">
       {events.isLoading ? (
@@ -430,10 +485,10 @@ function History({ org, env, name }: { org: string; env: Environment; name: stri
         <ul className="divide-y divide-bd overflow-hidden rounded-lg border border-bd" data-testid="panel-history">
           {events.data!.map((e) => (
             <li key={e.eventId} className="flex items-center gap-2.5 px-3 py-2 text-[13px]">
-              <Avatar name={who(e.actorIdentityId)} size="sm" />
+              <Avatar name={who(e)} size="sm" />
               <span className="min-w-0 flex-1 truncate">
-                <span className="text-fg">{who(e.actorIdentityId)}</span>{" "}
-                <span className="text-muted">{EVENT_LABEL[e.eventType] ?? e.eventType.replace(/[._]/g, " ")}</span>
+                <span className="text-fg">{who(e)}</span>{" "}
+                <span className="text-muted">{itemEventLabel(e)}</span>
               </span>
               <span className="shrink-0 text-xs text-muted" title={e.occurredAt}>
                 {timeAgo(e.occurredAt, now)}

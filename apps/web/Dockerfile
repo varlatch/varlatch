@@ -3,7 +3,7 @@
 # Static output: the build stage runs on the build machine's platform, and
 # only the nginx stage is per-architecture (ADR-0037 D5).
 FROM --platform=$BUILDPLATFORM node:26-slim AS build
-RUN npm install -g pnpm@12.3.4
+RUN npm install -g pnpm@12.29.0
 WORKDIR /repo
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml .npmrc .pnpmfile.cjs tsconfig.base.json ./
 COPY packages/protocol/package.json packages/protocol/
@@ -22,7 +22,7 @@ RUN pnpm --filter @varlatch/protocol generate \
  && pnpm --filter @varlatch/sdk build \
  && pnpm --filter @varlatch/web build
 
-FROM nginx:1.29-alpine
+FROM nginx:1.31.9-alpine
 COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY apps/web/docker-entrypoint.d/10-varlatch-config.sh /docker-entrypoint.d/
 COPY --from=build /repo/apps/web/dist /usr/share/nginx/html

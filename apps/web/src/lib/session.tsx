@@ -11,7 +11,11 @@ import React, {
 import { useQueryClient } from "@tanstack/react-query";
 import { createAuthClient } from "better-auth/client";
 import { passkeyClient } from "@better-auth/passkey/client";
-import { VarlatchClient, type Approval } from "@varlatch/sdk";
+import { VarlatchClient, isSendOnce, type Approval } from "@varlatch/sdk";
+import { backend } from "./backend";
+import { dropLocalSubscription } from "./push";
+import { SESSION_SCOPE, ViewApiContext, viewFetch, type ViewScope } from "./orgView";
+import * as varlatchd from "./varlatchdSession";
 
 /**
  * Session lifecycle (design R2 §Q4): the /v1 bearer lives in memory only.
@@ -24,12 +28,24 @@ import { VarlatchClient, type Approval } from "@varlatch/sdk";
  * 503 MAINTENANCE — including to the session exchange. That is never shown
  * as being signed out: `maintenance` flips instead, the exchange retries on
  * its own, and any normal answer clears it.
+ *
+ * Two session clients (lib/backend.ts): Better Auth's for the TypeScript
+ * server, and the Go server's own (/auth/session, lib/varlatchdSession.ts)
+ * when /v1/meta lists auth.session. Both end in the same bearer exchange,
+ * POST /auth/varlatch-token.
  */
 
-const authClient = createAuthClient({
-  baseURL: `${location.origin}/auth`,
-  plugins: [passkeyClient()],
-});
+let betterAuthClient: ReturnType<typeof makeAuthClient> | null = null;
+function makeAuthClient() {
+  return createAuthClient({
+    baseURL: `${location.origin}/auth`,
+    plugins: [passkeyClient()],
+  });
+}
+/** Better Auth's client, for the TypeScript server only; created on first use. */
+function authClient() {
+  return (betterAuthClient ??= makeAuthClient());
+}
 
 interface SessionState {
   identityId: string | null;
@@ -45,6 +61,13 @@ interface SessionState {
    */
   accessEpoch: number;
   accessChanged: () => void;
+  /**
+   * An organization refused this sign-in for passkey-verification (ADR-0054
+   * Decision 7): what the sign-in lacks, until the person signs in again.
+   * The shell shows it with a way to sign in again.
+   */
+  verificationRequired: VerificationGap | null;
+  dismissVerificationRequired: () => void;
   api: VarlatchClient;
   /** fetch with this session's bearer and its one silent re-exchange on 401, for another origin of this installation. */
   fetch: typeof fetch;
@@ -56,11 +79,49 @@ interface SessionState {
    * approval. With no handler the STEP_UP_REQUIRED error surfaces.
    */
   setStepUpHandler: (handler: StepUpHandler | null) => void;
+  /**
+   * The registered handler, for another client of this session (the
+   * tailnet endpoint's, for an export, ADR-0054 amendment C): resolves
+   * false when none is registered.
+   */
+  onStepUp: StepUpHandler;
+  /**
+   * A client for one Organization view's pages (lib/orgView.ts): its
+   * requests carry the view's signal, so none is sent again once the view
+   * ended (sessionFetch checks it before resending after a token refresh),
+   * and its step-up approvals carry the view, so one asked for after the
+   * view ended is withdrawn, never approved.
+   */
+  viewApi: (scope: ViewScope) => VarlatchClient;
   signInWithPasskey: () => Promise<void>;
-  signOut: () => Promise<void>;
+  /**
+   * Ends this browser's session (the cookie sign-out). With throwOnFailure,
+   * the server ends it first and a refusal is thrown, the session kept;
+   * otherwise this page forgets it whatever the server answers.
+   */
+  signOut: (options?: { throwOnFailure?: boolean }) => Promise<void>;
 }
 
-export type StepUpHandler = (approval: Approval) => Promise<boolean>;
+/** `scope`: the Organization view the request started in, when it came from one. */
+export type StepUpHandler = (approval: Approval, scope?: ViewScope) => Promise<boolean>;
+
+/** Why passkey-verification refused a sign-in (details.reason of PASSKEY_VERIFICATION_REQUIRED). */
+export type VerificationGap = "no-evidence" | "not-user-verified" | "untrusted-passkey";
+
+/**
+ * The reason a PASSKEY_VERIFICATION_REQUIRED answer carries, or null for any
+ * other response. Not for turning the control on from a sign-in it would
+ * refuse (details.change "refused"): nothing refused the person there, and
+ * the Security page explains it where they saved.
+ */
+export async function verificationGapOf(res: Response): Promise<VerificationGap | null> {
+  if (res.status !== 403) return null;
+  const body = (await res.clone().json().catch(() => null)) as { error?: { code?: string; details?: { reason?: string; change?: string } } } | null;
+  if (body?.error?.code !== "PASSKEY_VERIFICATION_REQUIRED") return null;
+  if (body.error.details?.change === "refused") return null;
+  const reason = body.error.details?.reason;
+  return reason === "not-user-verified" || reason === "untrusted-passkey" ? reason : "no-evidence";
+}
 
 const SessionContext = createContext<SessionState | null>(null);
 
@@ -70,7 +131,8 @@ const SessionContext = createContext<SessionState | null>(null);
  * and confirming passkeys go through /v1/me/passkeys (the SDK).
  */
 export async function addPasskey(name: string): Promise<void> {
-  const result = await authClient.passkey.addPasskey({ name });
+  if (backend().session === "varlatchd") return varlatchd.addPasskey(name);
+  const result = await authClient().passkey.addPasskey({ name });
   if (result?.error) throw new Error(result.error.message ?? "passkey enrollment failed");
 }
 
@@ -80,7 +142,7 @@ export async function addPasskey(name: string): Promise<void> {
  * the browser to forget it (WebAuthn Signal API, where supported) so the
  * stale passkey stops being offered, and explain what happened.
  */
-async function signInPasskeyWithStaleCleanup(client: typeof authClient): Promise<void> {
+async function signInPasskeyWithStaleCleanup(client: ReturnType<typeof makeAuthClient>): Promise<void> {
   const result = await client.signIn.passkey({ returnWebAuthnResponse: true });
   if (!result?.error) return;
   const stale =
@@ -142,7 +204,24 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | null | undef
 }
 
 async function exchange(): Promise<Exchange> {
-  const res = await fetch("/auth/varlatch-token", { method: "POST", credentials: "include" });
+  let res: Response;
+  if (backend().session === "varlatchd") {
+    // The Go server: the session state first (no exchange without one),
+    // then the exchange with the CSRF token.
+    try {
+      const state = await varlatchd.browserSession(true);
+      if (!state.identityId) return { kind: "signed-out" };
+    } catch (err) {
+      if (err instanceof varlatchd.SessionRequestError && (await isMaintenance(err.response))) {
+        const after = Number(err.response.headers.get("Retry-After"));
+        return { kind: "maintenance", retryAfterMs: (Number.isFinite(after) && after > 0 ? after : 5) * 1000 };
+      }
+      return { kind: "signed-out" };
+    }
+    res = await varlatchd.authPost("/auth/varlatch-token");
+  } else {
+    res = await fetch("/auth/varlatch-token", { method: "POST", credentials: "include" });
+  }
   if (res.ok) return { kind: "ok", ...((await res.json()) as { token: string; identityId: string }) };
   if (await isMaintenance(res)) {
     const after = Number(res.headers.get("Retry-After"));
@@ -175,6 +254,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [authEpoch, setAuthEpoch] = useState(0);
   const [accessEpoch, setAccessEpoch] = useState(0);
   const accessChanged = useCallback(() => setAccessEpoch((n) => n + 1), []);
+  const [verificationRequired, setVerificationRequired] = useState<VerificationGap | null>(null);
+  const dismissVerificationRequired = useCallback(() => setVerificationRequired(null), []);
 
   const adopt = useCallback((token: string, id: string) => {
     if (currentIdentity.current !== id) {
@@ -184,6 +265,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     }
     currentIdentity.current = id;
     bearer.current = token;
+    // A new bearer may come from a new sign-in: ask again when refused.
+    setVerificationRequired(null);
     setIdentityId(id);
     setNeedsAuth(false);
     setAuthEpoch((n) => n + 1);
@@ -211,7 +294,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(timer);
   }, [adopt]);
 
-  /** Fetch with bearer injection and one silent re-exchange on 401. */
+  /**
+   * Fetch with bearer injection and one silent re-exchange on 401. A request
+   * marked SEND_ONCE (one that carries a pasted read credential) is never
+   * sent again: its 401 goes back to the caller as it is.
+   */
   const sessionFetch = useCallback<typeof fetch>(
     async (input, init) => {
       const started = generation.current;
@@ -228,7 +315,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         });
       let res = await doFetch();
       assertCurrent();
-      if (res.status === 401) {
+      if (res.status === 401 && !isSendOnce(init)) {
         const pending = refreshing.current ??= exchange();
         pending
           .finally(() => {
@@ -254,6 +341,10 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       // the window itself (ADR-0036 D6).
       if (await isMaintenance(res)) setMaintenance(true);
       else if (res.ok) setMaintenance(false);
+      // An organization that enforces passkey-verification refused this
+      // sign-in: the shell offers to sign in again.
+      const gap = await verificationGapOf(res);
+      if (gap) setVerificationRequired(gap);
       return res;
     },
     [adopt, clearSession],
@@ -263,19 +354,30 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const setStepUpHandler = useCallback((handler: StepUpHandler | null) => {
     stepUp.current = handler;
   }, []);
+  const onStepUp = useCallback<StepUpHandler>(
+    (approval, scope) => (stepUp.current ? stepUp.current(approval, scope) : Promise.resolve(false)),
+    [],
+  );
+  const viewApi = useCallback(
+    (scope: ViewScope) =>
+      new VarlatchClient({ server: location.origin, fetch: viewFetch(sessionFetch, scope), onStepUp: (approval) => onStepUp(approval, scope) }),
+    [sessionFetch, onStepUp],
+  );
   const api = useMemo(
     () =>
       new VarlatchClient({
         server: location.origin,
         fetch: sessionFetch,
-        onStepUp: (approval) => (stepUp.current ? stepUp.current(approval) : Promise.resolve(false)),
+        // The session's own requests: their approvals are never a view's.
+        onStepUp: (approval) => onStepUp(approval, SESSION_SCOPE),
       }),
-    [sessionFetch],
+    [sessionFetch, onStepUp],
   );
 
   const signInWithPasskey = useCallback(async () => {
     const started = generation.current;
-    await signInPasskeyWithStaleCleanup(authClient);
+    if (backend().session === "varlatchd") await varlatchd.signInWithPasskey();
+    else await signInPasskeyWithStaleCleanup(authClient());
     const r = await exchange();
     if (started !== generation.current) throw new DOMException("Session changed", "AbortError");
     if (r.kind === "maintenance") throw new Error("Varlatch is in maintenance; try again in a moment");
@@ -290,14 +392,27 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     return body.token;
   }, [sessionFetch]);
 
-  const signOut = useCallback(async () => {
+  const signOut = useCallback(async (options?: { throwOnFailure?: boolean }) => {
+    // The server ends this browser's phone notifications with its session.
+    if (options?.throwOnFailure) {
+      if (backend().session === "varlatchd") await varlatchd.signOut();
+      else {
+        const res = (await authClient().signOut()) as { error?: { message?: string } | null } | undefined;
+        if (res?.error) throw new Error(res.error.message ?? "The server did not sign this browser out");
+      }
+      clearSession();
+      void dropLocalSubscription();
+      return;
+    }
     clearSession();
-    await authClient.signOut().catch(() => undefined);
+    void dropLocalSubscription();
+    if (backend().session === "varlatchd") await varlatchd.signOut().catch(() => undefined);
+    else await authClient().signOut().catch(() => undefined);
   }, [clearSession]);
 
   const value = useMemo(
-    () => ({ identityId, needsAuth, maintenance, authEpoch, accessEpoch, accessChanged, api, fetch: sessionFetch, mintConvexToken, setStepUpHandler, signInWithPasskey, signOut }),
-    [identityId, needsAuth, maintenance, authEpoch, accessEpoch, accessChanged, api, sessionFetch, mintConvexToken, setStepUpHandler, signInWithPasskey, signOut],
+    () => ({ identityId, needsAuth, maintenance, authEpoch, accessEpoch, accessChanged, verificationRequired, dismissVerificationRequired, api, fetch: sessionFetch, mintConvexToken, setStepUpHandler, onStepUp, viewApi, signInWithPasskey, signOut }),
+    [identityId, needsAuth, maintenance, authEpoch, accessEpoch, accessChanged, verificationRequired, dismissVerificationRequired, api, sessionFetch, mintConvexToken, setStepUpHandler, onStepUp, viewApi, signInWithPasskey, signOut],
   );
 
   if (!checked) return <p className="p-8 text-muted">Loading…</p>;
@@ -307,5 +422,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 export function useSession(): SessionState {
   const ctx = useContext(SessionContext);
   if (!ctx) throw new Error("useSession outside SessionProvider");
-  return ctx;
+  // Inside an Organization view, its pages' client (lib/orgView.ts).
+  const viewApi = useContext(ViewApiContext);
+  return useMemo(() => (viewApi ? { ...ctx, api: viewApi } : ctx), [ctx, viewApi]);
 }

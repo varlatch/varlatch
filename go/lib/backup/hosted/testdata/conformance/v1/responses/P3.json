@@ -1,0 +1,53 @@
+{
+  "vector": "P3",
+  "title": "Announce: upload",
+  "source": "ADR-0040",
+  "note": "{{ts+N}} is the host's clock plus N seconds",
+  "cases": [
+    {
+      "name": "the upload answer",
+      "route": "announce",
+      "status": 200,
+      "body": "{\"status\":\"upload\",\"url\":\"https://storage.example.net/put/x?sig=s\",\"expiresAt\":\"{{ts+60}}\",\"headers\":{\"content-length\":\"24488\",\"content-md5\":\"AAAAAAAAAAAAAAAAAAAAAA==\"},\"retryWindowEndsAt\":\"{{ts+604800}}\"}",
+      "outcome": "accepted",
+      "expect": {
+        "status": "upload"
+      }
+    },
+    {
+      "name": "headers in another case",
+      "route": "announce",
+      "status": 200,
+      "body": "{\"status\":\"upload\",\"url\":\"https://storage.example.net/put/x?sig=s\",\"expiresAt\":\"{{ts+60}}\",\"headers\":{\"Content-Length\":\"24488\",\"content-md5\":\"AAAAAAAAAAAAAAAAAAAAAA==\"},\"retryWindowEndsAt\":\"{{ts+604800}}\"}",
+      "outcome": "accepted"
+    },
+    {
+      "name": "a header named twice without case (C4)",
+      "route": "announce",
+      "status": 200,
+      "body": "{\"status\":\"upload\",\"url\":\"https://storage.example.net/put/x?sig=s\",\"expiresAt\":\"{{ts+60}}\",\"headers\":{\"content-length\":\"24488\",\"Content-Length\":\"1\",\"content-md5\":\"AAAAAAAAAAAAAAAAAAAAAA==\"},\"retryWindowEndsAt\":\"{{ts+604800}}\"}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "upload with 202 (C2)",
+      "route": "announce",
+      "status": 202,
+      "body": "{\"status\":\"upload\",\"url\":\"https://storage.example.net/put/x?sig=s\",\"expiresAt\":\"{{ts+60}}\",\"headers\":{\"content-length\":\"24488\",\"content-md5\":\"AAAAAAAAAAAAAAAAAAAAAA==\"},\"retryWindowEndsAt\":\"{{ts+604800}}\"}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "expiresAt outside T1",
+      "route": "announce",
+      "status": 200,
+      "body": "{\"status\":\"upload\",\"url\":\"https://storage.example.net/put/x?sig=s\",\"expiresAt\":\"2026-11-30T12:00Z\",\"headers\":{\"content-length\":\"24488\",\"content-md5\":\"AAAAAAAAAAAAAAAAAAAAAA==\"},\"retryWindowEndsAt\":\"{{ts+604800}}\"}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "url missing",
+      "route": "announce",
+      "status": 200,
+      "body": "{\"status\":\"upload\",\"expiresAt\":\"{{ts+60}}\",\"headers\":{\"content-length\":\"24488\",\"content-md5\":\"AAAAAAAAAAAAAAAAAAAAAA==\"},\"retryWindowEndsAt\":\"{{ts+604800}}\"}",
+      "outcome": "malformed"
+    }
+  ]
+}

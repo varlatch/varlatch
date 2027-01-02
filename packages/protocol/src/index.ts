@@ -30,9 +30,21 @@ export type WhoAmI = components["schemas"]["WhoAmI"];
 export type TailnetDevice = components["schemas"]["TailnetDevice"];
 export type CreatedIdentity = components["schemas"]["CreatedIdentity"];
 export type Invitation = components["schemas"]["Invitation"];
+/** A group or team an invitation names, and what acceptance did with it (capability invitations.groups). */
+export type InvitationGroup = components["schemas"]["InvitationGroup"];
+/** A built-in Organization role: admin, member or viewer. */
+export type OrgRole = components["schemas"]["Invitation"]["orgRole"];
 export type MemberReview = components["schemas"]["MemberReview"];
 export type MemberRemoval = components["schemas"]["MemberRemoval"];
 export type OrganizationDeletion = components["schemas"]["OrganizationDeletion"];
+/** An incident freeze of an Organization (capability organizations.incident-freeze, ADR-0055). */
+export type IncidentFreeze = components["schemas"]["IncidentFreeze"];
+/** A Sync Target that resumes pushing when the freeze is lifted. */
+export type ResumingTarget = components["schemas"]["ResumingTarget"];
+/** GET /v1/organizations/{org}/incident-freeze. */
+export type IncidentFreezeState = operations["getIncidentFreeze"]["responses"]["200"]["content"]["application/json"];
+/** POST /v1/organizations/{org}/incident-freeze/{freeze}/lift. */
+export type IncidentFreezeLift = operations["liftIncidentFreeze"]["responses"]["200"]["content"]["application/json"];
 export type ExposureReport = components["schemas"]["ExposureReport"];
 export type MachineReach = components["schemas"]["MachineReach"];
 export type ReachAction = components["schemas"]["ReachAction"];
@@ -63,11 +75,51 @@ export type IssuedCapability = components["schemas"]["IssuedCapability"];
 export type IssuedAgentCredential = components["schemas"]["IssuedAgentCredential"];
 export type IssuedMachineCredential = components["schemas"]["IssuedMachineCredential"];
 export type CapabilityExercise = components["schemas"]["CapabilityExercise"];
+export type OneTimeCode = components["schemas"]["OneTimeCode"];
+export type EntryLink = components["schemas"]["EntryLink"];
+export type EntryLinkInput = components["schemas"]["EntryLinkInput"];
+export type EntryLinkStatus = components["schemas"]["EntryLinkStatus"];
+export type EntryLinkView = components["schemas"]["EntryLinkView"];
+export type ConnectAppInput = components["schemas"]["ConnectAppInput"];
+export type ConnectedApp = components["schemas"]["ConnectedApp"];
+export type ConnectAppWithTokensInput = components["schemas"]["ConnectAppWithTokensInput"];
+export type ConnectedAppWithTokens = components["schemas"]["ConnectedAppWithTokens"];
+export type CreatedEntryLink = components["schemas"]["CreatedEntryLink"];
+export type OAuthItem = components["schemas"]["OAuthItem"];
+export type OAuthGrant = components["schemas"]["OAuthGrant"];
+export type OAuthStatus = components["schemas"]["OAuthStatus"];
+export type OAuthProviderInput = components["schemas"]["OAuthProviderInput"];
+export type OAuthConnection = components["schemas"]["OAuthConnection"];
+export type OAuthConnectionInput = components["schemas"]["OAuthConnectionInput"];
+export type OAuthConnectionChange = components["schemas"]["OAuthConnectionChange"];
+export type OAuthDiscovery = components["schemas"]["OAuthDiscovery"];
+export type OAuthAuthorization = components["schemas"]["OAuthAuthorization"];
+export type OAuthAuthorizationAnswer = components["schemas"]["OAuthAuthorizationAnswer"];
+export type OAuthAuthorizationOutcome = components["schemas"]["OAuthAuthorizationOutcome"];
+export type OAuthRefresh = components["schemas"]["OAuthRefresh"];
+export type OAuthDisconnection = components["schemas"]["OAuthDisconnection"];
 export type Webhook = components["schemas"]["Webhook"];
 export type OwnCredential = components["schemas"]["OwnCredential"];
 /** A person's passkey with its provenance (capability account.passkeys). */
 export type OwnPasskey = components["schemas"]["OwnPasskey"];
 export type PasskeyConfirmationOptions = components["schemas"]["PasskeyConfirmationOptions"];
+/** Remote renewal (ADR-0074): what the dashboard reads and shows. */
+export type MyMachine = components["schemas"]["MyMachine"];
+export type MyMachineRemembering = components["schemas"]["MyMachineRemembering"];
+export type MyMachineSession = components["schemas"]["MyMachineSession"];
+export type PendingRenewal = components["schemas"]["PendingRenewal"];
+export type RenewalState = components["schemas"]["RenewalState"];
+export type RenewalPage = components["schemas"]["RenewalPage"];
+export type ChosenRenewal = components["schemas"]["ChosenRenewal"];
+export type RenewalResult = components["schemas"]["RenewalResult"];
+export type RenewalEnrollment = components["schemas"]["RenewalEnrollment"];
+export type RenewalEnrollmentPage = components["schemas"]["RenewalEnrollmentPage"];
+export type RemoteRenewalSettings = components["schemas"]["RemoteRenewalSettings"];
+/** The caller's notification URL, host only (capability account.notification-url). */
+export type NotificationUrlState = components["schemas"]["NotificationUrlState"];
+/** The caller's phone notifications (capability account.push). */
+export type PushState = components["schemas"]["PushState"];
+export type PushBrowser = components["schemas"]["PushBrowser"];
 /** Security Controls (capability security.controls, ADR-0054 Decisions 1 and 2). */
 export type SecurityControlName = components["schemas"]["SecurityControlName"];
 export type SecurityControlMode = components["schemas"]["SecurityControlMode"];
@@ -114,10 +166,28 @@ export type SyncTargetNote = components["schemas"]["SyncTargetNote"];
 export type SyncMapping = components["schemas"]["SyncMapping"];
 export type SyncMappingInput = components["schemas"]["SyncMappingInput"];
 export type SyncLedgerName = components["schemas"]["SyncLedgerName"];
+/** A planned move of an existing Coolify application into a new root environment: names, counts, states and reasons, never a value. */
+export type SyncMove = components["schemas"]["SyncMove"];
+export type SyncMoveRow = SyncMove["rows"][number];
+/** An Undo's answer: the undone move, and per item what Undo did and what Varlatch recorded since the handover. */
+export type SyncMoveUndo = components["schemas"]["SyncMoveUndo"];
+export type SyncMoveUndoItem = SyncMoveUndo["items"][number];
+/** An admin's allowance for a member to move one application in, once. */
+export type ImportAllowance = components["schemas"]["ImportAllowance"];
 
 export type InstallationBackups = components["schemas"]["InstallationBackups"];
 export type InstallationRelease = components["schemas"]["InstallationRelease"];
 export type ReleaseCheckFailure = components["schemas"]["ReleaseCheckFailure"];
+/** What the host's check verified of the newer release (ADR-0065 Decision 3). */
+export type ReleaseTarget = components["schemas"]["ReleaseTarget"];
+export type ReleasePathStep = components["schemas"]["ReleasePathStep"];
+/** Several upgrades that one approval covers, in a launcher-managed container. */
+export type UpgradePlan = components["schemas"]["UpgradePlan"];
+export type ReleaseTargetFailure = components["schemas"]["ReleaseTargetFailure"];
+/** One line of the upgrade's pre-flight checklist (ADR-0065 Decision 8). */
+export type UpgradePreflightLine = components["schemas"]["UpgradePreflightLine"];
+/** An upgrade request from the web app and how far the host got (ADR-0065 phase 2, capability installation.upgrade). */
+export type UpgradeRequestState = components["schemas"]["UpgradeRequestState"];
 export type InstallationListeners = components["schemas"]["InstallationListeners"];
 export type TailnetListenerReport = components["schemas"]["TailnetListenerReport"];
 export type ObservedCheck = components["schemas"]["ObservedCheck"];
@@ -134,6 +204,46 @@ export type AdminApprovalKeys = components["schemas"]["AdminApprovalKeys"];
 export type ApprovalKey = components["schemas"]["ApprovalKey"];
 /** The caller's own organization-level permissions (capability organizations.permissions). */
 export type OrganizationPermissions = components["schemas"]["OrganizationPermissions"];
+/** The caller's own permissions on a Project and each of its live Environments (capability projects.permissions). */
+export type ProjectPermissions = components["schemas"]["ProjectPermissions"];
+export type EnvironmentPermissions = components["schemas"]["EnvironmentPermissions"];
+/** An Organization's audit export to object storage (capability audit.storage-export, ADR-0056). */
+export type AuditExport = components["schemas"]["AuditExport"];
+export type AuditExportStatus = components["schemas"]["AuditExportStatus"];
+export type AuditExportDestination = components["schemas"]["AuditExportDestination"];
+export type AuditExportDestinationInput = components["schemas"]["AuditExportDestinationInput"];
+export type AuditExportCredentialInput = components["schemas"]["AuditExportCredentialInput"];
+export type AuditExportRetention = components["schemas"]["AuditExportRetention"];
+export type AuditExportCreateInput = components["schemas"]["AuditExportCreateInput"];
+export type AuditExportChangeInput = components["schemas"]["AuditExportChangeInput"];
+export type AuditExportCredentialChange = components["schemas"]["AuditExportCredentialChange"];
+export type AuditExportCheckInput = components["schemas"]["AuditExportCheckInput"];
+export type AuditExportCheck = components["schemas"]["AuditExportCheck"];
+export type AuditExportChange = components["schemas"]["AuditExportChange"];
+/** An Organization's destinations the outbound policy refuses (capability security.refused-destinations, ADR-0057 Decision 8). */
+export type RefusedDestinations = components["schemas"]["RefusedDestinations"];
+export type RefusedDestination = components["schemas"]["RefusedDestination"];
+export type OutboundDestinationKind = components["schemas"]["OutboundDestinationKind"];
+/** The host's outbound allow list and every refused destination (capability installation.outbound). */
+export type InstallationOutbound = components["schemas"]["InstallationOutbound"];
+export type InstallationRefusedDestination = components["schemas"]["InstallationRefusedDestination"];
+/** Client-side replica health (capability installation.replication, ADR-0075). */
+export type InstallationReplication = components["schemas"]["InstallationReplication"];
+/** The offline watcher's state, read-only (capability installation.watcher, ADR-0072 Decision 7). */
+export type InstallationWatcher = components["schemas"]["InstallationWatcher"];
+export {
+  OUTBOUND_HOST_NOTE,
+  OUTBOUND_POLICY_DOCS,
+  OUTBOUND_REFUSAL_LABELS,
+  OUTBOUND_REFUSAL_MESSAGES,
+  OUTBOUND_REFUSAL_REASONS,
+  OUTBOUND_REFUSED_GENERIC,
+  isOutboundRefusalReason,
+  outboundRefusalMessage,
+  outboundRefusalText,
+  outboundRefusalOfStatus,
+  type OutboundRefusalReason,
+} from "./outbound.js";
 export {
   MAX_TARGETS_PER_ITEM,
   TRANSPORT_OWNED_HEADERS,

@@ -15,7 +15,7 @@
   --border-strong: #353c4e;
   --text: #e6e8ee;
   --text-muted: #8b91a3;
-  --text-subtle: #626879;
+  --text-subtle: #7c8394;
   --accent: #7bd88f;
   --accent-strong: #8fe3a1;
   --accent-fg: #07140b;
@@ -41,7 +41,7 @@
   --border-strong: #c8ced9;
   --text: #16181f;
   --text-muted: #5d6373;
-  --text-subtle: #8a909e;
+  --text-subtle: #6a7080;
   --accent: #1a7f37;
   --accent-strong: #16702f;
   --accent-fg: #ffffff;
@@ -119,9 +119,27 @@
     font-family: var(--font-sans);
     font-size: 14px;
     line-height: 1.5;
+    /* A hash, id, path or URL wider than a phone breaks instead of widening
+       the page. Not "anywhere": that would also squeeze table columns. */
+    overflow-wrap: break-word;
     font-feature-settings: "cv11", "ss01", "ss03";
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+  /* Names, ids and hashes may also shrink below their longest word, so the
+     row or grid they are in fits. In a table, which scrolls, they stay whole. */
+  :where(.font-mono, dd) {
+    overflow-wrap: anywhere;
+  }
+  :where(table, table .font-mono) {
+    overflow-wrap: break-word;
+  }
+  /* A browser never makes one narrower than its longest word otherwise. */
+  fieldset {
+    min-width: 0;
+  }
+  button {
+    max-width: 100%;
   }
   a {
     color: inherit;

@@ -1,0 +1,24 @@
+{
+  "vector": "C3",
+  "title": "Key case",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "MinArchiveBytes beside minArchiveBytes is an unknown member",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"],\"MinArchiveBytes\":1}",
+      "outcome": "accepted",
+      "expect": {
+        "minArchiveBytes": "16384"
+      }
+    },
+    {
+      "name": "MinArchiveBytes instead of minArchiveBytes",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"MinArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"]}",
+      "outcome": "malformed"
+    }
+  ]
+}

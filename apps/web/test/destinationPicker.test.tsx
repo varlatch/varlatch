@@ -25,6 +25,7 @@ vi.mock("../src/components/Dialog", () => ({
   useConfirm: () => async () => true,
 }));
 
+import { VarlatchApiError } from "@varlatch/sdk";
 import { AddIntegrationDialog } from "../src/features/sync/AddIntegrationDialog";
 
 const OK: AccessCheck = { status: "ok", where: "connection", message: "ok" };
@@ -304,22 +305,49 @@ describe("Destination step", () => {
         truncated: false,
       }),
     );
-    await type("dest-app", "example.com");
-    expect(options()).toEqual(["web123"]);
+    expect(options()).toEqual(["api123", "web123"]);
     await click("destination-option-web123");
     expect(byTestId("dest-app").props.value).toBe("web123");
 
     await click("wizard-next");
+    await click("mapping-mode-wildcard");
     await click("wizard-next");
     expect(checks.calls).toHaveLength(1);
     expect(checks.calls[0]!.input).toEqual({ connectionId: "pcn_c", destination: { applicationUuid: "web123" } });
-    expect(text(byTestId("integration-review"))).toContain("web (web123)");
+    expect(text(byTestId("integration-review"))).toContain("web");
     expect(byTestId("confirm-integration").props.disabled).toBe(true);
     await settle(() => checks.calls[0]!.resolve({ status: "not-found", where: "destination", message: "gone" }));
-    expect(text(byTestId("confirm-integration"))).toBe("Create anyway");
+    expect(text(byTestId("confirm-integration"))).toBe("Add it anyway");
     await click("confirm-integration");
     expect(createdTargets).toHaveLength(1);
     expect(createdTargets[0]!.destination).toMatchObject({ applicationUuid: "web123" });
+  });
+
+  it("does not keep a search from the applications for the services", async () => {
+    await open([coolify]);
+    await toDestination("pcn_c");
+    const apps = Array.from({ length: 8 }, (_, i) => ({ destination: { applicationUuid: `app${i}00` }, label: `app-${i}` }));
+    await settle(() => listings.calls[0]!.resolve({ check: OK, items: [...apps, { destination: { serviceUuid: "svc123" }, label: "convex" }], truncated: false }));
+    await type("destination-search", "app-3");
+    expect(options()).toEqual(["app300"]);
+    await click("dest-kind-service");
+    expect(options()).toEqual(["svc123"]);
+  });
+
+  it("shows build options that are set when the step is opened again, and names build time in the check", async () => {
+    await open([coolify]);
+    await toDestination("pcn_c");
+    await settle(() => listings.calls[0]!.resolve({ check: OK, items: [{ destination: { applicationUuid: "web123" }, label: "web" }], truncated: false }));
+    await click("destination-option-web123");
+    expect(byTestId("dest-options").props.open).toBe(false);
+    await act(async () => byTestId("dest-build-time").props.onChange({ target: { value: "true" } }));
+    await click("wizard-next");
+    await click("wizard-back");
+    expect(byTestId("dest-options").props.open).toBe(true);
+    await click("wizard-next");
+    await click("mapping-mode-wildcard");
+    await click("wizard-next");
+    expect(text(byTestId("integration-review"))).toContain("available while the app is built");
   });
 
   it("says a Coolify credential sees no applications, with no word of archiving", async () => {
@@ -336,5 +364,44 @@ describe("Destination step", () => {
     await toDestination("pcn_x");
     expect(listings.calls).toHaveLength(0);
     expect(all("destination-list")).toHaveLength(0);
+  });
+});
+
+describe("A new connection whose integration was not approved", () => {
+  it("keeps the connection, and creates the same integration on the next try", async () => {
+    const created: string[] = [];
+    const targets: unknown[] = [];
+    fake.api = {
+      ...fake.api,
+      createPlatformConnection: (async () => {
+        created.push("pcn_new");
+        return github("pcn_new", "acme");
+      }) as never,
+      createSyncTarget: (async (...args: unknown[]) => {
+        targets.push(args[3]);
+        if (targets.length === 1) throw new VarlatchApiError(403, { code: "STEP_UP_REQUIRED", message: "approve", requestId: "r" });
+        return {};
+      }) as never,
+    };
+    await open([]);
+    await click("platform-card-github-actions");
+    await type("base-identity", "acme");
+    await type("connection-name", "GitHub");
+    await type("connection-credential", "typed");
+    await click("wizard-next");
+    await settle(() => listings.calls[0]!.resolve(listed("api")));
+    await click("destination-option-api");
+    await click("wizard-next");
+    await click("mapping-mode-wildcard");
+    await click("wizard-next");
+    await settle(() => checks.calls[0]!.resolve(OK));
+    await click("confirm-integration");
+    await settle(() => checks.calls[1]!.resolve(OK));
+    expect(checks.calls[1]!.input).toMatchObject({ connectionId: "pcn_new", destination: { repo: "api" } });
+    await click("confirm-integration");
+    expect(created).toEqual(["pcn_new"]);
+    expect(targets).toHaveLength(2);
+    expect(targets[1]).toEqual(targets[0]);
+    expect(targets[1]).toMatchObject({ connectionId: "pcn_new", destination: { repo: "api" } });
   });
 });

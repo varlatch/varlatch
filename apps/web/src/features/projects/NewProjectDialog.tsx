@@ -5,10 +5,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { GitBranch, Pencil, Plus, X } from "lucide-react";
 import type { Project, Tier } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
+import { useViewScope } from "../../lib/orgView";
 import { Dialog } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { Button, Field, IconButton, Input, Select, TierDot, cn } from "../../components/ui";
 import { errorMessage, slugify } from "../../shell/Shell";
+import { projectPermissionsKey } from "../security-controls/keys";
 import { keys } from "./hooks";
 
 const TIERS: Tier[] = ["development", "staging", "production"];
@@ -37,6 +39,7 @@ export function NewProjectDialog({
   onCreated?: ((project: Project) => void) | undefined;
 }) {
   const { api } = useSession();
+  const scope = useViewScope();
   const qc = useQueryClient();
   const toast = useToast();
   const navigate = useNavigate();
@@ -86,6 +89,9 @@ export function NewProjectDialog({
     setError(null);
     let project = created?.project ?? null;
     const done = new Set(created?.envs ?? []);
+    // Once the view has ended (the caller's role changed), nothing more
+    // happens here: checked as each write settles, whether it succeeded or
+    // failed, before any state, cache or navigation is touched.
     try {
       if (!project) {
         project = await api.createProject(org, {
@@ -93,22 +99,31 @@ export function NewProjectDialog({
           name: name.trim() || effectiveSlug,
           contractAuthority: authority,
         });
+        if (!scope.alive) return;
         setCreated({ project, envs: [] });
         await qc.invalidateQueries({ queryKey: keys.projects(org) });
       }
     } catch (err) {
+      if (!scope.alive) return;
       setError(errorMessage(err));
       setBusy(false);
       return;
     }
     for (const env of envs) {
+      if (!scope.alive) return;
       if (done.has(env.name)) continue;
       try {
         await api.createEnvironment(org, project.slug, { name: env.name, tier: env.tier });
+        if (!scope.alive) return;
         done.add(env.name);
         setCreated({ project, envs: [...done] });
       } catch (err) {
-        await qc.invalidateQueries({ queryKey: keys.environments(org, project.slug) });
+        if (!scope.alive) return;
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: keys.environments(org, project.slug) }),
+          qc.invalidateQueries({ queryKey: projectPermissionsKey(org, project.slug) }),
+        ]);
+        if (!scope.alive) return;
         setError(
           <>
             Created <span className="font-mono">{project.slug}</span>, but <span className="font-mono">{env.name}</span>{" "}
@@ -119,7 +134,13 @@ export function NewProjectDialog({
         return;
       }
     }
-    await qc.invalidateQueries({ queryKey: keys.environments(org, project.slug) });
+    if (!scope.alive) return;
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: keys.environments(org, project.slug) }),
+      qc.invalidateQueries({ queryKey: projectPermissionsKey(org, project.slug) }),
+    ]);
+    // Ended meanwhile: no completion, and no navigation from a view that is gone.
+    if (!scope.alive) return;
     setBusy(false);
     toast.success(<>Created <span className="font-mono">{project.slug}</span></>, {
       description: done.size > 0 ? `With ${[...done].join(", ")}.` : "Add environments when you need them.",
@@ -194,7 +215,7 @@ export function NewProjectDialog({
 
         <fieldset disabled={!!created}>
           <legend className="mb-2 text-[13px] font-medium text-fg">Where does the contract live?</legend>
-          <div role="radiogroup" aria-label="Contract location" className="grid gap-3 sm:grid-cols-2">
+          <div role="radiogroup" aria-label="Contract location" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <AuthorityCard
               selected={authority === "git"}
               onSelect={() => setAuthority("git")}

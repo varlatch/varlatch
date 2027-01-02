@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React from "react";
-import { Info, Loader2 } from "lucide-react";
+import { ChevronRight, Info, Loader2 } from "lucide-react";
 import type { Tier } from "@varlatch/protocol";
 
 /**
@@ -36,6 +36,7 @@ export function Button({
   variant = "secondary",
   size = "md",
   loading = false,
+  long = false,
   icon,
   className,
   children,
@@ -45,18 +46,23 @@ export function Button({
   variant?: ButtonVariant | undefined;
   size?: ButtonSize | undefined;
   loading?: boolean | undefined;
+  /** The label is a sentence or holds a name: on a phone it takes more lines. */
+  long?: boolean | undefined;
   /** Leading icon. */
   icon?: React.ReactNode | undefined;
 }) {
   return (
     <button
       type="button"
+      // A dialog never starts on it (Dialog.tsx).
+      data-danger={variant.startsWith("danger") ? "" : undefined}
       disabled={disabled || loading}
       className={cn(
-        "inline-flex shrink-0 cursor-pointer select-none items-center justify-center whitespace-nowrap transition-colors",
+        "inline-flex shrink-0 cursor-pointer select-none items-center justify-center transition-colors",
+        long ? "max-w-full py-1 [overflow-wrap:anywhere]" : "whitespace-nowrap",
         "disabled:cursor-not-allowed disabled:opacity-45",
         BUTTON_VARIANTS[variant],
-        BUTTON_SIZES[size],
+        long ? BUTTON_SIZES[size].replace(/^h-/, "min-h-") : BUTTON_SIZES[size],
         className,
       )}
       {...props}
@@ -64,6 +70,46 @@ export function Button({
       {loading ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : icon}
       {children}
     </button>
+  );
+}
+
+/** Something few people need, one click away: closed until asked for, open while something in it needs a look. */
+export function Fold({
+  title,
+  open,
+  startOpen = false,
+  children,
+  className,
+  "data-testid": testId,
+}: {
+  title: React.ReactNode;
+  /** Something inside needs a look: open, and left open afterwards (it never closes under someone typing). */
+  open?: boolean | undefined;
+  /** Something inside is set: shown at first, and may be closed. */
+  startOpen?: boolean | undefined;
+  children: React.ReactNode;
+  className?: string;
+  "data-testid"?: string;
+}) {
+  const [asked, setAsked] = React.useState(startOpen || Boolean(open));
+  React.useEffect(() => {
+    if (open) setAsked(true);
+  }, [open]);
+  const shown = asked || Boolean(open);
+  return (
+    <details open={shown} className={cn("group rounded-lg border border-bd", className)} data-testid={testId}>
+      <summary
+        className="flex cursor-pointer select-none list-none items-center gap-2 px-3.5 py-2.5 text-[13px] font-medium text-muted hover:text-fg [&::-webkit-details-marker]:hidden"
+        onClick={(e) => {
+          e.preventDefault();
+          if (!open) setAsked((v) => !v);
+        }}
+      >
+        <ChevronRight size={14} className={cn("transition-transform", shown && "rotate-90")} aria-hidden="true" />
+        {title}
+      </summary>
+      <div className="border-t border-bd p-4">{children}</div>
+    </details>
   );
 }
 
@@ -146,6 +192,7 @@ export function Field({
   hint,
   error,
   htmlFor,
+  helpId,
   className,
   children,
 }: {
@@ -153,6 +200,8 @@ export function Field({
   hint?: React.ReactNode | undefined;
   error?: React.ReactNode | undefined;
   htmlFor?: string | undefined;
+  /** The id of the hint or error text, for the control's aria-describedby. */
+  helpId?: string | undefined;
   className?: string | undefined;
   children: React.ReactNode;
 }) {
@@ -163,9 +212,13 @@ export function Field({
       </label>
       {children}
       {error ? (
-        <p className="text-xs text-deny">{error}</p>
+        <p id={helpId} className="text-xs text-deny">
+          {error}
+        </p>
       ) : hint ? (
-        <p className="text-xs text-muted">{hint}</p>
+        <p id={helpId} className="text-xs text-muted">
+          {hint}
+        </p>
       ) : null}
     </div>
   );
@@ -256,7 +309,7 @@ export function SectionCard({
           <h2 className="text-[15px] font-semibold text-fg">{title}</h2>
           {description && <p className="mt-0.5 text-[13px] text-muted">{description}</p>}
         </div>
-        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+        {actions && <div className="flex max-w-full shrink-0 items-center gap-2">{actions}</div>}
       </header>
       <div className={bodyClassName}>{children}</div>
     </section>
@@ -310,13 +363,19 @@ const BADGE_TONES: Record<BadgeTone, string> = {
 /** Small outlined label: kinds, types, statuses. */
 export function Badge({
   tone = "neutral",
+  long = false,
   className,
   ...props
-}: React.ComponentProps<"span"> & { tone?: BadgeTone }) {
+}: React.ComponentProps<"span"> & {
+  tone?: BadgeTone;
+  /** It holds a name, not a word of ours: one wider than the screen breaks. */
+  long?: boolean | undefined;
+}) {
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-px text-[11px] font-medium leading-4",
+        "inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-px text-[11px] font-medium leading-4",
+        long ? "max-w-full [overflow-wrap:anywhere]" : "whitespace-nowrap",
         BADGE_TONES[tone],
         className,
       )}
@@ -489,7 +548,7 @@ export function Segmented<T extends string>({
           data-testid={o["data-testid"]}
           onClick={() => onChange(o.value)}
           className={cn(
-            "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 font-medium transition-colors",
+            "inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 font-medium transition-colors",
             size === "sm" ? "h-6 text-xs" : "h-7 text-[13px]",
             value === o.value ? "bg-raised text-fg shadow-sm ring-1 ring-bd" : "text-muted hover:text-fg",
           )}
@@ -542,7 +601,7 @@ export function EmptyState({
   actions?: React.ReactNode | undefined;
 }) {
   return (
-    <div className={cn("flex flex-col items-center px-6 py-12 text-center", className)} {...props}>
+    <div className={cn("flex flex-col items-center px-6 py-12 text-center [overflow-wrap:anywhere]", className)} {...props}>
       {icon && (
         <div className="mb-4 flex size-12 items-center justify-center rounded-xl border border-bd bg-inset text-muted">
           {icon}
@@ -585,13 +644,16 @@ export function Callout({
     neutral: "text-muted",
   } as const;
   return (
-    <div className={cn("flex items-start gap-3 rounded-lg border px-4 py-3 text-[13px]", tones[tone], className)} {...props}>
-      {icon && <span className={cn("mt-0.5 shrink-0", iconTone[tone])}>{icon}</span>}
-      <div className="min-w-0 flex-1">
-        {title && <p className="font-medium">{title}</p>}
-        {children && <div className={cn(title ? "mt-0.5 text-muted" : "text-fg/90")}>{children}</div>}
+    <div className={cn("flex flex-wrap items-start gap-3 rounded-lg border px-4 py-3 text-[13px] [overflow-wrap:anywhere]", tones[tone], className)} {...props}>
+      {/* Wide enough to read: on a phone the actions go below it. */}
+      <div className="flex min-w-0 flex-1 basis-56 items-start gap-3">
+        {icon && <span className={cn("mt-0.5 shrink-0", iconTone[tone])}>{icon}</span>}
+        <div className="min-w-0 flex-1">
+          {title && <p className="font-medium">{title}</p>}
+          {children && <div className={cn(title ? "mt-0.5 text-muted" : "text-fg/90")}>{children}</div>}
+        </div>
       </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {actions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }
@@ -610,7 +672,7 @@ export function InfoTip({ text, className }: { text: string; className?: string 
       </span>
       <span
         role="tooltip"
-        className="pointer-events-none absolute left-1/2 top-full z-40 mt-1.5 w-64 -translate-x-1/2 rounded-lg border border-bd bg-raised px-3 py-2 text-xs font-normal normal-case leading-relaxed text-fg opacity-0 shadow-pop transition-opacity group-focus-within:opacity-100 group-hover:opacity-100"
+        className="pointer-events-none absolute left-1/2 top-full z-40 mt-1.5 w-64 -translate-x-1/2 rounded-lg border border-bd bg-raised px-3 py-2 text-xs font-normal normal-case leading-relaxed text-fg shadow-pop hidden group-focus-within:block group-hover:block"
       >
         {text}
       </span>
@@ -620,10 +682,14 @@ export function InfoTip({ text, className }: { text: string; className?: string 
 
 /** Table styling helpers: consistent header, row and cell rhythm. */
 export const table = {
-  wrap: "overflow-x-auto",
+  // relative: what is absolutely placed inside (a sr-only header) scrolls with
+  // the table instead of widening the page.
+  wrap: "relative overflow-x-auto",
   table: "w-full border-collapse text-sm",
   th: "h-9 border-b border-bd px-4 text-left text-xs font-medium text-muted whitespace-nowrap",
   tr: "border-b border-bd last:border-b-0 transition-colors",
   trHover: "hover:bg-hover/60",
   td: "h-12 px-4 align-middle",
+  // Keeps a row's menu in reach on a phone, where the rest scrolls sideways.
+  pinned: "max-md:sticky max-md:right-0 max-md:bg-raised",
 };

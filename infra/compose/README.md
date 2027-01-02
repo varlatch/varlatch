@@ -1,12 +1,19 @@
-# Canonical Varlatch deployment (Docker Compose)
+# Docker Compose (0.23.0 and earlier)
+
+<a id="canonical-varlatch-deployment-docker-compose"></a>
+
+> Varlatch 0.50 and later do not use Docker Compose. Install them with
+> [Run an installation](../../docs/run-an-installation.md), and move an
+> installation that runs on Compose with
+> [Migrating to 0.50](../../docs/operations/migrate-to-0.50.md). This page
+> is for running the TypeScript releases, up to 0.23.0, until then. Links to
+> other pages here lead to 0.50's version; the
+> [0.23.0 documentation](https://github.com/varlatch/varlatch/tree/v0.23.0/docs)
+> has those of the Compose installation.
 
 This directory is Varlatch's deployment contract. Coolify deployments
 use this same Compose file through Coolify's Compose support: same topology,
 different UI clicks.
-
-New to Varlatch? [Getting started](https://github.com/varlatch/varlatch/blob/main/docs/getting-started.md) goes from
-nothing to `varlatch run` and is the shorter read. This page covers every
-deployment option.
 
 **What it runs:** `postgres`; `varlatchd`, the Secret Plane, after the
 one-shot `varlatch-migrate`; `convex-backend`, the Application Plane, whose
@@ -202,7 +209,7 @@ varlatch admin backup verify --in ./backups/ARCHIVE-ID.vltbak \
   --bek-file /secure/backup-key --kek-file /secure/root-kek-copy --record
 ```
 
-See [the backup and recovery runbook](https://github.com/varlatch/varlatch/blob/main/docs/operations/backup.md)
+See [the backup and recovery runbook](https://github.com/varlatch/varlatch/tree/v0.23.0/docs/operations/backup.md)
 for key custody, S3 destinations, scheduling, fresh-host restore, interrupted
 restore recovery, and scratch-space requirements. Keep `convex-supervisor.cjs`
 with the Compose file and preserve the `varlatch-state` volume.
@@ -221,7 +228,7 @@ attestations, and releases after 0.15.0 sign `SHA256SUMS` and the images:
 [Verifying a release](../../docs/operations/verify-release.md).
 
 The canonical path is the CLI, run on the host in this directory. Install it
-as described in [Install the operator CLI](../../docs/operations/backup.md#install-the-operator-cli),
+as described in [Install the operator CLI](https://github.com/varlatch/varlatch/tree/v0.23.0/docs/operations/backup.md#install-the-operator-cli),
 and replace it with the new release's file after each upgrade:
 
 ```sh
@@ -256,9 +263,9 @@ custody, the Docker Compose version) are listed but never block.
 is older than the release, the upgrade leaves the release's CLI as
 `varlatch-cli-<version>.cjs` here: use it from then on.
 
-### Outbound destinations after upgrading to 0.21.1
+### Outbound destinations after upgrading to 0.22.0
 
-From 0.21.1, varlatchd no longer connects to private, loopback or
+From 0.22.0, varlatchd no longer connects to private, loopback or
 link-local addresses on an Organization's behalf. A webhook receiver, a
 Coolify or Convex instance, or an OIDC issuer on your LAN, a Docker network
 or a tailnet needs an entry in `VARLATCH_OUTBOUND_ALLOW`, with the port when
@@ -281,7 +288,7 @@ varlatchd (adjust the network and image to yours):
 ```sh
 docker run --rm --network <compose-project>_default \
   -e VARLATCH_DATABASE_URL=postgres://varlatchd_runtime:<password>@postgres:5432/varlatch \
-  ghcr.io/varlatch/varlatchd:0.21.1 admin outbound check
+  ghcr.io/varlatch/varlatchd:0.22.0 admin outbound check
 ```
 
 OIDC issuers whose discovery document or JWKS answers with a redirect stop
@@ -295,7 +302,7 @@ The dashboard never upgrades Varlatch, and neither varlatchd nor the browser
 looks for releases. `varlatch upgrade --check` on the host does: when it
 asks GitHub for the latest release (no version, no `--release-dir`), it also
 records what it found in this installation, and Installation Admins see it
-under **Installation settings → Release**, with the command to run here.
+under **Server → Updates**, with the command to run here.
 
 ```sh
 varlatch upgrade --check --dir /srv/varlatch
@@ -324,7 +331,7 @@ applies the change. `varlatch doctor` warns when the file exists but
 when a later setup run changes that list.
 
 For the published v0.7.0 release, use the 0.8.0 or newer CLI and plan an offline
-maintenance window: see the [first-upgrade bridge](../../docs/operations/backup.md#first-upgrade-from-the-published-v070-release).
+maintenance window: see the [first-upgrade bridge](https://github.com/varlatch/varlatch/tree/v0.23.0/docs/operations/backup.md#first-upgrade-from-the-published-v070-release).
 Disable unattended Coolify upgrades; every schema-changing deployment needs
 this archive/verification step first.
 
@@ -371,7 +378,7 @@ started with non-default files or project name, set Compose's own
 `docker compose down --volumes --rmi all` in the installation's directory,
 then delete the directory. This erases every value and every key on the
 host, so only a backup and the off-host recovery keys bring anything back.
-[What Varlatch puts on your machine](../../docs/getting-started.md#what-varlatch-puts-on-your-machine)
+[What Varlatch puts on your machine](../../docs/reference/uninstall.md#what-varlatch-puts-on-your-machine)
 lists everything setup and the CLI write, and what to remove outside the
 host.
 
@@ -395,7 +402,7 @@ through the host, made explicit and audited here.
 A passkey enrolled through a recovery link, like one from `varlatch admin
 reenroll`, is trusted. It is also the way back for a person whose passkeys
 are all unconfirmed or lost: a session cannot make a passkey trusted on its
-own (see [Your passkeys](../../docs/getting-started.md#your-passkeys)).
+own (see [Your passkeys](../../docs/reference/passkeys-and-sessions.md#your-passkeys)).
 
 When nobody can give the approval an organization's security controls ask
 for (a lost passkey, say), set them back to off from the host:
@@ -412,6 +419,22 @@ It sets the named controls to off, closes their open approvals and records
 organization's deletion, suspended machine identities, passkeys or grants.
 See [Security controls and
 approvals](../../docs/reference/security-controls.md#the-way-back-the-host-operators-reset).
+
+When an organization is frozen for an incident and nobody can give the
+approval its lift needs, or a deploy must go out now, lift it from the host:
+
+```sh
+docker compose exec varlatchd node dist/cli.js admin unfreeze --org <slug> --confirm <slug>
+# or, with the CLI, in this directory:
+varlatch admin unfreeze --org <slug> --confirm <slug>
+```
+
+It closes the open approvals for a lift and records `organization.unfrozen`
+with no actor. The security reset never lifts a freeze. Before anyone relies
+on the freeze, keep a deploy and rollback credential for this installation
+outside Varlatch: a freeze stops every deploy whose credentials Varlatch
+serves, a rollback of Varlatch itself included. See
+[Incident freeze](../../docs/reference/incident-freeze.md).
 
 ## Optional Tailscale integration
 
@@ -451,7 +474,7 @@ are tailnet only. Its device is checked on every request; only the
 dashboard's origin may read from the endpoint, and only values. Add a
 tailnet access rule for port 8688 for the devices that may use it: setup
 prints one to start from. See
-[Tailnet browser endpoint](../../docs/self-hosting/configuration.md#tailnet-browser-endpoint).
+[Tailnet browser endpoint](https://github.com/varlatch/varlatch/tree/v0.23.0/docs/self-hosting/configuration.md#tailnet-browser-endpoint).
 
 The overlay needs Docker Compose 2.24 or newer (it uses `!reset` to drop
 varlatchd's own port mapping; the sidecar publishes 8686 instead). Earlier
@@ -485,8 +508,10 @@ Entries are compose service or container names, which are resolved again every 1
 
 `VARLATCH_SYNC=off` disables outbound sync. `VARLATCH_SYNC_ADAPTERS=github-actions,coolify` restricts adapters; an empty value allows the built-in set. Both settings are forwarded by canonical Compose.
 
+`VARLATCH_AUDIT_EXPORT=off` turns off the audit export to object storage for the whole installation: nothing is delivered, no export can be set up or changed, and organizations can still remove theirs. It is on by default and forwarded by canonical Compose; nothing is sent anywhere until an organization's admin sets up an export. See [Audit export](../../docs/reference/audit-export.md).
+
 `varlatch upgrade` writes a pending manifest while applying a release and promotes it only when the upgrade gate passes. If it fails, retry the same target version; the original `*.pre-<version>` files are preserved.
 
-`./scripts/ci-e2e.sh` from the repository root creates a disposable Compose project with temporary credentials, loopback ports, and volumes, then removes that project on exit. It does not reset an existing installation.
+`./scripts/ci-e2e.sh` from the repository root runs the signed 0.22.0 server and CLI in a disposable Compose project with temporary credentials, loopback ports, and volumes, then removes that project on exit. It does not reset an existing installation.
 
 Historical webhook URL audit fields are redacted on API export and delivery. Previously written database records and backups remain immutable; rotate any webhook URL tokens that were exposed under older versions.

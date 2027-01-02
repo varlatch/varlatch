@@ -5,12 +5,17 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Check, ChevronDown, ChevronRight, Plus, UserPlus } from "lucide-react";
 import type { Environment, Project, Tier } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
+import { useViewScope } from "../../lib/orgView";
 import { Button, cn } from "../../components/ui";
 import { CodeBlock } from "../../components/CodeBlock";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
+import { useOrganizationPermission, useOrganizationRole } from "../access/shared";
+import { projectPermissionsKey } from "../security-controls/keys";
 import { contractItems } from "./health";
-import { keys, sortEnvironments } from "./hooks";
+import { keys, sortEnvironments, useCapability } from "./hooks";
+import { environmentCreationAccess, useProjectPermissions } from "./permissions";
+import { CLI_DOWNLOAD_CAPABILITY, detectOs, installLine } from "../../lib/installCli";
 import { NewEnvironmentDialog } from "./NewEnvironmentDialog";
 
 /**
@@ -41,20 +46,24 @@ export type OnboardingState = {
 
 export function useOnboarding(org: string, projects: Project[] | undefined): OnboardingState {
   const { api } = useSession();
+  const isViewer = useOrganizationRole(org) === "viewer";
+  const mayManageOrgProjects = useOrganizationPermission(org, "project.manage") !== "denied";
+  const skipOnboarding = isViewer && !mayManageOrgProjects;
+  const identityRead = useOrganizationPermission(org, "identity.read");
   // The founding project drives the steps and the git-vs-managed branch.
   const target = projects?.[0] ?? null;
   const slug = target?.slug ?? "";
   const envs = useQuery({
     queryKey: keys.environments(org, slug),
     queryFn: () => api.listEnvironments(org, slug),
-    enabled: target !== null,
+    enabled: !skipOnboarding && target !== null,
   });
   // No active revision: nothing to fetch (the project list refreshes on contract events).
   const hasContract = target !== null && target.activeContractRevisionId !== null;
   const contract = useQuery({
     queryKey: keys.contract(org, slug),
     queryFn: () => api.getActiveContract(org, slug),
-    enabled: hasContract,
+    enabled: !skipOnboarding && hasContract,
     retry: false,
   });
   // Access metadata may be beyond this caller's authority; a failure hides
@@ -62,6 +71,7 @@ export function useOnboarding(org: string, projects: Project[] | undefined): Onb
   const identities = useQuery({
     queryKey: ["identities", org],
     queryFn: () => api.listIdentities(org),
+    enabled: !skipOnboarding && identityRead !== "denied",
     retry: false,
   });
   const environments = sortEnvironments(envs.data?.items ?? []);
@@ -70,14 +80,19 @@ export function useOnboarding(org: string, projects: Project[] | undefined): Onb
     queries: roots.map((env) => ({
       queryKey: keys.effectiveMeta(org, slug, env.name),
       queryFn: () => api.effectiveConfiguration(org, slug, env.name),
-      enabled: target !== null,
+      enabled: !skipOnboarding && target !== null,
       retry: false,
     })),
   });
 
+  const last = useRef<{ org: string; state: OnboardingState } | null>(null);
+  if (skipOnboarding) {
+    return { ...EMPTY, ready: true, visible: false };
+  }
+
   const done: Record<StepId, boolean> = {
     project: target !== null,
-    contract: hasContract && Boolean(contract.data),
+    contract: hasContract && (Boolean(contract.data) || typeof target?.activeContractRevisionId === "string"),
     environments: roots.length > 0,
     values: presence.some((q) => (q.data?.items.length ?? 0) > 0),
   };
@@ -93,7 +108,6 @@ export function useOnboarding(org: string, projects: Project[] | undefined): Onb
     : null;
   // While new checks load (a project or environment just appeared), keep
   // showing the last settled state instead of flashing unchecked steps.
-  const last = useRef<{ org: string; state: OnboardingState } | null>(null);
   if (settling) {
     return last.current?.org === org ? last.current.state : { ...EMPTY, ready: false };
   }
@@ -145,8 +159,12 @@ export function Onboarding({
   const toggle = (s: StepId) => setToggled((t) => ({ ...t, [s]: !isOpen(s) }));
   const [addingEnv, setAddingEnv] = useState(false);
   const navigate = useNavigate();
+  const mayManageOrgProjects = useOrganizationPermission(org, "project.manage") !== "denied";
+  const perms = useProjectPermissions(org, target?.slug ?? "", Boolean(target));
+  const { canCreateRoot, manageableParentIds, canCreateEnv } = environmentCreationAccess(perms, state.environments);
 
   const origin = window.location.origin;
+  const servesCli = useCapability(CLI_DOWNLOAD_CAPABILITY);
   const slug = target?.slug ?? "<project>";
   const git = target?.contractAuthority !== "managed";
   const firstItem = state.itemNames[0] ?? "DATABASE_URL";
@@ -198,11 +216,16 @@ export function Onboarding({
           <p className="text-[13px] text-muted">
             <Link className="link" to={`/o/${org}/p/${target.slug}`}>
               Open {target.slug}
-            </Link>{" "}
-            or{" "}
-            <button type="button" className="link cursor-pointer" onClick={onNewProject}>
-              create another project
-            </button>
+            </Link>
+            {mayManageOrgProjects && (
+              <>
+                {" "}
+                or{" "}
+                <button type="button" className="link cursor-pointer" onClick={onNewProject}>
+                  create another project
+                </button>
+              </>
+            )}
             .
           </p>
         ) : (
@@ -249,8 +272,10 @@ export function Onboarding({
               <CodeBlock
                 numbered
                 lines={[
+                  ...(servesCli ? [installLine(origin, detectOs())] : []),
                   `varlatch login --server ${origin}`,
-                  `varlatch init --org ${org} --project ${slug}`,
+                  // Always the server: a default from an earlier sign-in may name another installation (ADR-0058).
+                  `varlatch init --org ${org} --project ${slug} --server ${origin}`,
                   "varlatch contract push --schema .env.schema",
                   "varlatch contract activate <revision>",
                 ]}
@@ -288,7 +313,7 @@ export function Onboarding({
             : "development, staging and production, in one click"
         }
         action={
-          target && !done.environments && !isOpen("environments") ? (
+          target && canCreateRoot && !done.environments && !isOpen("environments") ? (
             <CreateStandardEnvironments org={org} project={target.slug} existing={state.environments} />
           ) : undefined
         }
@@ -298,12 +323,21 @@ export function Onboarding({
             <p className="text-[13px] text-muted">
               Each environment has a tier. Production-tier saves always ask for an explicit acknowledgement.
             </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <CreateStandardEnvironments org={org} project={target.slug} existing={state.environments} />
-              <Button variant="ghost" icon={<Plus size={15} />} onClick={() => setAddingEnv(true)}>
-                Another environment…
-              </Button>
-            </div>
+            {(canCreateRoot || canCreateEnv) && (
+              <div className="flex flex-wrap items-center gap-2">
+                {canCreateRoot && <CreateStandardEnvironments org={org} project={target.slug} existing={state.environments} />}
+                {canCreateEnv && (
+                  <Button
+                    variant="ghost"
+                    icon={<Plus size={15} />}
+                    data-testid="onboarding-another-environment"
+                    onClick={() => setAddingEnv(true)}
+                  >
+                    Another environment…
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </Step>
@@ -360,12 +394,14 @@ export function Onboarding({
         </section>
       )}
       {state.people && <Recommended org={org} people={state.people} />}
-      {addingEnv && target && (
+      {addingEnv && target && canCreateEnv && (
         <NewEnvironmentDialog
           org={org}
           project={target.slug}
           environments={state.environments}
           open
+          canCreateRoot={canCreateRoot}
+          manageableParentIds={manageableParentIds}
           onClose={() => setAddingEnv(false)}
         />
       )}
@@ -463,8 +499,9 @@ function Step({
 }
 
 /** Creates whichever of development, staging and production are missing. */
-function CreateStandardEnvironments({ org, project, existing }: { org: string; project: string; existing: Environment[] }) {
+export function CreateStandardEnvironments({ org, project, existing }: { org: string; project: string; existing: Environment[] }) {
   const { api } = useSession();
+  const scope = useViewScope();
   const qc = useQueryClient();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -474,18 +511,28 @@ function CreateStandardEnvironments({ org, project, existing }: { org: string; p
     setBusy(true);
     const made: string[] = [];
     try {
+      // Once the view has ended (the caller's role changed), nothing more
+      // happens here: checked as each write settles, succeeded or failed.
       for (const tier of missing) {
+        if (!scope.alive) return;
         await api.createEnvironment(org, project, { name: tier, tier });
+        if (!scope.alive) return;
         made.push(tier);
       }
       toast.success(`Created ${made.join(", ")}`, { description: `in ${project}` });
     } catch (err) {
+      if (!scope.alive) return;
       toast.error(made.length ? `Created ${made.join(", ")}, then stopped` : "Could not create the environments", {
         description: errorMessage(err),
       });
     } finally {
-      setBusy(false);
-      await qc.invalidateQueries({ queryKey: keys.environments(org, project) });
+      if (scope.alive) {
+        setBusy(false);
+        await Promise.all([
+          qc.invalidateQueries({ queryKey: keys.environments(org, project) }),
+          qc.invalidateQueries({ queryKey: projectPermissionsKey(org, project) }),
+        ]);
+      }
     }
   };
   return (

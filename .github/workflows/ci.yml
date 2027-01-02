@@ -2,26 +2,41 @@ name: CI
 
 # Tiers: a draft pull request runs nothing. Marking it ready for review starts
 # its first run (`pnpm ready` does that once `pnpm verify` passes locally), and
-# from then on every push runs the fast checks (test, python-accessor,
-# secret-scan, docker, e2e), with two cuts. The test job tests only the
-# packages the pull request changes and every package that depends on them,
+# from then on every push runs the fast checks (test, test-server,
+# python-accessor, secret-scan, docker, e2e), with two cuts. The test jobs
+# (test-server has the server's tests, test every other package's) test only
+# the packages the pull request changes and every package that depends on them,
 # unless it changes a file outside the workspace packages that is not
 # documentation (the lockfile, the root manifests, tsconfig.base.json,
 # scripts/, infra/, CI itself), which tests every package. A pull request
 # that changes only documentation no check reads (*.md and docs/, but not
 # CHANGELOG.md or THIRD-PARTY-NOTICES.md) skips python-accessor, docker, and
-# e2e; the test job's checks and secret-scan still run. The slow suites
+# e2e; the test job's checks and secret-scan still run. Go files (go/ and
+# go.yml, which go.yml checks; ADR-0059) count the same way: a pull request
+# that changes only Go files and documentation runs the test job's
+# repository-wide checks (licenses, notices) and secret-scan, and no
+# package's tests, except for the Go test data a package's tests produce or
+# read (scripts/ci-changes.sh). The server's (SHARED) and packages/sync's
+# count as code and select @varlatch/varlatchd (in test-server) and
+# @varlatch/sync, with the other code jobs; the Go CLI's select
+# @varlatch/cli in the test job, and with it @varlatch/accessor-python (as
+# any CLI change does), and nothing else. The slow suites
 # (multi-arch, contributor-setup, and the recovery and install-lifecycle steps
 # of backup-recovery) run on a pull request only when it touches what they
-# guard. A push to main (a merge) runs the fast checks with every package's
-# tests, so every merge commit has a recorded full pass. Everything runs
+# guard. A merge group (the merge queue) runs a pull request's tiers with
+# every package's tests, on the exact commit that then lands on main, so
+# every merge commit has a recorded full pass; main runs no CI of its own on
+# a merge, since that would test the same commit twice. Everything runs
 # nightly on main when main has new commits, on manual dispatch, and before
 # every release (release.yml calls this workflow).
 on:
-  push:
-    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # The merge queue (ADR-0059 workflow, 2026-11-17): each queued pull
+  # request is tested again on top of main and the pull requests ahead of it,
+  # with the same tiers as its pull request run; ci-ok is the required check.
+  merge_group:
+    types: [checks_requested]
   workflow_call:
   workflow_dispatch:
   schedule:
@@ -56,6 +71,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ${{ vars.CI_RUNNER || needs.changes.outputs.runner }}
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:17.6
@@ -71,14 +87,17 @@ jobs:
           # A pull request's tests are selected by a diff with its base. The
           # depths are strings: in an expression, a numeric 0 is falsy, so
           # `&& 0 || 1` always gave 1, and the base commit was missing.
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          fetch-depth: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '0' || '1' }}
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
-          version: 12.3.4
+          version: 12.29.0
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 26
+          # Contract Semantics are defined by ada 4.0.0, as Node.js carries it
+          # up to 26.15.0 and go/lib/whatwg ports it. 26.15.1 has ada 4.1.1,
+          # which refuses hosts such as 1.<Hebrew letter>. Move all of them together.
+          node-version: "26.15.0"
           cache: pnpm
 
       - name: Install (frozen lockfile)
@@ -99,14 +118,32 @@ jobs:
       - name: Coolify Compose file is generated and current
         run: pnpm compose:check
 
+      # The notices list the Go modules linked into varlatch and varlatchd
+      # too (ADR-0059), read with the Go toolchain go.yml uses.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.27.5
+          cache-dependency-path: go/go.sum
+
       # THIRD-PARTY-NOTICES.md ships in every image and release (ADR-0037
-      # D1); a dependency or image change without regeneration fails here.
+      # D1); a dependency, image or Go module change without regeneration
+      # fails here, and so does a Go module whose license is not recorded
+      # in scripts/go-module-licenses.json after reading its texts.
       - name: Third-party notices are generated and current
         run: pnpm notices:check
 
       # ADR-0021's split: SPDX headers, package.json fields, LICENSE files.
       - name: Every file and package matches the license map
         run: pnpm license:check
+
+      # The conformance runner's own logic, and that its inventory, plan and
+      # suites agree (scripts/conformance/README.md). No stack needed.
+      - name: Conformance runner unit tests
+        run: pnpm test:conformance
+
+      # The winget manifests the winget workflow writes for a release.
+      - name: winget manifest generator tests
+        run: node --test packaging/winget/
 
       # The release notes are the changelog section of the version being
       # released; a release without one fails at tag time, so fail here.
@@ -130,30 +167,6 @@ jobs:
           pnpm test
           pnpm build
 
-      # The release workflow builds its files in the repository root; do the
-      # same here, with placeholder digests, so it cannot first fail at tag time.
-      - name: Release files build from the repository root
-        run: |
-          VERSION=$(node -p "require('./packages/backup/src/release.json').version")
-          D=$(printf 'a%.0s' $(seq 64))
-          node infra/release/build-release-artifacts.mjs "$VERSION" \
-            --image "varlatchd=ghcr.io/ci/varlatchd:${VERSION}@sha256:${D}" \
-            --image "varlatch-web=ghcr.io/ci/varlatch-web:${VERSION}@sha256:${D}" \
-            --image "convex-deploy=ghcr.io/ci/varlatch-convex-deploy:${VERSION}@sha256:${D}"
-          sha256sum -c SHA256SUMS
-
-      # The release ships apps/cli/dist/varlatch.cjs as the operator CLI; a
-      # dependency that stops bundling cleanly must fail here, not at tag time.
-      - name: CLI bundle smoke
-        run: |
-          node apps/cli/dist/varlatch.cjs --version
-          grep -q "varlatch admin backup" <<< "$(node apps/cli/dist/varlatch.cjs)"
-          # Loads the backup + S3 modules; fails on argument validation.
-          set +e; output=$(node apps/cli/dist/varlatch.cjs admin backup verify 2>&1); set -e
-          grep -q -- "--bek-file" <<< "$output"
-          # The MCP server ships in the same bundle (ADR-0043 Decision 9).
-          node infra/release/smoke-mcp.mjs apps/cli/dist/varlatch.cjs
-
       - name: Typecheck
         run: pnpm typecheck
 
@@ -163,27 +176,33 @@ jobs:
       # package as a change to the workspace root, which no package depends
       # on, so such a file would select no tests; the changes job answers
       # tests=all for any such file that is not documentation. Every other
-      # event tests every package. Build and typecheck always cover everything.
+      # event tests every package. Build and typecheck always cover
+      # everything. The server's tests run in test-server, beside this job.
       - name: Test
         env:
-          TESTS: ${{ github.event_name == 'pull_request' && needs.changes.outputs.tests || 'all' }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          TESTS: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.tests || 'all' }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HOSTED: ${{ needs.changes.outputs.hosted }}
         run: |
+          # One package at a time: overlapping suites can starve multi-process
+          # CLI tests of CPU. Two workers on the three-CPU self-hosted slots,
+          # where two full runs with more hit their deadlines (including the
+          # 0.13 control); one per CPU but one on a hosted runner.
+          workers=2
+          if [ "$HOSTED" = true ]; then workers=$(( $(nproc) - 1 )); fi
+          echo "$(nproc) CPUs: ${workers} test workers."
           if [ "$TESTS" != affected ]; then
-            # Match local verification on the three-CPU self-hosted slots:
-            # overlapping suites can starve multi-process CLI tests of CPU.
-            # Two full runs hit their deadlines, including the 0.13 control.
-            pnpm -r --workspace-concurrency=1 test --maxWorkers=2
+            pnpm -r --workspace-concurrency=1 test --maxWorkers="$workers"
             exit 0
           fi
           packages=$(scripts/ci-changes.sh affected "$BASE")
           if [ -z "$packages" ]; then
-            echo "No package changed: no package tests to run."
+            echo "No workspace package changed: no package tests to run here."
             exit 0
           fi
           filters=()
           while read -r name; do filters+=(--filter "$name"); done <<< "$packages"
-          pnpm --workspace-concurrency=1 "${filters[@]}" test --maxWorkers=2
+          pnpm --workspace-concurrency=1 "${filters[@]}" test --maxWorkers="$workers"
 
   # The Typed Accessor for Python on the oldest and newest Python it
   # supports, each with the standard library only and with a pinned ada-url:
@@ -194,6 +213,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ${{ vars.CI_RUNNER || needs.changes.outputs.runner }}
+    timeout-minutes: 15
     env:
       VARLATCH_REQUIRE_NODE: "1"
       ADA_URL: ada-url==4.0.0
@@ -201,14 +221,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
-          version: 12.3.4
+          version: 12.29.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 26
+          # The version of the test job, for the same reason.
+          node-version: "26.15.0"
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Build the CLI and what it embeds
-        run: pnpm --filter @varlatch/protocol generate && pnpm --filter "@varlatch/cli..." build
+      - name: Build the Python accessor and its dependencies
+        run: pnpm --filter @varlatch/protocol generate && pnpm --filter "@varlatch/accessor-python..." build
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
       - name: Python 3.10 and 3.14, without and with ada-url
         working-directory: packages/accessor-python
@@ -222,13 +243,19 @@ jobs:
             echo "::endgroup::"
           done
 
-  # Every commit this workflow sees is scanned, not just the diff: a secret
-  # in history is published with the repository (ADR-0037 D6). Values are
+  # Every commit in the checked-out history is scanned, not just the diff: a
+  # secret in history is published with the repository (ADR-0037 D6). That is
+  # the history of the commit under test (a pull request's merge with its
+  # base, or the pushed branch), read with that commit's own .gitleaks.toml.
+  # Other branches are scanned in their own pull requests, with their own
+  # config: scanning every fetched ref here read an open branch's synthetic
+  # fixtures with an allowlist that only that branch carries. Values are
   # redacted from the log.
   secret-scan:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ${{ vars.CI_RUNNER || needs.changes.outputs.runner }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -238,133 +265,26 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" \
             -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
             ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            git /repo --log-opts=--all --redact=100 --no-banner
-
-  docker:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ vars.CI_RUNNER || needs.changes.outputs.runner }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Build varlatchd image
-        run: docker build -f services/varlatchd/Dockerfile -t varlatchd:ci .
-      - name: Image smoke — entrypoint help paths
-        run: |
-          set +e
-          output=$(docker run --rm varlatchd:ci unknown-command 2>&1)
-          status=$?
-          set -e
-          test "$status" -eq 1
-          grep -q "Commands:" <<< "$output"
-          docker run --rm --entrypoint node varlatchd:ci -e "console.log('node ok')"
-      - name: Image smoke — shipped operator CLI (host backups extract it)
-        run: |
-          docker run --rm --entrypoint node varlatchd:ci /opt/varlatch/varlatch.cjs --version
-          # The image's copy carries the MCP server too (ADR-0043 Decision 9).
-          docker run --rm --entrypoint node -v "$PWD/infra/release/smoke-mcp.mjs:/tmp/smoke-mcp.mjs:ro" varlatchd:ci /tmp/smoke-mcp.mjs /opt/varlatch/varlatch.cjs
-          for f in varlatch.cjs host-backup/run.sh host-backup/verify-remote.sh; do
-            test "$(docker run --rm --entrypoint stat varlatchd:ci -c '%U %a' /opt/varlatch/$f)" = "root 644"
-          done
-      - name: Host backup scripts lint
-        run: shellcheck -x infra/host-backup/*.sh
-
-  # Release images are built for linux/amd64 and linux/arm64 (ADR-0037 D5).
-  # A change that breaks either architecture fails here, not at tag time; the
-  # arm64 smoke runs under emulation (the release runs a full suite on arm64
-  # hardware).
-  multi-arch:
-    needs: changes
-    if: needs.changes.outputs.multiarch == 'true'
-    runs-on: ${{ vars.CI_RUNNER || needs.changes.outputs.runner }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-      - name: Build every image for both architectures
-        run: |
-          for dockerfile in services/varlatchd/Dockerfile apps/web/Dockerfile infra/compose/convex-deploy.Dockerfile; do
-            docker buildx build --platform linux/amd64,linux/arm64 -f "$dockerfile" .
-          done
-      - name: arm64 smoke
-        run: |
-          docker buildx build --platform linux/arm64 --load -t varlatchd:arm64 -f services/varlatchd/Dockerfile .
-          test "$(docker image inspect varlatchd:arm64 --format '{{.Architecture}}')" = arm64
-          set +e
-          output=$(docker run --rm --platform linux/arm64 varlatchd:arm64 unknown-command 2>&1)
-          status=$?
-          set -e
-          test "$status" -eq 1
-          grep -q "Commands:" <<< "$output"
-          docker run --rm --platform linux/arm64 --entrypoint node varlatchd:arm64 /opt/varlatch/varlatch.cjs --version
-
-  # The contributor setup (ADR-0037 D7) is only documented if it works:
-  # `pnpm dev:up` from a clean checkout, sign-in, CLI, restart, and reset.
-  contributor-setup:
-    needs: changes
-    if: needs.changes.outputs.contributor == 'true'
-    runs-on: ${{ vars.CI_RUNNER || needs.changes.outputs.runner }}
-    # Public logs: every line of this job's steps is masked (scripts/ci-shell.sh).
-    defaults:
-      run:
-        shell: bash scripts/ci-shell.sh {0}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
-        with:
-          version: 12.3.4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @varlatch/protocol generate && pnpm build
-      - name: Install Chromium
-        run: pnpm --filter @varlatch/varlatchd exec playwright install --with-deps chromium
-      - name: Contributor setup end to end
-        run: ./scripts/test-dev-setup.sh
-
-  # Clean-room browser E2E: fresh canonical stack, passkey bootstrap with a
-  # virtual authenticator, dashboard, and CLI browser-handoff login.
-  e2e:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ vars.CI_RUNNER || needs.changes.outputs.runner }}
-    # Public logs: every line of this job's steps is masked (scripts/ci-shell.sh).
-    defaults:
-      run:
-        shell: bash scripts/ci-shell.sh {0}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
-        with:
-          version: 12.3.4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @varlatch/protocol generate && pnpm build
-      - name: Install Chromium
-        run: pnpm --filter @varlatch/varlatchd exec playwright install --with-deps chromium
-      - name: Run clean-room E2E suites
-        run: ./scripts/ci-e2e.sh
+            git /repo --log-opts=HEAD --redact=100 --no-banner
 
   # Which tiers run. A draft pull request runs nothing. Any other pull request
   # runs the fast checks, except that one changing only documentation no check
-  # reads skips python-accessor, docker, and e2e (code=false); its test job
-  # tests the changed packages and their dependents, or every package when it
-  # changes a shared file (tests=affected or all; scripts/ci-changes.sh has
-  # the rules). Each slow suite runs only when the pull request touches what
-  # it guards; tests (*/test/) never trigger one, and a pull request that
-  # changes only documentation triggers none. A push to main runs only the
-  # fast checks, in full. A scheduled run skips everything when main has no
-  # commits since the last one; any other event runs everything, including a
-  # release: release.yml calls this workflow on a tag push, which must not
-  # count as a push to main.
+  # reads, or only Go files (go.yml checks them), skips python-accessor,
+  # docker, and e2e (code=false); its test job tests the changed packages and
+  # their dependents, or every package when it changes a shared file
+  # (tests=affected or all; scripts/ci-changes.sh has the rules). Each slow
+  # suite runs only when the pull request touches what it guards; tests
+  # (*/test/) never trigger one, and a pull request that changes only
+  # documentation or Go files triggers none. A merge group runs its pull
+  # request's tiers with every package's tests. A scheduled run skips
+  # everything when main has no commits since the last one; any other event
+  # runs everything, including a release (release.yml calls this workflow on
+  # a tag push).
   changes:
     needs: hosted-runner
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ vars.CI_RUNNER || (needs.hosted-runner.outputs.available == 'true' && 'ubuntu-latest') || 'varlatch-ci' }}
+    timeout-minutes: 5
     outputs:
       runner: ${{ steps.runner.outputs.runner }}
       hosted: ${{ steps.runner.outputs.hosted }}
@@ -375,6 +295,8 @@ jobs:
       contributor: ${{ steps.filter.outputs.contributor }}
       recovery: ${{ steps.filter.outputs.recovery }}
       lifecycle: ${{ steps.filter.outputs.lifecycle }}
+      installers: ${{ steps.filter.outputs.installers }}
+      conformance: ${{ steps.filter.outputs.conformance }}
     steps:
       - name: Runner for this run
         id: runner
@@ -400,22 +322,17 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          # A merge group's base is main's head when it was queued.
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
-          tiers="multiarch contributor recovery lifecycle"
+          tiers="multiarch contributor recovery lifecycle installers conformance"
           if [ "$EVENT" = schedule ] && [ -z "$(git log -1 --since='25 hours ago' --format=%H)" ]; then
             echo "No commits on main since the last nightly run; skipping."
             for t in run code $tiers; do echo "$t=false"; done >> "$GITHUB_OUTPUT"
             echo "tests=all" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
-            echo "A push to main: the fast checks only, with every package's tests."
-            printf '%s\n' run=true code=true tests=all >> "$GITHUB_OUTPUT"
-            for t in $tiers; do echo "$t=false"; done >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "$EVENT" != pull_request ]; then
+          if [ "$EVENT" != pull_request ] && [ "$EVENT" != merge_group ]; then
             echo "Every tier runs ($EVENT on $REF)."
             for t in run code $tiers; do echo "$t=true"; done >> "$GITHUB_OUTPUT"
             echo "tests=all" >> "$GITHUB_OUTPUT"
@@ -425,10 +342,15 @@ jobs:
           changed=$(git diff --no-renames --name-only "$BASE" HEAD)
           # code=true|false and tests=affected|all, shared with `pnpm verify`.
           selected=$(scripts/ci-changes.sh classify <<< "$changed")
+          # A merge group tests every package: its commit is the one that
+          # lands on main, which runs no CI of its own.
+          if [ "$EVENT" = merge_group ]; then
+            selected=${selected/tests=affected/tests=all}
+          fi
           echo "run=true" >> "$GITHUB_OUTPUT"
           echo "$selected" >> "$GITHUB_OUTPUT"
           if grep -qx code=false <<< "$selected"; then
-            echo "Documentation only: no slow suite runs."
+            echo "Documentation or Go files only: no slow suite runs."
             for t in $tiers; do echo "$t=false"; done >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -444,6 +366,11 @@ jobs:
             # Convex mirror, the backup CLI.
             [recovery]="$shared|^services/varlatchd/src/(backup|db|crypto|mirror)/|^services/varlatchd/src/(cli|control-entry|config)\.ts$|^packages/backup/|^apps/cli/src/(backup|legacyBackup|maintenance)\.ts$|^convex/convex/(schema|mirror)\.ts$|^infra/|^scripts/(test-backup|fixtures/)"
             # Installing, upgrading and adopting an installation, and its ingress.
+            # The install scripts an installation serves (ADR-0058), on Windows too.
+            [installers]='^\.github/workflows/ci\.yml$|^services/varlatchd/src/http/cliDownload\.ts$|^scripts/test-installers\.mjs$'
+            # The conformance harness, its suites, and ci-e2e.sh: the run with a
+            # released CLI (e2e-cli) checks the harness before merge.
+            [conformance]='^\.github/workflows/ci\.yml$|^\.github/actions/minio-image/|^scripts/ci-pull-image\.sh$|^scripts/conformance/|^scripts/ci-e2e\.sh$|^apps/web/scripts/e2e-[^/]*\.mjs$|^services/varlatchd/scripts/e2e-[^/]*\.mjs$'
             [lifecycle]="$shared|^services/varlatchd/src/(tailnet|enroll)/|^services/varlatchd/src/(control-entry|config|netns-watchdog)\.ts$|^services/varlatchd/src/(domain/bootstrap|auth/humanauth|cli)\.ts$|^apps/cli/src/(setup|adopt|upgrade|doctor|move|moveState)\.ts$|^infra/|^scripts/(test-backup-upgrade|test-prod-shape|test-adopt|test-sidecar-restart|test-ingress|test-setup|test-move|fixtures/)"
           )
           for t in $tiers; do
@@ -468,84 +395,34 @@ jobs:
       - id: probe
         run: echo "available=true" >> "$GITHUB_OUTPUT"
 
-  # Recovery steps guard backup and restore; lifecycle steps guard installing,
-  # upgrading and adopting. Each runs when its tier does.
-  backup-recovery:
-    needs: changes
-    if: needs.changes.outputs.recovery == 'true' || needs.changes.outputs.lifecycle == 'true'
-    runs-on: ${{ vars.CI_RUNNER || needs.changes.outputs.runner }}
-    # Public logs: every line of this job's steps is masked (scripts/ci-shell.sh).
-    defaults:
-      run:
-        shell: bash scripts/ci-shell.sh {0}
-    # The self-hosted runner is much smaller than a hosted one.
-    timeout-minutes: ${{ !vars.CI_RUNNER && needs.changes.outputs.hosted == 'true' && 45 || 180 }}
-    permissions:
-      contents: read
-      packages: read
+  # The one required check (the main ruleset's merge queue): every job of
+  # this run succeeded or was skipped by its tier. A skipped tier is not a
+  # failure; a failed or cancelled job is. The hosted-runner probe is
+  # needed only for its answer (where this job runs, like changes), and its
+  # own result is left out on purpose: it may fail when hosted minutes are
+  # out (see above).
+  ci-ok:
+    name: ci-ok
+    # On a draft it runs too, and fails: every other job is skipped then, and
+    # a skipped required check would read as passed.
+    if: always()
+    needs: [hosted-runner, changes, test, python-accessor, secret-scan]
+    # A draft has no probe answer; its one-step verdict runs on a hosted runner.
+    runs-on: ${{ vars.CI_RUNNER || needs.changes.outputs.runner || (needs.hosted-runner.outputs.available == 'true' && 'ubuntu-latest') || (github.event.pull_request.draft && 'ubuntu-latest') || 'varlatch-ci' }}
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
-        with:
-          version: 12.3.4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @varlatch/protocol generate && pnpm build
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build candidate release images
+      - name: Every job passed or was skipped
+        env:
+          DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
+          RESULTS: "changes=${{ needs.changes.result }} test=${{ needs.test.result }} python-accessor=${{ needs.python-accessor.result }} secret-scan=${{ needs.secret-scan.result }}"
         run: |
-          node scripts/test-backup-compose.mjs
-          docker build -f services/varlatchd/Dockerfile -t varlatch-backup-test:local .
-          docker build -f apps/web/Dockerfile -t varlatch-backup-web-test:local .
-          docker build -f infra/compose/convex-deploy.Dockerfile -t varlatch-backup-convex-deploy-test:local .
-      - name: Backup and interrupted-restore recovery
-        if: needs.changes.outputs.recovery == 'true'
-        run: node scripts/test-backup-e2e.mjs
-      - name: S3 single and multipart transfers
-        if: needs.changes.outputs.recovery == 'true'
-        run: node scripts/test-backup-s3.mjs
-      - name: Published v0.7.0 upgrade (D11 gate, stale supervisor) and pre-upgrade archive recovery
-        if: needs.changes.outputs.lifecycle == 'true'
-        run: node scripts/test-backup-upgrade.mjs
-      - name: Published v0.10.0 archive restores across the mapping removal (migration 21)
-        if: needs.changes.outputs.recovery == 'true'
-        run: node scripts/test-backup-v0100-restore.mjs
-      # ADR-0035: an installation shaped like a reference production one (Coolify/
-      # Tailscale file, Coolify's every-variable environment, admin key in the
-      # environment, legacy JWKS URL) upgraded without adoption, then its
-      # pre-upgrade archive restored on fresh hosts.
-      # ...and then adopted the Coolify way (D13): adopt's printed env changes
-      # applied and redeployed until it reports the installation adopted.
-      - name: Prod-shaped v0.9.0 upgrade, adoption and recovery
-        if: needs.changes.outputs.lifecycle == 'true'
-        run: node scripts/test-prod-shape.mjs
-      # ADR-0035 D13: a hand-configured plain Compose installation adopted.
-      - name: varlatch adopt end to end
-        if: needs.changes.outputs.lifecycle == 'true'
-        run: node scripts/test-adopt.mjs
-      # ADR-0014 topology: a sidecar restart must never strand varlatchd.
-      - name: Tailscale sidecar restarts
-        if: needs.changes.outputs.lifecycle == 'true'
-        run: node scripts/test-sidecar-restart.mjs
-      # ADR-0035 D6: public ingress — setup, Caddy and a real ACME exchange (Pebble).
-      - name: Public ingress with an ACME certificate
-        if: needs.changes.outputs.lifecycle == 'true'
-        run: node scripts/test-ingress-public.mjs
-      - name: Install Chromium for the setup enrollment
-        if: needs.changes.outputs.lifecycle == 'true'
-        run: pnpm --filter @varlatch/varlatchd exec playwright install --with-deps chromium
-      # ADR-0035 D7: one command from an empty directory, resumable.
-      - name: varlatch setup end to end
-        if: needs.changes.outputs.lifecycle == 'true'
-        run: node scripts/test-setup.mjs
-      # Issue #103: moving to another public URL, the procedure rehearsed end to end.
-      - name: varlatch move end to end
-        if: needs.changes.outputs.lifecycle == 'true'
-        run: node scripts/test-move.mjs
+          if [ "$DRAFT" = true ]; then
+            echo "::error::A draft runs no CI, so there is no verdict. Mark it ready for review (pnpm ready) to run it."
+            exit 1
+          fi
+          echo "$RESULTS" | tr ' ' '\n'
+          # Only these two pass: a job no runner took is "abandoned".
+          if echo "$RESULTS" | tr ' ' '\n' | grep -qvE '=(success|skipped)$'; then
+            echo "::error::A CI job did not pass."
+            exit 1
+          fi

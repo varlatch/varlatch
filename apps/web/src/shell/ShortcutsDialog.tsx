@@ -2,6 +2,7 @@
 import { Dialog } from "../components/Dialog";
 import { Kbd } from "../components/ui";
 import { modKey } from "../lib/hotkeys";
+import { ACCOUNT_PAGE, ORG_PAGES } from "./pages";
 
 const GROUPS: { title: string; items: [keys: string[], label: string][] }[] = [
   {
@@ -15,15 +16,7 @@ const GROUPS: { title: string; items: [keys: string[], label: string][] }[] = [
   },
   {
     title: "Go to",
-    items: [
-      [["G", "P"], "Projects"],
-      [["G", "A"], "Access"],
-      [["G", "C"], "Connections"],
-      [["G", "L"], "Audit log"],
-      [["G", "K"], "Security"],
-      [["G", "S"], "Settings"],
-      [["G", "M"], "My account"],
-    ],
+    items: [...ORG_PAGES, ACCOUNT_PAGE].map((p) => [["G", p.hotkey.toUpperCase()], p.label]),
   },
   {
     title: "Lists",
@@ -47,7 +40,7 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
   const mod = modKey();
   return (
     <Dialog open={open} onClose={onClose} title="Keyboard shortcuts" size="md" data-testid="shortcuts-dialog">
-      <div className="grid gap-x-8 gap-y-6 pb-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-8 gap-y-6 pb-4 sm:grid-cols-2">
         {GROUPS.map((g) => (
           <section key={g.title}>
             <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-subtle">{g.title}</h3>

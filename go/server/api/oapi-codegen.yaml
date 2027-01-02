@@ -1,0 +1,12 @@
+package: api
+output: api.gen.go
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+output-options:
+  resolve-type-name-collisions: true
+  nullable-type: true
+  # The browser session's paths are not /v1 (their own servers entry):
+  # generated into browser/ and served at the root.
+  exclude-tags: [browser-session]

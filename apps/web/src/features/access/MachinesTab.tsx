@@ -1,28 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import React, { useMemo, useState } from "react";
+import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ChevronRight,
   Clock,
   Eye,
   EyeOff,
   Gauge,
+  Lock,
   MoreHorizontal,
   Plus,
   ShieldCheck,
   ShieldOff,
   TriangleAlert,
 } from "lucide-react";
-import type { IssuedMachineCredential, OidcBinding } from "@varlatch/protocol";
-import type { IdentityCredential, OrgIdentity } from "@varlatch/sdk";
+import type { GrantScope, IssuedMachineCredential, OidcBinding, Tier } from "@varlatch/protocol";
+import { VarlatchApiError, type IdentityCredential, type OrgIdentity } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { formatDate, formatDateTime, timeAgo, timeUntil, useNow } from "../../lib/time";
 import {
+  Checkbox,
   Badge,
   Button,
   Callout,
   EmptyState,
   Field,
+  Fold,
   IconButton,
   Input,
   Menu,
@@ -30,35 +33,58 @@ import {
   Select,
   Spinner,
   Status,
-  StatusDot,
   Switch,
+  TierDot,
   table,
   cn,
 } from "../../components/ui";
 import { CodeBlock, CopyButton } from "../../components/CodeBlock";
 import { Dialog, useConfirm, usePrompt } from "../../components/Dialog";
+import { remoteRenewalAvailable } from "../renewal/renewal";
+import { approvalOutcomeMessage } from "../security-controls/approval";
 import { FilterInput, Highlight, matchesFilter } from "../../components/FilterInput";
 import { Tabs } from "../../components/PageHeader";
 import { useToast } from "../../components/Toast";
 import { errorMessage } from "../../shell/Shell";
 import { useCapability } from "../projects/hooks";
 import { expiryText, expiryTone, machineCredentialExpiry, type CredentialExpiry } from "../sync/credentialExpiry";
-import { useIdentities } from "./shared";
-import { KIND_AUTH, KIND_HELP, KindIcon } from "./model";
+import { PRESETS, isPermissionDeniedError, useIdentities, useOrganizationPermission } from "./shared";
+import { KIND_HELP, KindIcon, MACHINE_WORDS } from "./model";
 import { MachineReachPanel, reachKey } from "./MachineReach";
+import { LifetimeField, type Lifetime } from "./credentialLifetime";
+import { abilityWords, givenSentence, placeWords, useGiven } from "./given";
+import { useAccessNames } from "./useAccessNames";
 
 /**
- * Machines: non-human identities and how each signs in. Token kinds show
- * their token exactly once at creation; ci federates through OIDC with no
- * stored secret; agents use secrets only through a broker. Like people, a
- * machine starts with zero access until a grant says otherwise.
+ * An error for the person. With admin-step-up enforced (ADR-0054), creating
+ * a machine, issuing a credential, reactivating a machine, and adding or
+ * removing an OIDC binding need an approval: a step-up not given, or one
+ * the server refused, gets its own words.
+ */
+const failureMessage = (err: unknown) => approvalOutcomeMessage(err) ?? errorMessage(err);
+
+/**
+ * Machines: what each is, what it may do, and until when, in a sentence.
+ * Token kinds show their token exactly once at creation; ci federates
+ * through OIDC with no stored secret; agents use secrets only through a
+ * broker. A new one is asked everything in one go, access included.
  */
 
 type MachineKind = Exclude<OrgIdentity["kind"], "human">;
-const MACHINE_KINDS: MachineKind[] = ["service", "workload", "ci", "broker", "agent"];
 const TOKEN_KINDS: MachineKind[] = ["service", "workload", "broker"];
 
-type OneTime = { name: string; kind: MachineKind; credential: string; expiresAt: string | null; maxUses: number | null; id: string };
+type OneTime = {
+  id: string;
+  name: string;
+  credential: string;
+  expiresAt: string | null;
+  maxUses: number | null;
+  /** What it may do, in words; null when it was given nothing. */
+  may: string | null;
+  /** Why it could not be given what was asked. */
+  /** Why it was not given what was chosen; `sure` only when the server refused it. */
+  notGiven: { sure: boolean; why: string } | null;
+};
 
 export function MachinesTab({ org, onGrant }: { org: string; onGrant: (identityId: string) => void }) {
   const { api } = useSession();
@@ -68,8 +94,11 @@ export function MachinesTab({ org, onGrant }: { org: string; onGrant: (identityI
   const toast = useToast();
   const lifecycle = useCapability("identity.lifecycle");
   const reachable = useCapability("identity.reach");
-  const identities = useIdentities(org);
-  const grants = useQuery({ queryKey: ["grants", org], queryFn: () => api.listGrants(org) });
+  const identityRead = useOrganizationPermission(org, "identity.read");
+  const mayManageIdentities = useOrganizationPermission(org, "identity.manage") !== "denied";
+  const mayManagePolicy = useOrganizationPermission(org, "policy.manage") !== "denied";
+  const identities = useIdentities(identityRead === "denied" ? undefined : org);
+  const machinesDenied = identityRead === "denied" || isPermissionDeniedError(identities.error);
   const [filter, setFilter] = useState("");
   const [showRetired, setShowRetired] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -80,18 +109,14 @@ export function MachinesTab({ org, onGrant }: { org: string; onGrant: (identityI
   const all = (identities.data?.items ?? []).filter((i) => i.kind !== "human");
   const retiredCount = all.filter((i) => i.disabled).length;
   const visible = all.filter((i) => (showRetired || !i.disabled) && matchesFilter(filter, i.name, i.kind));
-  const grantCount = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const g of grants.data?.items ?? []) if (g.subjectIdentityId) m.set(g.subjectIdentityId, (m.get(g.subjectIdentityId) ?? 0) + 1);
-    return m;
-  }, [grants.data]);
+  const given = useGiven(org, !machinesDenied);
 
   // Rename, retire, reactivate and creation change what Reach shows too.
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ["identities", org] });
     void qc.invalidateQueries({ queryKey: reachKey(org) });
   };
-  const lifecycleError = (err: unknown) => toast.error("That did not work", { description: errorMessage(err) });
+  const lifecycleError = (err: unknown) => toast.error("That did not work", { description: failureMessage(err) });
   const rename = useMutation({
     mutationFn: ({ id, next }: { id: string; next: string }) => api.renameIdentity(org, id, next),
     onSuccess: invalidate,
@@ -106,14 +131,13 @@ export function MachinesTab({ org, onGrant }: { org: string; onGrant: (identityI
   };
   const askRetire = async (i: OrgIdentity) => {
     const ok = await confirm({
-      title: `Retire ${i.name}?`,
-      description: "Retiring disables the machine and revokes every credential it holds. Reactivating later does not bring the credentials back.",
+      title: `End the access of ${i.name}?`,
+      description: "Whatever runs with its token stops getting values, from its next request on.",
       consequences: [
-        { icon: <ShieldOff size={15} />, text: "It can no longer sign in, starting with its next request." },
-        { icon: <TriangleAlert size={15} />, text: "All of its tokens and OIDC sessions are revoked." },
-        { text: "Its grants stay in place but match nothing until it is reactivated." },
+        { icon: <ShieldOff size={15} />, text: "Its tokens stop working for good. Letting it in again later takes a new token." },
+        { text: "Values it already read are not taken back: replace them if you no longer trust it." },
       ],
-      confirmLabel: "Retire machine",
+      confirmLabel: "End access",
       tone: "danger",
       typeToConfirm: i.name,
     });
@@ -122,159 +146,176 @@ export function MachinesTab({ org, onGrant }: { org: string; onGrant: (identityI
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-3">
-        <FilterInput
-          className="min-w-64 flex-1"
-          value={filter}
-          onChange={setFilter}
-          placeholder="Filter machines…"
-          shown={visible.length}
-          total={all.filter((i) => showRetired || !i.disabled).length}
-          noun="machine"
-          aria-label="Filter machines"
-        />
-        {retiredCount > 0 && (
-          <label className="flex items-center gap-2 text-[13px] text-muted">
-            <Switch checked={showRetired} onChange={setShowRetired} label="Show retired machines" data-testid="show-retired" />
-            Show retired ({retiredCount})
-          </label>
-        )}
-        <Button variant="primary" icon={<Plus size={15} />} data-testid="new-machine" onClick={() => setCreating(true)}>
-          New machine
-        </Button>
-      </div>
+      {(!machinesDenied || mayManageIdentities) && (
+        <div className="flex flex-wrap items-center gap-3">
+          {!machinesDenied && all.length > 8 && (
+            <FilterInput
+              className="min-w-64 flex-1"
+              value={filter}
+              onChange={setFilter}
+              placeholder="Filter machines…"
+              shown={visible.length}
+              total={all.filter((i) => showRetired || !i.disabled).length}
+              noun="machine"
+              aria-label="Filter machines"
+            />
+          )}
+          {!machinesDenied && retiredCount > 0 && (
+            <label className="flex items-center gap-2 text-[13px] text-muted">
+              <Switch checked={showRetired} onChange={setShowRetired} label="Show machines whose access has ended" data-testid="show-retired" />
+              Show ended ({retiredCount})
+            </label>
+          )}
+          {mayManageIdentities && (
+            <Button variant="primary" className="ml-auto" icon={<Plus size={15} />} data-testid="new-machine" onClick={() => setCreating(true)}>
+              New machine
+            </Button>
+          )}
+        </div>
+      )}
 
       <SectionCard
         title="Machines"
-        description="CI jobs, servers, brokers and AI agents. New machines start with zero access: add a grant before they can read anything."
+        description={
+          <>
+            Servers, apps and pipelines that read values without a person.
+            {remoteRenewalAvailable() && (
+              <>
+                {" "}
+                The computers you use yourself are under{" "}
+                <Link to="/account/machines" className="link" data-testid="your-machines-link">
+                  My computers
+                </Link>
+                .
+              </>
+            )}
+          </>
+        }
         data-testid="machines-section"
-        bodyClassName={table.wrap}
       >
-        {all.length === 0 ? (
+        {machinesDenied ? (
+          <EmptyState
+            data-testid="machines-denied"
+            icon={<Lock size={20} />}
+            title="You do not have access to see machines"
+            description="Ask an admin of this organization if you need it."
+          />
+        ) : all.length === 0 ? (
           <EmptyState
             title="No machines yet"
-            description="Create one for a CI pipeline, a server or an AI agent. Token kinds get a token shown exactly once; ci and agent kinds never hold a stored secret."
+            description="Add the server, app or pipeline that should read your values."
             actions={
-              <Button variant="primary" icon={<Plus size={15} />} onClick={() => setCreating(true)}>
-                New machine
-              </Button>
+              mayManageIdentities ? (
+                <Button variant="primary" icon={<Plus size={15} />} onClick={() => setCreating(true)}>
+                  New machine
+                </Button>
+              ) : undefined
             }
           />
         ) : (
-          <table className={table.table}>
-            <thead>
-              <tr>
-                <th className={cn(table.th, "w-10")} aria-label="Expand" />
-                <th className={table.th}>Machine</th>
-                <th className={table.th}>Kind</th>
-                <th className={table.th}>Signs in with</th>
-                <th className={cn(table.th, "text-right")}>Grants</th>
-                <th className={table.th}>Last seen</th>
-                <th className={cn(table.th, "w-12")} aria-label="Actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {visible.map((i) => {
-                const open = expanded === i.id;
-                return (
-                  <React.Fragment key={i.id}>
-                    <tr
-                      data-identity={i.name}
-                      data-identity-id={i.id}
-                      className={cn(table.tr, table.trHover, "cursor-pointer", open && "border-b-0 bg-hover/40", i.disabled && "opacity-60")}
-                      onClick={() => setExpanded(open ? null : i.id)}
-                    >
-                      <td className={cn(table.td, "pr-0")}>
-                        <ChevronRight
-                          size={15}
-                          className={cn("text-muted transition-transform", open && "rotate-90")}
-                          data-testid={`machine-expand-${i.id}`}
-                        />
-                      </td>
-                      <td className={table.td}>
-                        <span className="flex items-center gap-3">
-                          <KindIcon kind={i.kind} className="shrink-0 text-muted" />
-                          <span className="font-medium">
-                            <Highlight text={i.name} needle={filter} />
+          <ul>
+            {visible.map((i) => {
+              const open = expanded === i.id;
+              const machine = i as OrgIdentity & { kind: MachineKind };
+              const more = [
+                ...(mayManagePolicy && !i.disabled
+                  ? [{ label: "Give it access…", onSelect: () => onGrant(i.id), "data-testid": `machine-grant-${i.id}` }]
+                  : []),
+                ...(lifecycle && mayManageIdentities
+                  ? [{ label: "Rename…", onSelect: () => void askRename(i), "data-testid": `machine-rename-${i.id}` }]
+                  : []),
+              ];
+              return (
+                <li key={i.id} data-identity={i.name} data-identity-id={i.id} className="border-b border-bd last:border-b-0">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-4 max-sm:items-start">
+                    <KindIcon kind={i.kind} className={cn("shrink-0 text-muted", i.disabled && "opacity-50")} />
+                    <div className="min-w-0 flex-1 basis-52">
+                      <p className="break-words text-[14.5px] font-medium">
+                        <Highlight text={i.name} needle={filter} />
+                      </p>
+                      <p className="mt-0.5 text-[13px] text-muted">
+                        {MACHINE_WORDS[machine.kind]}.{" "}
+                        {i.disabled
+                          ? "Its access has ended."
+                          : given.known
+                            ? givenSentence(given.of(i.id), "Can", given.names, given.actionsOf) || "It can't read anything yet."
+                            : given.failed && "Could not check what it can do."}
+                      </p>
+                      {!i.disabled && (
+                        <p className="mt-0.5 text-[13px] text-muted">
+                          <SignsInWith org={org} identity={machine} now={now} />{" "}
+                          <span title={i.lastSeenAt ? new Date(i.lastSeenAt).toLocaleString() : undefined}>
+                            {i.lastSeenAt ? `Last seen ${timeAgo(i.lastSeenAt, now)}.` : "Not seen yet."}
                           </span>
-                          {i.disabled && <Badge tone="danger">retired</Badge>}
-                        </span>
-                      </td>
-                      <td className={table.td}>
-                        <Badge className="font-mono">{i.kind}</Badge>
-                      </td>
-                      <td className={cn(table.td, "text-[13px]")}>
-                        <SignsInWith org={org} identity={i as OrgIdentity & { kind: MachineKind }} now={now} />
-                      </td>
-                      <td className={cn(table.td, "text-right tabular-nums")}>{grantCount.get(i.id) ?? 0}</td>
-                      <td className={cn(table.td, "whitespace-nowrap text-muted")} title={i.lastSeenAt ? new Date(i.lastSeenAt).toLocaleString() : "Never authenticated"}>
-                        <span className="inline-flex items-center gap-2">
-                          <StatusDot tone={i.lastSeenAt && now - new Date(i.lastSeenAt).getTime() < 60 * 60_000 ? "ok" : "muted"} />
-                          {timeAgo(i.lastSeenAt, now)}
-                        </span>
-                      </td>
-                      <td className={cn(table.td, "text-right")} onClick={(e) => e.stopPropagation()}>
-                        <Menu
-                          data-testid={`machine-menu-${i.id}`}
-                          label={`Actions for ${i.name}`}
-                          items={[
-                            { label: "Add a grant…", onSelect: () => onGrant(i.id), "data-testid": `machine-grant-${i.id}` },
-                            { label: open ? "Hide details" : reachable ? "Reach, credentials and sign-in" : "Credentials and sign-in", onSelect: () => setExpanded(open ? null : i.id), "data-testid": `machine-credentials-${i.id}` },
-                            ...(lifecycle
-                              ? [
-                                  { label: "Rename…", onSelect: () => void askRename(i), "data-testid": `machine-rename-${i.id}` },
-                                  i.disabled
-                                    ? { label: "Reactivate", onSelect: () => reactivate.mutate(i.id), "data-testid": `machine-reactivate-${i.id}` }
-                                    : { label: "Retire…", danger: true, separatorBefore: true, onSelect: () => void askRetire(i), "data-testid": `machine-retire-${i.id}` },
-                                ]
-                              : []),
-                          ]}
-                        >
+                        </p>
+                      )}
+                    </div>
+                    <span className="flex items-center gap-2">
+                      <Button size="sm" variant="secondary" aria-expanded={open} aria-label={`Details of ${i.name}`} data-testid={`machine-credentials-${i.id}`} onClick={() => setExpanded(open ? null : i.id)}>
+                        {open ? "Close" : "Details"}
+                      </Button>
+                      {lifecycle &&
+                        mayManageIdentities &&
+                        (i.disabled ? (
+                          <Button size="sm" variant="secondary" aria-label={`Let ${i.name} in again`} data-testid={`machine-reactivate-${i.id}`} onClick={() => reactivate.mutate(i.id)}>
+                            Let in again
+                          </Button>
+                        ) : (
+                          <Button size="sm" variant="danger" aria-label={`End the access of ${i.name}`} data-testid={`machine-retire-${i.id}`} onClick={() => void askRetire(i)}>
+                            End access
+                          </Button>
+                        ))}
+                      {more.length > 0 && (
+                        <Menu data-testid={`machine-menu-${i.id}`} label={`More for ${i.name}`} items={more}>
                           <MoreHorizontal size={16} />
                         </Menu>
-                      </td>
-                    </tr>
-                    {open && (
-                      <tr className={table.tr}>
-                        <td colSpan={7} className="bg-hover/40 px-4 pb-4 pt-0">
-                          <MachineDetails org={org} identity={i} lifecycle={lifecycle} />
-                        </td>
-                      </tr>
-                    )}
-                  </React.Fragment>
-                );
-              })}
-              {visible.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="px-4 py-6 text-center text-[13px] text-muted">
-                    {filter ? `No machine matches “${filter}”.` : "All machines here are retired; switch on “Show retired” to see them."}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+                      )}
+                    </span>
+                  </div>
+                  {open && (
+                    <div className="bg-hover/40 px-4 pb-4 pt-3">
+                      <MachineDetails org={org} identity={i} lifecycle={lifecycle} />
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+            {visible.length === 0 && (
+              <li className="px-4 py-6 text-center text-[13px] text-muted">
+                {filter ? `No machine matches “${filter}”.` : "The access of every machine here has ended. Switch on “Show ended” to see them."}
+              </li>
+            )}
+          </ul>
         )}
       </SectionCard>
 
       <NewMachineDialog
         org={org}
         open={creating}
+        mayGive={mayManagePolicy}
         onClose={() => setCreating(false)}
         onCreated={(created) => {
           setCreating(false);
           invalidate();
-          if (created) setOneTime(created);
+          void qc.invalidateQueries({ queryKey: ["grants", org] });
+          // Without a token there is one thing left to do, under its details.
+          if ("credential" in created) setOneTime(created);
+          else setExpanded(created.id);
         }}
       />
       {oneTime && (
         <MachineTokenDialog
           oneTime={oneTime}
           onClose={() => setOneTime(null)}
-          onGrant={() => {
-            const id = oneTime.id;
-            setOneTime(null);
-            onGrant(id);
-          }}
+          onGrant={
+            mayManagePolicy
+              ? () => {
+                  const id = oneTime.id;
+                  setOneTime(null);
+                  onGrant(id);
+                }
+              : undefined
+          }
         />
       )}
     </div>
@@ -296,36 +337,34 @@ function SignsInWith({ org, identity, now }: { org: string; identity: OrgIdentit
     enabled: identity.kind === "ci",
     retry: false,
   });
-  if (identity.disabled) return <span className="text-muted">Nothing: retired</span>;
   if (identity.kind === "ci") {
-    const n = bindings.data?.items.length;
-    return (
-      <span className="inline-flex items-center gap-2">
-        <ShieldCheck size={15} className="text-accent" />
-        OIDC federation
-        <span className="text-muted">· {n === undefined ? "no stored secret" : n === 0 ? "no binding yet" : `${n} binding${n === 1 ? "" : "s"}`}</span>
-      </span>
-    );
+    if (!bindings.isSuccess) return null;
+    return bindings.data.items.length === 0 ? <span className="text-warn">It can't sign in yet: say which pipeline it is under Details.</span> : <>Signs in without a token.</>;
   }
-  if (identity.kind === "agent") return <span className="text-muted">{KIND_AUTH.agent}</span>;
-  const active = (creds.data?.items ?? []).filter((c) => !c.revokedAt && c.kind === "service");
-  if (creds.isLoading) return <span className="text-muted">Token</span>;
-  if (active.length === 0) return <span className="text-muted">No active token</span>;
-  const expiries = active.map((c) => c.expiresAt).filter(Boolean) as string[];
-  const soonest = expiries.sort()[0];
+  if (identity.kind === "agent") return <>Uses secrets through a broker.</>;
+  if (!creds.isSuccess) return null;
+  const active = creds.data.items.filter((c) => !c.revokedAt && c.kind === "service");
+  if (active.length === 0) return <>It has no token.</>;
+  const soonest = (active.map((c) => c.expiresAt).filter(Boolean) as string[]).sort()[0];
   // Marked by the soonest credential in its last 7 days, as each one is in the list.
   const marked = active
     .map((c) => machineCredentialExpiry(c, now))
     .filter((e): e is CredentialExpiry => e !== null && e.state !== "later")
     .sort((a, b) => a.expiresAt.localeCompare(b.expiresAt))[0];
-  return (
-    <span className="inline-flex items-center gap-2">
-      {marked && <StatusDot tone={expiryTone(marked)} />}
-      Token
-      <span className="text-muted">
-        · {!soonest ? "no expiry" : Date.parse(soonest) <= now ? "expired" : `expires ${timeUntil(soonest, now)}`}
-      </span>
-    </span>
+  const which = active.length === 1 ? "Its token" : "One of its tokens";
+  // One without an end date keeps its access going, whatever the others do.
+  const text =
+    !soonest || (!marked && active.some((c) => !c.expiresAt))
+      ? `${which} never stops working.`
+      : Date.parse(soonest) <= now
+        ? `${which} stopped working.`
+        : `${which} stops working ${timeUntil(soonest, now)}.`;
+  return marked ? (
+    <Status tone={expiryTone(marked)} className="text-[13px]">
+      {text}
+    </Status>
+  ) : (
+    <>{text}</>
   );
 }
 
@@ -333,7 +372,7 @@ function MachineDetails({ org, identity, lifecycle }: { org: string; identity: O
   // Reach (ADR-0054 Decision 8): what its grants allow, with conditions.
   const reach = useCapability("identity.reach");
   return (
-    <div className="grid gap-4 pt-1 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 pt-1 lg:grid-cols-2">
       {reach && (
         <div className="lg:col-span-2">
           <MachineReachPanel org={org} identity={identity} />
@@ -345,7 +384,33 @@ function MachineDetails({ org, identity, lifecycle }: { org: string; identity: O
   );
 }
 
-function OidcBindings({ org, identity }: { org: string; identity: OrgIdentity }) {
+/** What a binding's exchanges are limited to (ADR-0060), "" for nothing. */
+export function bindingLimits(b: OidcBinding): string {
+  const parts: string[] = [];
+  if (b.exerciseOnly) parts.push(b.runIdClaim ? `Uses capabilities of the run in its ${b.runIdClaim} claim, and nothing else` : "Uses capabilities, and nothing else");
+  if (b.singleExchange) parts.push("each token exchanges once");
+  const text = parts.join("; ");
+  return text && `${text[0]!.toUpperCase()}${text.slice(1)}.`;
+}
+
+/**
+ * The claims typed into the form, as the API takes them: a JSON object of
+ * texts. Undefined for none; an Error says what is wrong.
+ */
+export function typedClaims(text: string): Record<string, string> | undefined | Error {
+  if (text.trim() === "") return undefined;
+  const wrong = new Error('Write claims as JSON with text values, such as {"environment": "production"}.');
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return wrong;
+  }
+  if (typeof v !== "object" || v === null || Array.isArray(v) || Object.values(v).some((x) => typeof x !== "string")) return wrong;
+  return Object.keys(v).length > 0 ? (v as Record<string, string>) : undefined;
+}
+
+export function OidcBindings({ org, identity }: { org: string; identity: OrgIdentity }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const confirm = useConfirm();
@@ -353,13 +418,34 @@ function OidcBindings({ org, identity }: { org: string; identity: OrgIdentity })
   const [issuer, setIssuer] = useState(identity.kind === "ci" ? "https://token.actions.githubusercontent.com" : "");
   const [audience, setAudience] = useState("varlatch");
   const [subject, setSubject] = useState("");
+  const [claims, setClaims] = useState("");
+  const [exerciseOnly, setExerciseOnly] = useState(false);
+  const [runIdClaim, setRunIdClaim] = useState("");
+  const [singleExchange, setSingleExchange] = useState(false);
   const [adding, setAdding] = useState(false);
+  const canLimit = useCapability("auth.oidc.limits");
+  const broker = canLimit && identity.kind === "broker";
+  const required = typedClaims(claims);
   const key = ["oidc-bindings", org, identity.id];
   const bindings = useQuery({ queryKey: key, queryFn: () => api.listOidcBindings(org, identity.id) });
   const create = useMutation({
-    mutationFn: () => api.createOidcBinding(org, identity.id, { issuer, audience, subject }),
+    mutationFn: () => {
+      if (required instanceof Error) throw required;
+      return api.createOidcBinding(org, identity.id, {
+        issuer,
+        audience,
+        subject,
+        ...(required ? { claims: required } : {}),
+        ...(broker && exerciseOnly ? { exerciseOnly, ...(runIdClaim.trim() ? { runIdClaim: runIdClaim.trim() } : {}) } : {}),
+        ...(canLimit && singleExchange ? { singleExchange } : {}),
+      });
+    },
     onSuccess: () => {
       setSubject("");
+      setClaims("");
+      setExerciseOnly(false);
+      setRunIdClaim("");
+      setSingleExchange(false);
       setAdding(false);
       void qc.invalidateQueries({ queryKey: key });
     },
@@ -367,25 +453,25 @@ function OidcBindings({ org, identity }: { org: string; identity: OrgIdentity })
   const revoke = useMutation({
     mutationFn: (id: string) => api.revokeOidcBinding(org, identity.id, id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: key }),
-    onError: (err) => toast.error("Could not remove the binding", { description: errorMessage(err) }),
+    onError: (err) => toast.error("Could not remove the binding", { description: failureMessage(err) }),
   });
   const items = bindings.data?.items ?? [];
   return (
     <div className="rounded-lg border border-bd bg-raised" data-testid="oidc-section">
       <div className="flex items-center justify-between gap-3 border-b border-bd px-4 py-2.5">
         <div>
-          <p className="text-[13px] font-semibold">OIDC bindings</p>
-          <p className="text-xs text-muted">Sign in with a platform's identity token instead of a stored secret.</p>
+          <p className="text-[13px] font-semibold">Sign-in without a token</p>
+          <p className="text-xs text-muted">With the identity its platform gives it, such as GitHub Actions (OIDC).</p>
         </div>
         {!adding && (
           <Button size="sm" variant="secondary" icon={<Plus size={13} />} data-testid="add-oidc-binding" onClick={() => setAdding(true)}>
-            Add binding
+            Add
           </Button>
         )}
       </div>
       {items.length === 0 && !adding && (
         <p className="px-4 py-3 text-[13px] text-muted">
-          {identity.kind === "ci" ? "No binding yet. Add one so this pipeline can sign in." : "None. This machine signs in with a token."}
+          {identity.kind === "ci" ? "This pipeline can't sign in yet. Say which one it is." : "Not used. This machine signs in with a token."}
         </p>
       )}
       {items.length > 0 && (
@@ -396,6 +482,13 @@ function OidcBindings({ org, identity }: { org: string; identity: OrgIdentity })
                 <MonoRow label="Issuer" value={b.issuer} />
                 <MonoRow label="Audience" value={b.audience} />
                 <MonoRow label="Subject" value={b.subject} />
+                {b.claims && Object.keys(b.claims).length > 0 && (
+                  <div className="flex min-w-0 gap-2">
+                    <span className="w-16 shrink-0 text-muted">Claims</span>
+                    <span className="min-w-0 break-all font-mono text-fg">{JSON.stringify(b.claims)}</span>
+                  </div>
+                )}
+                {bindingLimits(b) && <p className="text-xs text-muted" data-testid={`oidc-limits-${b.id}`}>{bindingLimits(b)}</p>}
               </div>
               <Button
                 size="sm"
@@ -422,10 +515,10 @@ function OidcBindings({ org, identity }: { org: string; identity: OrgIdentity })
           className="space-y-3 border-t border-bd px-4 py-3"
           onSubmit={(e) => {
             e.preventDefault();
-            if (issuer && audience && subject) create.mutate();
+            if (issuer && audience && subject && !(required instanceof Error)) create.mutate();
           }}
         >
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Field label="Issuer">
               <Input data-testid="oidc-issuer" mono className="w-full" value={issuer} placeholder="https://token.actions.githubusercontent.com" onChange={(e) => setIssuer(e.target.value)} />
             </Field>
@@ -436,12 +529,42 @@ function OidcBindings({ org, identity }: { org: string; identity: OrgIdentity })
               <Input data-autofocus data-testid="oidc-subject" mono className="w-full" value={subject} placeholder="repo:acme/api:*" onChange={(e) => setSubject(e.target.value)} />
             </Field>
           </div>
-          {create.error && <p className="text-sm text-deny">{errorMessage(create.error)}</p>}
+          <Field
+            label="Required claims (optional)"
+            hint="JSON. A token has to carry each of these with exactly this value."
+            error={required instanceof Error ? required.message : undefined}
+          >
+            <Input data-testid="oidc-claims" mono className="w-full" value={claims} placeholder='{"environment": "production"}' onChange={(e) => setClaims(e.target.value)} />
+          </Field>
+          {broker && (
+            <Checkbox
+              data-testid="oidc-exercise-only"
+              checked={exerciseOnly}
+              onChange={setExerciseOnly}
+              label="Only use capabilities"
+              description="It can use the secrets of a capability that was issued for it, and nothing else. Each token exchanges once, and may not live longer than 24 hours."
+            />
+          )}
+          {broker && exerciseOnly && (
+            <Field label="Claim with the run's ID (optional)" hint="Then it can only use the capabilities of the run that its token names.">
+              <Input data-testid="oidc-run-claim" mono className="w-full" value={runIdClaim} placeholder="job_id" onChange={(e) => setRunIdClaim(e.target.value)} />
+            </Field>
+          )}
+          {canLimit && !(broker && exerciseOnly) && (
+            <Checkbox
+              data-testid="oidc-single-exchange"
+              checked={singleExchange}
+              onChange={setSingleExchange}
+              label="Exchange each token once"
+              description="Leave this off when a job signs in more than once with one token, or gets tokens that live longer than 24 hours."
+            />
+          )}
+          {create.error && <p className="text-sm text-deny">{failureMessage(create.error)}</p>}
           <div className="flex justify-end gap-2">
             <Button size="sm" variant="ghost" onClick={() => setAdding(false)}>
               Cancel
             </Button>
-            <Button size="sm" variant="primary" type="submit" data-testid="create-oidc-binding" loading={create.isPending} disabled={!issuer || !audience || !subject}>
+            <Button size="sm" variant="primary" type="submit" data-testid="create-oidc-binding" loading={create.isPending} disabled={!issuer || !audience || !subject || required instanceof Error}>
               Add binding
             </Button>
           </div>
@@ -485,6 +608,7 @@ function CredentialsList({ org, identity }: { org: string; identity: OrgIdentity
   const { api } = useSession();
   const qc = useQueryClient();
   const confirm = useConfirm();
+  const toast = useToast();
   const now = useNow();
   // Another token for a token kind (capability identity.credentials.issue);
   // ci and agent identities never hold one, and a retired one gets none.
@@ -502,18 +626,20 @@ function CredentialsList({ org, identity }: { org: string; identity: OrgIdentity
   const revoke = useMutation({
     mutationFn: (credentialId: string) => api.revokeIdentityCredential(org, identity.id, credentialId),
     onSuccess: refresh,
+    // The credential stays live when this is refused: say so.
+    onError: (err) => toast.error("Could not revoke the credential", { description: failureMessage(err) }),
   });
   const items = (creds.data?.items ?? []) as (IdentityCredential & { client?: string | null })[];
   return (
     <div className="rounded-lg border border-bd bg-raised" data-testid={`credentials-panel-${identity.id}`}>
       <div className="flex items-center justify-between gap-3 border-b border-bd px-4 py-2.5">
         <div>
-          <p className="text-[13px] font-semibold">Credentials</p>
-          <p className="text-xs text-muted">Metadata only. Tokens are shown once, when they are issued.</p>
+          <p className="text-[13px] font-semibold">Tokens</p>
+          <p className="text-xs text-muted">Shown once, when they are made.</p>
         </div>
         {canIssue && (
           <Button size="sm" variant="secondary" icon={<Plus size={13} />} data-testid={`issue-credential-${identity.id}`} onClick={() => setIssuing(true)}>
-            Issue credential
+            New token
           </Button>
         )}
       </div>
@@ -522,7 +648,7 @@ function CredentialsList({ org, identity }: { org: string; identity: OrgIdentity
           <Spinner />
         </div>
       ) : items.length === 0 ? (
-        <p className="px-4 py-3 text-[13px] text-muted">No credentials.</p>
+        <p className="px-4 py-3 text-[13px] text-muted">No tokens.</p>
       ) : (
         <ul>
           {items.map((c) => (
@@ -530,6 +656,9 @@ function CredentialsList({ org, identity }: { org: string; identity: OrgIdentity
               <Badge className="font-mono">{c.kind}</Badge>
               <span className="min-w-0 flex-1">
                 <span className="block truncate">{c.name ?? c.client ?? "Unnamed"}</span>
+                {c.exerciseOnly && (
+                  <span className="block text-xs text-muted">Uses capabilities{c.runId ? ` of run ${c.runId}` : ""}, and nothing else</span>
+                )}
                 <span className="block text-xs text-muted">
                   issued {timeAgo(c.createdAt, now)} · used {timeAgo(c.lastUsedAt, now)}
                   {c.expiresAt && ` · expires ${timeUntil(c.expiresAt, now)}`}
@@ -596,24 +725,22 @@ function IssueCredentialDialog({
 }) {
   const { api } = useSession();
   const [name, setName] = useState("");
-  const [ttlSeconds, setTtlSeconds] = useState("");
-  const ttlValid = ttlSeconds === "" || /^[1-9][0-9]*$/.test(ttlSeconds);
+  const [lifetime, setLifetime] = useState<Lifetime>("wrong");
   const issue = useMutation({
     mutationFn: () =>
-      api.issueMachineCredential(org, identity.id, { name: name.trim(), ...(ttlSeconds ? { ttlSeconds: Number(ttlSeconds) } : {}) }),
+      api.issueMachineCredential(org, identity.id, { name: name.trim(), ...(typeof lifetime === "number" ? { ttlSeconds: lifetime } : {}) }),
     onSuccess: (issued) => {
       setName("");
-      setTtlSeconds("");
       onIssued(issued);
     },
   });
-  const ready = name.trim() !== "" && ttlValid;
+  const ready = name.trim() !== "" && lifetime !== "wrong";
   return (
     <Dialog
       open={open}
       onClose={onClose}
-      title={`Issue a credential for ${identity.name}`}
-      description="A new token with this machine's grants. Name it after the program that uses it, so you can revoke it on its own."
+      title={`New token for ${identity.name}`}
+      description="It can do what this machine can. Name it after the program that uses it, so you can revoke it on its own."
       data-testid="issue-credential-dialog"
       footer={
         <>
@@ -621,7 +748,7 @@ function IssueCredentialDialog({
             Cancel
           </Button>
           <Button variant="primary" data-testid="issue-credential-submit" loading={issue.isPending} disabled={!ready} onClick={() => issue.mutate()}>
-            Issue credential
+            Make token
           </Button>
         </>
       }
@@ -636,10 +763,8 @@ function IssueCredentialDialog({
         <Field label="Name">
           <Input data-autofocus data-testid="issue-credential-name" className="w-full" maxLength={200} placeholder="backup job" value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Field label="Token lifetime (seconds)" hint="Empty: no expiry, revocation only." error={!ttlValid ? "Whole seconds, at least 1." : undefined}>
-          <Input data-testid="issue-credential-ttl" mono className="w-full" placeholder="7776000" value={ttlSeconds} invalid={!ttlValid} onChange={(e) => setTtlSeconds(e.target.value.trim())} />
-        </Field>
-        {issue.error && <p className="text-sm text-deny">{errorMessage(issue.error)}</p>}
+        <LifetimeField org={org} onChange={setLifetime} data-testid="issue-credential-ttl" />
+        {issue.error && <p className="text-sm text-deny">{failureMessage(issue.error)}</p>}
         <button type="submit" hidden />
       </form>
     </Dialog>
@@ -652,7 +777,7 @@ function IssuedCredentialDialog({ identity, issued, onClose }: { identity: OrgId
       open
       onClose={onClose}
       dismissable={false}
-      title={`Credential issued for ${identity.name}`}
+      title={`New token for ${identity.name}`}
       description={issued.name}
       icon={
         <span className="flex size-9 items-center justify-center rounded-full border border-accent/50 text-accent">
@@ -671,11 +796,7 @@ function IssuedCredentialDialog({ identity, issued, onClose }: { identity: OrgId
         <div className="flex flex-wrap gap-x-6 gap-y-2 text-[13px] text-muted" data-testid="issued-credential-limits">
           <span className="inline-flex items-center gap-2">
             <Clock size={15} />
-            {issued.expiresAt ? `Expires ${new Date(issued.expiresAt).toLocaleString()}` : "No expiry: revoke it when done"}
-          </span>
-          <span className="inline-flex items-center gap-2">
-            <ShieldCheck size={15} />
-            The grants of {identity.name}, no more
+            {issued.expiresAt ? `Works until ${new Date(issued.expiresAt).toLocaleString()}` : "Works until you revoke it"}
           </span>
         </div>
       </div>
@@ -687,7 +808,7 @@ function IssuedCredentialDialog({ identity, issued, onClose }: { identity: OrgId
 function OneTimeToken({ token, tokenTestId, copyTestId }: { token: string; tokenTestId: string; copyTestId: string }) {
   const [revealed, setRevealed] = useState(false);
   return (
-    <Callout tone="warn" icon={<TriangleAlert size={17} />} title="Copy this token now. It will never be shown again.">
+    <Callout tone="warn" icon={<TriangleAlert size={17} />} title="Copy this token now. You see it only once.">
       <div className="mt-2 flex items-center gap-2">
         <span
           data-testid={tokenTestId}
@@ -709,61 +830,138 @@ function OneTimeToken({ token, tokenTestId, copyTestId }: { token: string; token
   );
 }
 
+/** What a new machine is, as offered first; the rest is behind "Something else". */
+const FIRST_KINDS: { kind: MachineKind; label: string }[] = [
+  { kind: "service", label: "A server or app" },
+  { kind: "ci", label: "A CI pipeline" },
+  { kind: "agent", label: "An AI agent" },
+];
+const OTHER_KINDS: { kind: MachineKind; label: string }[] = [
+  { kind: "workload", label: "A job or container" },
+  { kind: "broker", label: "A broker for AI agents" },
+];
+/** What went wrong giving a machine its access, told beside the machine that was made. */
+function grantFailure(err: unknown): { sure: boolean; why: string } {
+  if (!(err instanceof VarlatchApiError) || err.status >= 500) {
+    return { sure: false, why: "The server's answer did not arrive. Look at the machine in the list before you give it access again." };
+  }
+  if (err.code === "STEP_UP_REQUIRED" || err.code === "APPROVAL_INVALID") return { sure: true, why: "Giving it access needs your passkey, and that did not happen." };
+  return { sure: true, why: failureMessage(err) };
+}
+
+/** Reading for running software; an AI agent gets the same through its broker. */
+const READS = { machine: PRESETS.find((p) => p.key === "use-secrets")!.actions, agent: PRESETS.find((p) => p.key === "agent")!.actions };
+
 function NewMachineDialog({
   org,
   open,
+  mayGive,
   onClose,
   onCreated,
 }: {
   org: string;
   open: boolean;
+  /** Whether this person may give access at all. */
+  mayGive: boolean;
   onClose: () => void;
-  onCreated: (oneTime: OneTime | null) => void;
+  onCreated: (created: OneTime | { id: string }) => void;
 }) {
   const { api } = useSession();
+  const toast = useToast();
+  const { names, projects, environments } = useAccessNames(org);
   const [name, setName] = useState("");
   const [kind, setKind] = useState<MachineKind>("service");
-  const [ttlSeconds, setTtlSeconds] = useState("");
+  const [other, setOther] = useState(false);
+  const [projectId, setProjectId] = useState("");
+  const [environmentId, setEnvironmentId] = useState("");
+  const [lifetime, setLifetime] = useState<Lifetime>("wrong");
   const [maxUses, setMaxUses] = useState("");
   const issues = TOKEN_KINDS.includes(kind);
-  const ttlValid = ttlSeconds === "" || /^[1-9][0-9]*$/.test(ttlSeconds);
+  // A broker reads nothing itself; what it may hand out is set under Advanced.
+  const asksAccess = mayGive && kind !== "broker";
+  // The lists behind the choices: one not read yet, or not at all, is said, never shown as short.
+  const projectList = useQuery({ queryKey: ["projects", org], queryFn: () => api.listProjects(org) });
+  const project = projects.find((p) => p.id === projectId);
+  const envList = useQuery({
+    queryKey: ["environments", org, project?.slug ?? ""],
+    queryFn: () => api.listEnvironments(org, project!.slug),
+    enabled: project !== undefined,
+  });
+  const envs = environments.filter((e) => e.projectId === projectId && !e.parentEnvironmentId);
+  const scope: GrantScope | null =
+    !asksAccess || projectId === "" || projectId === "none" || environmentId === ""
+      ? null
+      : environmentId === "all"
+        ? { kind: "project", projectId }
+        : { kind: "environments", projectId, selector: { kind: "environments", environmentIds: [environmentId] } };
   const usesValid = maxUses === "" || /^[1-9][0-9]*$/.test(maxUses);
   const create = useMutation({
-    mutationFn: () =>
-      api.createIdentity(org, {
+    mutationFn: async () => {
+      const r = await api.createIdentity(org, {
         name: name.trim(),
         kind,
-        ...(issues && ttlSeconds ? { credentialTtlSeconds: Number(ttlSeconds) } : {}),
+        ...(issues && typeof lifetime === "number" ? { credentialTtlSeconds: lifetime } : {}),
         ...(issues && maxUses ? { credentialMaxUses: Number(maxUses) } : {}),
-      }),
-    onSuccess: (r) => {
-      const created: OneTime | null = r.credential
-        ? {
-            id: r.id,
-            name: r.name,
-            kind,
-            credential: r.credential,
-            expiresAt: r.credentialExpiresAt ?? null,
-            maxUses: issues && maxUses ? Number(maxUses) : null,
-          }
-        : null;
+      });
+      const actions = kind === "agent" ? READS.agent : READS.machine;
+      let may: string | null = null;
+      let notGiven: OneTime["notGiven"] = null;
+      if (scope) {
+        // It exists by now, and its token is shown once: a refusal here is
+        // told next to the token, never instead of it.
+        try {
+          await api.createGrant(org, { subjectIdentityId: r.id, scope, actions });
+          may = `${abilityWords(actions, scope.kind)} ${placeWords(scope, names)}`;
+        } catch (err) {
+          notGiven = grantFailure(err);
+        }
+      }
+      return { r, may, notGiven };
+    },
+    onSuccess: ({ r, may, notGiven }) => {
+      if (!r.credential && notGiven) toast.error(notGiven.sure ? `${r.name} was created, but can't read anything yet` : `${r.name} was created, but may not have its access`, { description: notGiven.why });
+      onCreated(
+        r.credential
+          ? { id: r.id, name: r.name, credential: r.credential, expiresAt: r.credentialExpiresAt ?? null, maxUses: maxUses ? Number(maxUses) : null, may, notGiven }
+          : { id: r.id },
+      );
       setName("");
-      setTtlSeconds("");
+      setProjectId("");
+      setEnvironmentId("");
       setMaxUses("");
-      onCreated(created);
     },
   });
-  const ready = name.trim() !== "" && ttlValid && usesValid;
+  // Its answer holds the token, shown once: nothing may close the form meanwhile.
+  const close = () => {
+    if (!create.isPending) onClose();
+  };
+  const ready =
+    name.trim() !== "" && (!issues || (lifetime !== "wrong" && usesValid)) && (!asksAccess || projectId === "none" || scope !== null);
+  const choice = (label: string, on: boolean, choose: () => void, testId: string) => (
+    <button
+      key={testId}
+      type="button"
+      role="radio"
+      aria-checked={on}
+      data-machine-kind={testId}
+      onClick={choose}
+      className={cn(
+        "cursor-pointer rounded-lg border px-3.5 py-3 text-left text-[13.5px] font-medium transition-colors",
+        on ? "border-accent bg-accent/[0.08] ring-1 ring-accent/30" : "border-bd hover:border-bd-strong hover:bg-hover",
+      )}
+    >
+      {label}
+    </button>
+  );
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={close}
       title="New machine"
-      description="Machines start with zero access. You add a grant after creating it."
       data-testid="new-machine-dialog"
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" disabled={create.isPending} onClick={close}>
             Cancel
           </Button>
           <Button variant="primary" data-testid="create-machine" loading={create.isPending} disabled={!ready} onClick={() => create.mutate()}>
@@ -773,65 +971,104 @@ function NewMachineDialog({
       }
     >
       <form
-        className="space-y-4"
+        className="space-y-5"
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready) create.mutate();
+          if (ready && !create.isPending) create.mutate();
         }}
       >
-        <Field label="Name">
-          <Input data-autofocus data-testid="machine-name" mono className="w-full" placeholder="deploy-bot" value={name} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Field label="Kind">
-          <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Machine kind">
-            {MACHINE_KINDS.map((k) => (
-              <button
-                key={k}
-                type="button"
-                role="radio"
-                aria-checked={kind === k}
-                data-machine-kind={k}
-                onClick={() => setKind(k)}
-                className={cn(
-                  "flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors",
-                  kind === k ? "border-accent bg-accent/[0.06] ring-1 ring-accent/30" : "border-bd hover:border-bd-strong hover:bg-hover",
-                )}
-              >
-                <KindIcon kind={k} size={17} className={cn("mt-0.5 shrink-0", kind === k ? "text-accent" : "text-muted")} />
-                <span>
-                  <span className="block font-mono text-[13px] font-medium">{k}</span>
-                  <span className="block text-xs leading-snug text-muted">{KIND_HELP[k]}</span>
-                </span>
-              </button>
-            ))}
+        <Field label="What is it?" hint={KIND_HELP[kind]}>
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="What is it?">
+            {FIRST_KINDS.map((k) =>
+              choice(
+                k.label,
+                !other && kind === k.kind,
+                () => {
+                  setOther(false);
+                  setKind(k.kind);
+                },
+                k.kind,
+              ),
+            )}
+            {choice(
+              "Something else",
+              other,
+              () => {
+                if (!other) setKind("workload");
+                setOther(true);
+              },
+              "other",
+            )}
           </div>
-          <Select
-            data-testid="machine-kind"
-            className="sr-only"
-            value={kind}
-            onChange={(v) => setKind(v as MachineKind)}
-            aria-label="Machine kind"
-            options={MACHINE_KINDS.map((k) => ({ value: k, label: k }))}
-          />
+          {other && (
+            <div className="mt-2 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Something else">
+              {OTHER_KINDS.map((k) => choice(k.label, kind === k.kind, () => setKind(k.kind), k.kind))}
+            </div>
+          )}
         </Field>
-        {issues && (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Token lifetime (seconds)" hint="Empty: no expiry, revocation only." error={!ttlValid ? "Whole seconds, at least 1." : undefined}>
-              <Input data-testid="machine-ttl" mono className="w-full" placeholder="7776000" value={ttlSeconds} invalid={!ttlValid} onChange={(e) => setTtlSeconds(e.target.value.trim())} />
-            </Field>
-            <Field label="Use budget (requests)" hint="Empty: unlimited. 1 makes a one-shot token." error={!usesValid ? "A whole number, at least 1." : undefined}>
-              <Input data-testid="machine-max-uses" mono className="w-full" placeholder="unlimited" value={maxUses} invalid={!usesValid} onChange={(e) => setMaxUses(e.target.value.trim())} />
-            </Field>
-          </div>
+        <Field label="What is it called?" htmlFor="machine-name">
+          <Input id="machine-name" data-autofocus data-testid="machine-name" className="w-full" placeholder="Shop server" value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        {asksAccess && (
+          <Field label="What may it read?" hint={projectId === "none" ? "You can give it access later." : "It can read names and values there, secrets too, and change nothing."}>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <Select
+                data-testid="machine-project"
+                aria-label="Project it may read"
+                className="w-full"
+                placeholder={projectList.isLoading ? "Loading…" : "Choose a project"}
+                value={projectId}
+                onChange={(v) => {
+                  setProjectId(v);
+                  setEnvironmentId("");
+                }}
+                options={[...projects.map((p) => ({ value: p.id, label: p.name })), { value: "none", label: "Nothing yet" }]}
+              />
+              {projectId !== "" && projectId !== "none" && (
+                <Select
+                  data-testid="machine-environment"
+                  aria-label="Environment it may read"
+                  className="w-full"
+                  placeholder={envList.isLoading ? "Loading…" : "Choose an environment"}
+                  disabled={!envList.isSuccess}
+                  value={environmentId}
+                  onChange={setEnvironmentId}
+                  options={[
+                    ...envs.map((e) => ({ value: e.id, label: e.name, icon: <TierDot tier={e.tier as Tier} /> })),
+                    { value: "all", label: "Every environment", description: "New ones too" },
+                  ]}
+                />
+              )}
+            </div>
+            {[projectList, envList].map(
+              (q, i) =>
+                q.isError && (
+                  <p key={i} className="mt-2 flex items-center gap-2 text-[13px] text-deny" role="alert" data-testid="machine-choices-failed">
+                    Could not load the {i === 0 ? "projects" : "environments"}.
+                    <Button size="sm" variant="secondary" loading={q.isFetching} onClick={() => void q.refetch()}>
+                      Try again
+                    </Button>
+                  </p>
+                ),
+            )}
+          </Field>
         )}
-        {create.error && <p className="text-sm text-deny">{errorMessage(create.error)}</p>}
+        {issues && <LifetimeField org={org} onChange={setLifetime} data-testid="machine-ttl" />}
+        {issues && (
+          <Fold title="Limit how often its token can be used" open={!usesValid}>
+            <Field label="Number of requests" hint="Leave empty for no limit. With 1, the token works once." error={!usesValid ? "A whole number, at least 1." : undefined}>
+              <Input data-testid="machine-max-uses" inputMode="numeric" className="w-full" value={maxUses} invalid={!usesValid} onChange={(e) => setMaxUses(e.target.value.trim())} />
+            </Field>
+          </Fold>
+        )}
+        {create.error && <p className="text-sm text-deny">{failureMessage(create.error)}</p>}
         <button type="submit" hidden />
       </form>
     </Dialog>
   );
 }
 
-function MachineTokenDialog({ oneTime, onClose, onGrant }: { oneTime: OneTime; onClose: () => void; onGrant: () => void }) {
+function MachineTokenDialog({ oneTime, onClose, onGrant }: { oneTime: OneTime; onClose: () => void; onGrant: (() => void) | undefined }) {
   const [tab, setTab] = useState("shell");
   const origin = window.location.origin;
   const snippets: Record<string, string[]> = {
@@ -850,7 +1087,7 @@ function MachineTokenDialog({ oneTime, onClose, onGrant }: { oneTime: OneTime; o
       onClose={onClose}
       dismissable={false}
       title={`${oneTime.name} is ready`}
-      description={`${oneTime.kind} · created just now`}
+      description={oneTime.may ? `It can ${oneTime.may}.` : oneTime.notGiven && !oneTime.notGiven.sure ? "Varlatch could not confirm what it can read." : "It can't read anything yet."}
       icon={
         <span className="flex size-9 items-center justify-center rounded-full border border-accent/50 text-accent">
           <ShieldCheck size={18} />
@@ -859,30 +1096,35 @@ function MachineTokenDialog({ oneTime, onClose, onGrant }: { oneTime: OneTime; o
       data-testid="one-time-credential"
       footer={
         <>
-          <Button variant="secondary" data-testid="dismiss-credential" onClick={onClose}>
-            Done
-          </Button>
-          <Button variant="primary" onClick={onGrant}>
-            Add a grant for {oneTime.name} →
+          {!oneTime.may && oneTime.notGiven?.sure !== false && onGrant && (
+            <Button variant="secondary" data-testid="credential-grant" onClick={onGrant}>
+              Give it access…
+            </Button>
+          )}
+          <Button variant="primary" data-testid="dismiss-credential" onClick={onClose}>
+            I have copied it
           </Button>
         </>
       }
     >
       <div className="space-y-5">
+        {oneTime.notGiven && (
+          <Callout tone="danger" data-testid="credential-not-given" title={oneTime.notGiven.sure ? "It was not given what you chose" : "It may or may not have what you chose"}>
+            {oneTime.notGiven.why}
+          </Callout>
+        )}
         <OneTimeToken token={oneTime.credential} tokenTestId="one-time-credential-token" copyTestId="copy-credential" />
         <div className="flex flex-wrap gap-x-6 gap-y-2 text-[13px] text-muted" data-testid="one-time-credential-limits">
           <span className="inline-flex items-center gap-2">
             <Clock size={15} />
-            {oneTime.expiresAt ? `Expires ${new Date(oneTime.expiresAt).toLocaleString()}` : "No expiry: revoke it when done"}
+            {oneTime.expiresAt ? `Works until ${new Date(oneTime.expiresAt).toLocaleString()}` : "Works until you end its access"}
           </span>
-          <span className="inline-flex items-center gap-2">
-            <Gauge size={15} />
-            {oneTime.maxUses ? `Use budget: ${oneTime.maxUses} request${oneTime.maxUses === 1 ? "" : "s"}` : "Unlimited uses"}
-          </span>
-          <span className="inline-flex items-center gap-2">
-            <ShieldOff size={15} />
-            0 grants: it can't read anything yet
-          </span>
+          {oneTime.maxUses !== null && (
+            <span className="inline-flex items-center gap-2">
+              <Gauge size={15} />
+              Works for {oneTime.maxUses} request{oneTime.maxUses === 1 ? "" : "s"}
+            </span>
+          )}
         </div>
         <div>
           <p className="mb-1 text-[13px] font-semibold">Use it</p>

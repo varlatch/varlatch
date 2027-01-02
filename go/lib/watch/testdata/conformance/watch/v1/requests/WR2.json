@@ -1,0 +1,43 @@
+{
+  "vector": "WR2",
+  "title": "duplicate member names",
+  "source": "ADR-0072 Decision 1; as ADR-0040, R2",
+  "cases": [
+    {
+      "name": "attempt twice, same value",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\",\"attempt\":1}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "name": "attempt twice, different values",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\",\"attempt\":2}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "name": "pairingCode twice",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\",\"pairingCode\":\"{{watchCode}}\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "name": "installationId twice",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\",\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    }
+  ]
+}

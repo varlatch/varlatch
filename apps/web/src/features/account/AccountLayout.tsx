@@ -7,32 +7,34 @@ import { useMeRealtime } from "../../lib/realtime";
 import { Avatar, Badge } from "../../components/ui";
 import { PageHeader, Tabs } from "../../components/PageHeader";
 import { useCurrentOrg } from "../../shell/Shell";
+import { ACCOUNT_TABS, linkTabs, shownTabs } from "../../shell/pages";
 import { useOrgName } from "../projects/hooks";
 import { useIdentities } from "../access/shared";
+import { remoteRenewalAvailable } from "../renewal/renewal";
+import { usePendingRenewals } from "../renewal/RenewalRequests";
 
 /** The signed-in person's own account: profile, passkeys, sessions. */
 export function AccountLayout() {
   const { api, identityId } = useSession();
   const { pathname } = useLocation();
-  const section = pathname.endsWith("/security") ? "Security" : pathname.endsWith("/sessions") ? "Sessions" : "Profile";
+  const section = (ACCOUNT_TABS.find((t) => t.path && pathname.endsWith(t.path)) ?? ACCOUNT_TABS[0]).label;
   const org = useCurrentOrg();
   const orgName = useOrgName(org);
   useMeRealtime(["credential"], [["me-credentials"]]);
+  const waiting = usePendingRenewals().data?.items.length ?? 0;
   const profile = useQuery({ queryKey: ["me-profile"], queryFn: () => api.getMyProfile(), retry: false });
-  const creds = useQuery({ queryKey: ["me-credentials"], queryFn: () => api.listMyCredentials() });
-  const identities = useIdentities(org ?? "");
+  const identities = useIdentities(org);
   const me = identities.data?.items.find((i) => i.id === identityId);
   const name = profile.data?.name ?? me?.name ?? "Your account";
   const email = displayEmail(profile.data?.email);
-  const active = (creds.data?.items ?? []).filter((c) => !c.revokedAt && (!c.expiresAt || new Date(c.expiresAt).getTime() > Date.now())).length;
 
   return (
     <>
       <PageHeader
         breadcrumbs={[{ label: "Account", to: "/account" }, { label: section }]}
         title={
-          <span className="flex items-center gap-4">
-            <Avatar name={name} image={profile.data?.image ?? null} size="xl" />
+          <span className="flex items-center gap-4 max-sm:gap-3 max-sm:text-xl">
+            <Avatar name={name} image={profile.data?.image ?? null} size="xl" className="max-sm:size-11 max-sm:text-sm" />
             <span>
               <span className="block">{name}</span>
               <span className="mt-1 flex flex-wrap items-center gap-2 text-sm font-normal tracking-normal text-muted">
@@ -45,7 +47,7 @@ export function AccountLayout() {
                     </span>
                   </>
                 )}
-                {profile.isError && <Badge>machine identity</Badge>}
+                {profile.isError && <Badge>machine</Badge>}
               </span>
             </span>
           </span>
@@ -53,17 +55,7 @@ export function AccountLayout() {
         tabs={
           <Tabs
             aria-label="Account sections"
-            items={[
-              { key: "profile", label: "Profile", to: "/account", end: true, "data-testid": "account-tab-profile" },
-              { key: "security", label: "Security", to: "/account/security", "data-testid": "account-tab-security" },
-              {
-                key: "sessions",
-                label: "Sessions",
-                to: "/account/sessions",
-                ...(creds.data ? { count: active } : {}),
-                "data-testid": "account-tab-sessions",
-              },
-            ]}
+            items={linkTabs(shownTabs(ACCOUNT_TABS, { renewal: remoteRenewalAvailable() }), "/account", { machines: waiting })}
           />
         }
       />

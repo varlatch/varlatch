@@ -1,0 +1,56 @@
+{
+  "vector": "P12",
+  "title": "Complete's facts",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "pending with the facts",
+      "route": "complete",
+      "status": 202,
+      "body": "{\"status\":\"pending\",\"retryAfterSeconds\":5,\"size\":24488,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "outcome": "accepted",
+      "expect": {
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size": "24488"
+      }
+    },
+    {
+      "name": "delivered with the facts and announceId",
+      "route": "complete",
+      "status": 200,
+      "body": "{\"status\":\"delivered\",\"versionId\":\"v1\",\"retainUntil\":\"{{ts+7776000}}\",\"deliveredAt\":\"{{ts-5}}\",\"size\":24488,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"announceId\":\"7d6c5b4a-3f2e-4d1c-8b0a-9f8e7d6c5b4a\"}",
+      "outcome": "accepted",
+      "expect": {
+        "announceId": "7d6c5b4a-3f2e-4d1c-8b0a-9f8e7d6c5b4a"
+      }
+    },
+    {
+      "name": "delivered without size (C2)",
+      "route": "complete",
+      "status": 200,
+      "body": "{\"status\":\"delivered\",\"versionId\":\"v1\",\"retainUntil\":\"{{ts+7776000}}\",\"deliveredAt\":\"{{ts-5}}\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "delivered without sha256 (C2)",
+      "route": "complete",
+      "status": 200,
+      "body": "{\"status\":\"delivered\",\"versionId\":\"v1\",\"retainUntil\":\"{{ts+7776000}}\",\"deliveredAt\":\"{{ts-5}}\",\"size\":24488}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "an announceId out of its pattern",
+      "route": "complete",
+      "status": 200,
+      "body": "{\"status\":\"delivered\",\"versionId\":\"v1\",\"retainUntil\":\"{{ts+7776000}}\",\"deliveredAt\":\"{{ts-5}}\",\"size\":24488,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"announceId\":\"X\"}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "upload is not a complete answer",
+      "route": "complete",
+      "status": 200,
+      "body": "{\"status\":\"upload\",\"url\":\"https://storage.example.net/put/x?sig=s\",\"expiresAt\":\"{{ts+60}}\",\"headers\":{\"content-length\":\"24488\",\"content-md5\":\"AAAAAAAAAAAAAAAAAAAAAA==\"},\"retryWindowEndsAt\":\"{{ts+604800}}\"}",
+      "outcome": "malformed"
+    }
+  ]
+}

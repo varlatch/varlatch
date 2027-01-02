@@ -2,11 +2,12 @@
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Info, Plus, Upload } from "lucide-react";
+import { Lock, Plus, Upload } from "lucide-react";
 import type { SyncPlatform, SyncTarget } from "@varlatch/protocol";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
 import { Button, Callout, EmptyState, Mono, Skeleton, cn } from "../../components/ui";
+import { LoadFailed, isPermissionDeniedError, useKnownList } from "../access/shared";
 import { keys, useEnvironmentContext, useMeta } from "../projects/hooks";
 import { connectionsKey } from "./keys";
 import { AddIntegrationDialog } from "./AddIntegrationDialog";
@@ -68,6 +69,11 @@ export function RotationSyncStatus({ item }: { item: string }) {
 }
 
 export function IntegrationsPage() {
+  // Another environment is another tab: a dialog open on the one left goes with it.
+  return <EnvironmentIntegrations key={useEnvironmentContext().environment.id} />;
+}
+
+function EnvironmentIntegrations() {
   const { org, project, environment } = useEnvironmentContext();
   const envName = environment.name;
   const { api } = useSession();
@@ -80,31 +86,43 @@ export function IntegrationsPage() {
   const targets = useQuery({
     queryKey: keys.syncTargets(org, project.slug, envName),
     queryFn: () => api.listSyncTargets(org, project.slug, envName),
+    retry: false,
   });
-  const connections = useQuery({ queryKey: connectionsKey(org), queryFn: () => api.listPlatformConnections(org) });
+  // Refused as the server last answered definitively: a refusal followed by
+  // a failure of another kind does not show the cached list again.
+  const known = useKnownList(targets, keys.syncTargets(org, project.slug, envName));
+  const targetsDenied = isPermissionDeniedError(targets.error) || known.denied;
+  const connectionsQuery = useQuery({
+    queryKey: connectionsKey(org),
+    queryFn: () => api.listPlatformConnections(org),
+    enabled: !targetsDenied,
+    retry: false,
+  });
+  // Connection names from a known list only; otherwise the neutral label.
+  const connections = useKnownList(connectionsQuery, connectionsKey(org));
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: keys.syncTargets(org, project.slug, envName) });
     void qc.invalidateQueries({ queryKey: keys.orgSyncTargets(org) });
     void qc.invalidateQueries({ queryKey: connectionsKey(org) });
   };
   const [adding, setAdding] = useState(false);
-  const items = targets.data?.items ?? [];
-  const byId = new Map((connections.data?.items ?? []).map((c) => [c.id, c]));
+  const items = known.items;
+  const byId = new Map(connections.items.map((c) => [c.id, c]));
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <Callout tone="neutral" icon={<Info size={16} />} className="min-w-0 flex-1 py-2.5">
-          Each integration is a standing, audited disclosure of this environment's values to one destination.
-        </Callout>
-        {syncEnabled && (
+        <p className="min-w-[min(100%,16rem)] flex-1 text-sm text-muted">
+          {items.length > 0 ? "Varlatch keeps a copy of these values up to date in other places." : ""}
+        </p>
+        {syncEnabled && items.length > 0 && !targetsDenied && (
           <Button variant="primary" size="lg" data-testid="add-integration" icon={<Plus size={16} />} onClick={() => setAdding(true)}>
             Add integration
           </Button>
         )}
       </div>
 
-      {!syncEnabled && meta.data && (
+      {!syncEnabled && meta.data && !targetsDenied && (
         <Callout tone="warn" data-testid="sync-disabled-notice" title="Outbound sync is off on this installation">
           Values can still reach other platforms from your own CI with <Mono className="text-fg">varlatch sync push</Mono>.
         </Callout>
@@ -115,16 +133,29 @@ export function IntegrationsPage() {
           <Skeleton className="h-28 w-full rounded-xl" />
           <Skeleton className="h-28 w-full rounded-xl" />
         </div>
+      ) : targetsDenied ? (
+        <div className="rounded-xl border border-bd bg-raised">
+          <EmptyState
+            data-testid="integrations-denied"
+            icon={<Lock size={20} />}
+            title="You do not have access to see integrations"
+            description="Integrations need the config.sync.manage permission. Ask an admin of this organization if you need it."
+          />
+        </div>
+      ) : !known.known ? (
+        <div className="rounded-xl border border-bd bg-raised">
+          <LoadFailed what="Integrations" data-testid="integrations-failed" onRetry={() => void targets.refetch()} />
+        </div>
       ) : items.length === 0 ? (
         <div className="rounded-xl border border-dashed border-bd">
           <EmptyState
             data-testid="integrations-empty"
             icon={<Upload size={20} />}
             title="Nothing leaves this environment"
-            description="Add an integration to push its values to GitHub Actions, Coolify or Convex. You review exactly what leaves before it is created."
+            description="An integration keeps a copy of the values you pick up to date in GitHub Actions, Coolify or Convex. You see exactly what leaves before anything is sent."
             actions={
               syncEnabled ? (
-                <Button onClick={() => setAdding(true)} icon={<Plus size={14} />}>
+                <Button variant="primary" data-testid="add-integration" onClick={() => setAdding(true)} icon={<Plus size={14} />}>
                   Add integration
                 </Button>
               ) : undefined
@@ -141,6 +172,7 @@ export function IntegrationsPage() {
               envName={envName}
               target={t}
               connection={byId.get(t.connectionId)}
+              connectionsKnown={connections.known}
               onChanged={refresh}
             />
           ))}
@@ -159,7 +191,9 @@ export function IntegrationsPage() {
           project={project.slug}
           envName={envName}
           adapters={adapters}
-          connections={connections.data?.items ?? []}
+          connections={connections.items}
+          // Refused, or failed with nothing loaded; a first load still running is not.
+          connectionsUnchecked={!connections.known && (connections.denied || connectionsQuery.isError)}
         />
       )}
     </div>

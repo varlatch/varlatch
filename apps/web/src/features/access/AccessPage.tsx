@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useParams, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
 import { useOrgRealtime } from "../../lib/realtime";
-import { useSession } from "../../lib/session";
+import { Segmented } from "../../components/ui";
 import { PageHeader, Tabs } from "../../components/PageHeader";
 import { useOrgName } from "../projects/hooks";
 import { HowAccessWorks } from "./HowAccessWorks";
@@ -11,24 +10,26 @@ import { MachinesTab } from "./MachinesTab";
 import { RolesTab } from "./RolesTab";
 import { GrantsTab } from "./GrantsTab";
 import { AdvancedTab } from "./AdvancedTab";
-import { useIdentities } from "./shared";
+import { myPermissionsKey, orgProjectPermissionsKey } from "../security-controls/keys";
+import { useAccessView } from "./shared";
+import { ACCESS_TABS, shownTabs } from "../../shell/pages";
 
 /**
- * Access: who exists (People, Machines), how to avoid repeating yourself
- * (Roles & teams), who may do what (Grants), and the mechanisms that only
- * narrow or observe (Advanced). Tabs live in `?tab=` so links can deep-link.
+ * Access: who is here and what each can do (People, Machines), and the
+ * parts few need (Advanced): exact grants, roles and teams, network rules.
+ * Views live in `?tab=` so links can deep-link. A person sees the tabs their
+ * permissions open; the others would only say that they are closed.
  */
-
-const TABS = ["members", "machines", "roles", "grants", "advanced"] as const;
-type TabKey = (typeof TABS)[number];
 
 export function AccessPage() {
   const { org } = useParams() as { org: string };
   const [searchParams, setSearchParams] = useSearchParams();
-  const raw = searchParams.get("tab");
-  const tab: TabKey = (TABS as readonly string[]).includes(raw ?? "") ? (raw as TabKey) : "members";
   const orgName = useOrgName(org);
-  const { api } = useSession();
+  const sees = useAccessView(org);
+  const tabs = shownTabs(ACCESS_TABS, { sees });
+  const open = tabs.find((t) => t.key === searchParams.get("tab")) ?? ACCESS_TABS[0];
+  const tab = open.key;
+  const advanced = tabs.filter((t) => t.advanced);
   useOrgRealtime(
     org,
     ["identity", "invitation", "oidc_binding", "grant", "capability", "requirement", "credential", "role", "group", "team", "membership"],
@@ -43,13 +44,10 @@ export function AccessPage() {
       ["groups", org],
       ["teams", org],
       ["invitations", org],
+      myPermissionsKey(org),
+      orgProjectPermissionsKey(org),
     ],
   );
-  const identities = useIdentities(org);
-  const grants = useQuery({ queryKey: ["grants", org], queryFn: () => api.listGrants(org) });
-  const people = identities.data?.items.filter((i) => i.kind === "human" && !i.disabled && !i.removedAt).length;
-  const machines = identities.data?.items.filter((i) => i.kind !== "human" && !i.disabled).length;
-
   const select = (key: string) =>
     setSearchParams(
       (prev) => {
@@ -67,28 +65,38 @@ export function AccessPage() {
       <PageHeader
         breadcrumbs={[{ label: orgName, to: `/o/${org}/projects` }, { label: "Access" }]}
         title="Access"
-        subtitle="Default-deny. Everything anyone can do comes from grants: explicit ones, plus the built-in grants of a person's organization role."
+        subtitle={`Who can do what in ${orgName}.`}
       />
-      <HowAccessWorks />
       <Tabs
         aria-label="Access sections"
         className="mb-6"
-        active={tab}
-        onSelect={select}
+        active={open.advanced ? "advanced" : tab}
+        onSelect={(key) => select(key === "advanced" ? advanced[0]!.key : key)}
         items={[
-          { key: "members", label: "People", ...(people !== undefined ? { count: people } : {}), "data-testid": "access-tab-members" },
-          { key: "machines", label: "Machines", ...(machines !== undefined ? { count: machines } : {}), "data-testid": "access-tab-machines" },
-          { key: "roles", label: "Roles & teams", "data-testid": "access-tab-roles" },
-          { key: "grants", label: "Grants", ...(grants.data ? { count: grants.data.items.length } : {}), "data-testid": "access-tab-grants" },
-          { key: "advanced", label: "Advanced", "data-testid": "access-tab-advanced" },
+          ...tabs.filter((t) => !t.advanced).map((t) => ({ key: t.key, label: t.label, "data-testid": t.testId })),
+          ...(advanced.length > 0 ? [{ key: "advanced", label: "Advanced", "data-testid": "access-tab-advanced" }] : []),
         ]}
       />
       <div role="tabpanel">
         {tab === "members" && <MembersTab org={org} onGrant={(id) => setSearchParams({ tab: "grants", subject: id })} />}
         {tab === "machines" && <MachinesTab org={org} onGrant={(id) => setSearchParams({ tab: "grants", subject: id })} />}
-        {tab === "roles" && <RolesTab org={org} />}
-        {tab === "grants" && <GrantsTab org={org} />}
-        {tab === "advanced" && <AdvancedTab org={org} />}
+        {open.advanced && (
+          <>
+            <Segmented
+              aria-label="Advanced access"
+              className="mb-5 max-sm:flex max-sm:flex-col max-sm:items-stretch"
+              value={tab}
+              onChange={select}
+              options={advanced.map((t) => ({ value: t.key, label: t.label, "data-testid": t.testId }))}
+            />
+            {tab === "grants" && <GrantsTab org={org} />}
+            {tab === "roles" && <RolesTab org={org} />}
+            {tab === "advanced" && <AdvancedTab org={org} />}
+            <div className="mt-6">
+              <HowAccessWorks />
+            </div>
+          </>
+        )}
       </div>
     </>
   );

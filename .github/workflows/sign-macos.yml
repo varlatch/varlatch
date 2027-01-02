@@ -1,0 +1,116 @@
+name: Sign macOS binaries
+
+# Signs and notarizes the macOS CLI binaries (go/release/README.md). Called
+# by release.yml for a release and by macos-signing-dry-run.yml for a dry
+# run. Two jobs:
+#
+#   sign   the only job that sees the Developer ID key and the notary key.
+#          Both are in the apple-signing environment, which GitHub opens for
+#          v* tags only, so a pull request or a branch cannot reach them. It
+#          runs none of the binaries, only Apple's tools and
+#          go/release/sign-macos.sh
+#   check  a fresh Mac checks the result, Gatekeeper included, with no secrets
+#
+# On a GitHub-hosted Mac with Apple's own codesign and notarytool, rather
+# than a third-party signer on Linux: the key is handled by Apple's tools
+# only, and Gatekeeper's verdict can be checked before anything is published.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "The version the binaries are named with"
+        type: string
+        required: true
+      sums:
+        description: "The SHA-256 of SHA256SUMS in the artifact go-assets-unsigned"
+        type: string
+        required: true
+    outputs:
+      arm64:
+        description: "The SHA-256 of the signed darwin-arm64 binary in the artifact macos-signed"
+        value: ${{ jobs.check.outputs.arm64 }}
+      amd64:
+        description: "The same for darwin-amd64"
+        value: ${{ jobs.check.outputs.amd64 }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  sign:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    environment: apple-signing
+    outputs:
+      arm64: ${{ steps.sign.outputs.arm64 }}
+      amd64: ${{ steps.sign.outputs.amd64 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: go-assets-unsigned
+          path: ${{ runner.temp }}/unsigned
+      - name: The binaries are the ones built
+        env:
+          VERSION: ${{ inputs.version }}
+          SUMS: ${{ inputs.sums }}
+        run: |
+          cd "$RUNNER_TEMP/unsigned"
+          echo "$SUMS  SHA256SUMS" | shasum -a 256 --check --strict -
+          for arch in arm64 amd64; do
+            line=$(grep -Fx "$(shasum -a 256 "varlatch-$VERSION-darwin-$arch")" SHA256SUMS) \
+              || { echo "::error::varlatch-$VERSION-darwin-$arch does not match SHA256SUMS"; exit 1; }
+            echo "$line"
+          done
+      - name: Sign and notarize
+        id: sign
+        env:
+          VERSION: ${{ inputs.version }}
+          APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
+          APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
+          APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          go/release/sign-macos.sh --version "$VERSION" --in "$RUNNER_TEMP/unsigned" --out "$RUNNER_TEMP/signed"
+          for arch in arm64 amd64; do
+            echo "$arch=$(shasum -a 256 "$RUNNER_TEMP/signed/varlatch-$VERSION-darwin-$arch" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-signed
+          path: ${{ runner.temp }}/signed/
+          if-no-files-found: error
+          # As long as a failed release run can be run again.
+          retention-days: 30
+
+  check:
+    needs: sign
+    runs-on: macos-latest
+    timeout-minutes: 20
+    outputs:
+      arm64: ${{ needs.sign.outputs.arm64 }}
+      amd64: ${{ needs.sign.outputs.amd64 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-signed
+          path: signed
+      - name: Signature, notarization and Gatekeeper
+        env:
+          VERSION: ${{ inputs.version }}
+          ARM64: ${{ needs.sign.outputs.arm64 }}
+          AMD64: ${{ needs.sign.outputs.amd64 }}
+        run: |
+          printf '%s  %s\n' "$ARM64" "signed/varlatch-$VERSION-darwin-arm64" "$AMD64" "signed/varlatch-$VERSION-darwin-amd64" \
+            | shasum -a 256 --check --strict -
+          go/release/check-macos.sh signed "$VERSION"

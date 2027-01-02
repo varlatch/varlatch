@@ -58,10 +58,10 @@ const one = (id: string) => {
 const text = (node: ReactTestInstance): string =>
   node.children.map((c) => (typeof c === "string" ? c : text(c))).join("");
 
-async function open() {
+async function open(canReveal = true) {
   onClose = vi.fn();
   await act(async () => {
-    root = create(<ExportDialog org="acme" project="api" env={env} onClose={onClose} />);
+    root = create(<ExportDialog org="acme" project="api" env={env} canReveal={canReveal} onClose={onClose} />);
   });
 }
 async function download() {
@@ -94,7 +94,7 @@ describe("export reads made for the file (ADR-0053)", () => {
     await open();
     expect(effectiveConfiguration).not.toHaveBeenCalled();
     metaState.current = { data: { capabilities: ["disclosure.purpose.export"] }, isSuccess: true, isError: false };
-    await act(async () => root!.update(<ExportDialog org="acme" project="api" env={env} onClose={onClose} />));
+    await act(async () => root!.update(<ExportDialog org="acme" project="api" env={env} canReveal onClose={onClose} />));
     expect(effectiveConfiguration).toHaveBeenCalledTimes(1);
     expect(effectiveConfiguration).toHaveBeenCalledWith("acme", "api", "development", { includeValues: true, purpose: "export" });
   });
@@ -104,15 +104,6 @@ describe("export reads made for the file (ADR-0053)", () => {
     effectiveConfiguration.mockResolvedValue(config([plain("API_URL", "https://api")]));
     await open();
     expect(effectiveConfiguration).toHaveBeenCalledWith("acme", "api", "development", { includeValues: true });
-  });
-
-  it("keeps the copy notice when the dialog stays open after leaving values out", async () => {
-    metaState.current = { data: { capabilities: ["disclosure.purpose.export"] }, isSuccess: true, isError: false };
-    effectiveConfiguration.mockResolvedValue(config([plain("GREETING", "it's $HOME")]));
-    await open();
-    await download();
-    expect(all("export-not-written")).toHaveLength(1);
-    expect(all("export-copy-notice")).toHaveLength(1);
   });
 });
 
@@ -128,6 +119,7 @@ describe("export of values no .env line carries safely", () => {
     expect(file).not.toContain("$HOME");
     expect(onClose).not.toHaveBeenCalled();
     expect(text(one("export-not-written"))).toContain("GREETING");
+    expect(all("export-copy-notice")).toHaveLength(1);
     expect(all("export-download")).toHaveLength(0);
     await act(async () => one("export-close").props.onClick());
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -163,5 +155,18 @@ describe("export of values no .env line carries safely", () => {
     const file = await download();
     expect(file).toContain("NAME='two words'");
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("defaults canReveal to false so omitting it hides Include secrets", async () => {
+    effectiveConfiguration.mockResolvedValue(config([plain("API_URL", "https://api"), secret("API_KEY")]));
+    onClose = vi.fn();
+    await act(async () => {
+      root = create(<ExportDialog org="acme" project="api" env={env} onClose={onClose} />);
+    });
+    expect(all("export-include-secrets")).toHaveLength(0);
+    const file = await download();
+    expect(file).toContain("API_URL=https://api");
+    expect(file).toContain("# API_KEY: secret, not exported");
+    expect(discloseSecrets).not.toHaveBeenCalled();
   });
 });

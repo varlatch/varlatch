@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import { EyeOff, Link2, RefreshCw, ShieldCheck } from "lucide-react";
+import { EyeOff, KeyRound, Link2, RefreshCw, ShieldCheck } from "lucide-react";
 import { Badge, Button, Kbd, cn } from "../../components/ui";
 import { modKey } from "../../lib/hotkeys";
 import { listNames, plural } from "./model";
@@ -19,6 +19,28 @@ export function SecretMask({ className }: { className?: string }) {
   return (
     <span aria-label="Masked secret" className={cn("select-none font-mono text-[13px] tracking-[0.18em] text-muted", className)}>
       ••••••••••
+    </span>
+  );
+}
+
+/** In place of an OAuth connection's value, which there is none of: whose it is, and its state. */
+export function ConnectionValue({ label, className }: { label: string; className?: string }) {
+  return (
+    <span data-testid="connection-value" title="An OAuth connection. Its access token is used through a Capability" className={cn("flex min-w-0 items-center gap-1.5 text-[13px] text-muted", className)}>
+      <Link2 size={13} className="shrink-0" />
+      <span className="shrink-0">OAuth connection</span>
+      {label !== "" && <span className="min-w-0 truncate text-fg/90">{label}</span>}
+    </span>
+  );
+}
+
+/** In place of a one-time code's value, which is never shown: whose it is. */
+export function CodeValue({ label, className }: { label: string; className?: string }) {
+  return (
+    <span data-testid="code-value" title="The seed of one-time codes. Its code is used through a Capability" className={cn("flex min-w-0 items-center gap-1.5 text-[13px] text-muted", className)}>
+      <KeyRound size={13} className="shrink-0" />
+      <span className="shrink-0">one-time code</span>
+      {label !== "" && <span className="min-w-0 truncate text-fg/90">{label}</span>}
     </span>
   );
 }
@@ -92,19 +114,19 @@ export function SaveBar({
       <div
         role="region"
         aria-label="Unsaved changes"
-        className="pointer-events-auto flex animate-pop-in items-center gap-3 rounded-full border border-bd bg-raised py-1.5 pl-5 pr-1.5 shadow-pop"
+        className="pointer-events-auto flex max-w-full animate-pop-in items-center gap-3 rounded-full border border-bd bg-raised py-1.5 pl-5 pr-1.5 shadow-pop max-sm:gap-1.5 max-sm:rounded-3xl max-sm:pl-4"
       >
-        <span aria-hidden="true" className="size-2 rounded-full bg-warn" />
-        <span className="text-[13px] text-fg" data-testid="dirty-count">
+        <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-warn" />
+        <span className="min-w-0 text-[13px] text-fg" data-testid="dirty-count">
           {plural(count, "unsaved change")} in <span className="font-mono">{envs.join(", ")}</span>
         </span>
-        <span aria-hidden="true" className="h-5 w-px bg-bd" />
-        <Button variant="ghost" onClick={onDiscard} data-testid="discard-drafts">
+        <span aria-hidden="true" className="h-5 w-px bg-bd max-sm:hidden" />
+        <Button variant="ghost" className="max-sm:px-2" onClick={onDiscard} data-testid="discard-drafts">
           Discard
         </Button>
         <Button variant="primary" className="rounded-full pr-2" data-testid="review-save" onClick={onReview}>
           Review &amp; save
-          <Kbd className="border-accent-fg/20 bg-accent-fg/10 text-accent-fg/80">{mod === "⌘" ? "⌘S" : "Ctrl S"}</Kbd>
+          <Kbd className="max-sm:hidden border-accent-fg/20 bg-accent-fg/10 text-accent-fg/80">{mod === "⌘" ? "⌘S" : "Ctrl S"}</Kbd>
         </Button>
       </div>
     </div>
@@ -122,11 +144,11 @@ export function DisclosureNotice({ envs, onMaskAll }: { envs: string[]; onMaskAl
     >
       <ShieldCheck size={15} className="shrink-0 text-warn" />
       <span className="min-w-0 flex-1 text-fg/90">
-        Secrets revealed in <span className="font-mono">{listNames(envs)}</span>. This was recorded in the audit log;
-        re-masking hides them from the screen, it is not revocation. They re-mask in 5 minutes.
+        Secrets shown in <span className="font-mono">{listNames(envs)}</span>. This was recorded in the audit log.
+        They hide again in 5 minutes; hiding them does not undo that they were seen.
       </span>
       <Button size="sm" variant="secondary" icon={<EyeOff size={13} />} onClick={onMaskAll} data-testid="mask-all">
-        Mask all
+        Hide all
       </Button>
     </div>
   );

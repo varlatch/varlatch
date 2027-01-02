@@ -2,8 +2,8 @@
 
 Some of what an Organization configures makes varlatchd send requests: audit
 webhooks, Coolify and Convex Connections and their Sync Targets, GitHub
-Actions Sync Targets and the GitHub App, and OIDC issuers for machine
-sign-in. The outbound policy decides where those requests may go.
+Actions Sync Targets and the GitHub App, OIDC issuers for machine sign-in,
+and [OAuth connections](oauth-connections.md). The outbound policy decides where those requests may go.
 
 By default, an Organization reaches what the internet reaches, over https:
 
@@ -15,14 +15,19 @@ By default, an Organization reaches what the internet reaches, over https:
 - **Unspecified, multicast and reserved addresses** are always refused.
 - **Plain http** is refused unless the host operator allows the destination.
 
-Only the host operator can allow a destination, with the
-`VARLATCH_OUTBOUND_ALLOW` setting. It is not stored in the database, and no
+Only the host operator can allow a destination, with the `outbound_allow`
+setting in `varlatchd.conf`. It is not stored in the database, and no
 one can change it through the API or the dashboard: an Organization admin
 never decides what the host's network lets through. An allowed destination
 is open to every Organization on the installation.
 
 The policy applies to varlatchd only. `varlatch sync push` and the Broker
 run on a person's own machine, with that person's network access.
+
+A person's [notification URL](notification-url.md), and a browser that gets
+[phone notifications](phone-notifications.md), is not an
+Organization's destination: it is held to public https addresses only, and
+`outbound_allow` never opens anything for it.
 
 ## What is checked
 
@@ -31,20 +36,49 @@ For every governed request, varlatchd:
 1. reads the URL's host name after normal URL parsing (an international
    name in its `xn--` form, an IPv4 shorthand such as `127.1` as the full
    address);
-2. resolves the name with the system resolver, so `/etc/hosts` and the
-   container's DNS apply as for anything else on the host;
+2. resolves the name with the host's DNS settings and `/etc/hosts` (in a
+   container, the container's);
 3. classifies **every** address the name resolves to. When one of them is
    refused, the request is refused, even if another one is public;
 4. connects only to the addresses it checked. The check runs where the
    connection is opened, so a name whose DNS answer changes between saving
    and sending cannot move the request to an address that was not checked.
 
-TLS is unchanged: the server must present a certificate for the name in the
-URL, and the `Host` header is the URL's host. A private certificate
-authority still works through `NODE_EXTRA_CA_CERTS`.
+The server must present a certificate for the name in the URL, from an
+authority the host trusts, and the `Host` header is the URL's host.
 
 Requests never follow redirects, and never use a proxy from the environment
-(`HTTP_PROXY`, `HTTPS_PROXY`, `NODE_USE_ENV_PROXY`).
+(`HTTP_PROXY`, `HTTPS_PROXY`).
+
+### A private certificate authority
+
+For these requests, `varlatchd` trusts the certificate authorities its host trusts: the
+system's own list, and nothing built in. Backups to a bucket and
+`varlatch`'s release downloads use the same list. To add your own
+authority, add it to the host, then restart `varlatchd`, which reads the
+list once. On Debian and Ubuntu:
+
+```sh
+sudo install -m 644 company-ca.crt /usr/local/share/ca-certificates/
+sudo update-ca-certificates
+sudo systemctl restart varlatchd
+```
+
+Other distributions have their own command, such as `update-ca-trust`.
+
+In the container image, mount your authority's PEM file, readable by 65532,
+and set the container's `SSL_CERT_FILE` to its path. The image's own list
+still counts.
+
+`SSL_CERT_FILE` names the file to read in place of the system's bundle. The
+certificates in the system's directories (or `SSL_CERT_DIR`'s) are read
+too. Where those hold the public authorities, as in the image, they stay
+trusted: `SSL_CERT_FILE` is no way to distrust them.
+
+The TypeScript server (0.23.x and earlier) took extra authorities from
+`NODE_EXTRA_CA_CERTS`. `varlatchd` does not read that variable: when you
+migrate, add those authorities to the host. The CLI still reads it, on each
+person's machine.
 
 ## Address classes
 
@@ -63,12 +97,15 @@ address: IPv4-mapped (`::ffff:0:0/96`), IPv4-compatible (`::/96`) and NAT64
 (`64:ff9b::/96`). So `::ffff:127.0.0.1` is loopback, and `64:ff9b::a00:1`
 is `10.0.0.1`, private.
 
-## `VARLATCH_OUTBOUND_ALLOW`
+## `outbound_allow`
+
+<a id="varlatch_outbound_allow"></a>
 
 A comma-separated list of entries. Spaces are ignored. Empty or unset means
-no exceptions. varlatchd reads it at startup: change it in `.env`, then
-recreate varlatchd (`docker compose up -d varlatchd`). An invalid entry stops
-varlatchd from starting, with an error that names the entry.
+no exceptions. varlatchd reads it at startup: change it in
+`/etc/varlatch/varlatchd.conf`, then `sudo systemctl restart varlatchd`. An
+invalid entry stops varlatchd from starting, with an error that names the
+entry. (In 0.23.x and earlier, the setting was `VARLATCH_OUTBOUND_ALLOW`.)
 
 | Entry | Matches |
 |---|---|
@@ -81,7 +118,7 @@ varlatchd from starting, with an error that names the entry.
 
 An entry may end with a port:
 
-- `coolify.lan:8443`, `10.0.0.0/8:8000`, `[fd00::/8]:3210`;
+- `coolify.example.com:8443`, `10.0.0.0/8:8000`, `[fd00::/8]:3210`;
 - `:*` means any port, as in `127.0.0.1/32:*`;
 - **without a port, an entry allows the scheme's default port only:** 443
   for https and 80 for http. A self-hosted Convex at port 3210 needs
@@ -111,15 +148,14 @@ control, and narrow CIDR entries otherwise.
 ## Check your destinations
 
 ```sh
-varlatch admin outbound check            # on the host, in the Compose directory
-varlatchd admin outbound check           # inside the varlatchd container
+sudo varlatch admin outbound check       # on the host
+varlatchd admin outbound check           # inside the container image
 ```
 
-It lists every configured webhook, Coolify and Convex Connection and OIDC
-issuer: the Organization, the kind, its id and name, host and port, the
+It lists every configured webhook, Coolify and Convex Connection, OIDC
+issuer and OAuth connection: the Organization, the kind, its id and name, host and port, the
 addresses the name resolves to, and the verdict (public, allowed by an
-entry, or refused with the reason). It ends with a suggested
-`VARLATCH_OUTBOUND_ALLOW` value. Literal addresses and names that resolve to
+entry, or refused with the reason). It ends with a suggested value. Literal addresses and names that resolve to
 loopback, link-local or metadata addresses are listed apart and never
 suggested: decide those yourself.
 
@@ -135,6 +171,24 @@ refused but a name did not resolve.
 destinations", with warnings for entries that open host-only ranges or add
 nothing.
 
+In the dashboard, **Server, Network** shows the same for Installation
+Admins: the allow list as varlatchd read it at startup, the same warnings,
+every refused destination by Organization (kind, name, host and reason), and
+the suggested line. It is read-only: change the allow list on the host. It
+never shows the resolved addresses. API: `GET /v1/installation/outbound`.
+Both pages check when asked, with DNS lookups only. A check is shared by
+requests that arrive while it runs and reused for up to 30 seconds, and
+varlatchd runs at most 8 lookups at a time for them.
+
+Each Organization's **Security page** lists the Organization's own refused
+destinations for its admins (`organization.manage`): kind, name, host,
+reason, and the earliest refusal recorded in the audit log in the last 30
+days (not necessarily the start of one continuous refusal), and how many
+destinations could not be checked because their names did not resolve.
+`varlatch security report` shows the same list. Neither shows the
+allow list or a resolved address. API:
+`GET /v1/organizations/{org}/security/refused-destinations`.
+
 ## When a destination is refused
 
 A refusal never loses anything:
@@ -142,21 +196,39 @@ A refusal never loses anything:
 - **Saving** a webhook, a Coolify or Convex Connection, or an OIDC binding
   to a refused destination fails with a message that names the address
   class, never the address, for example "This address is on a private
-  network, which this installation does not let Organizations reach. The
-  host operator can allow it with VARLATCH_OUTBOUND_ALLOW." A name that does
-  not resolve is saved; the policy decides when it is used.
+  network, which this installation does not let Organizations reach." The
+  message names the setting as `VARLATCH_OUTBOUND_ALLOW`, its name in 0.23.0:
+  it is `outbound_allow` now. A name that does not resolve is saved; the policy decides when it is used.
 - **Connection checks and destination listings** report the destination as
   unreachable, with the same message.
-- **Webhooks** keep their position. The webhook shows `outbound_refused`,
+- **Webhooks** keep their position. The webhook shows that this
+  installation refuses its destination (`outbound_refused` in the API),
   and its events are delivered once the host operator allows the
   destination and restarts varlatchd.
-- **Sync Targets** show `outbound_refused: <reason>`. A refusal does not
+- **Sync Targets** show that their destination is refused, with the reason
+  (`outbound_refused: <reason>` in the API), and so does their Connection.
+  A refusal does not
   count toward the failures that disable a Target, and the Target keeps
   waiting. After a restart with the destination allowed, it is retried at
   once.
 - **OIDC sign-in** fails like any other rejected token.
+- **OAuth connections** to a refused endpoint are refused when they are made.
+  One that is refused later is `failing` (`outbound-refused`); its tokens stay
+  and are refreshed once the destination is allowed. `outbound_allow` opens
+  private addresses for them; plain http never is.
 - **GitHub** is refused only if `api.github.com` resolves to a non-public
   address on the host.
+- **Managed container upgrade fetches** (daily release checks, GitHub release
+  downloads, and Sigstore TUF metadata in container `managed` mode) go through
+  the outbound policy under the `github` purpose; if the policy or network
+  blocks GitHub, upload a release offline with
+  `varlatch upgrade --remote --from-dir <dir>`
+  ([Offline and outbound-restricted installs](../operations/upgrade.md#offline-and-outbound-restricted-installs)).
+- **A systemd host's upgrade through several releases** with one approval:
+  `varlatchd` fetches each release's signed checksums and Sigstore's TUF
+  metadata under the `github` purpose, to compare them with the approval. If
+  the policy or network blocks GitHub, upgrade one release at a time, which
+  the host checks itself.
 
 Each refusal is recorded as the audit event `outbound.refused` (decision
 `deny`) with the purpose, the host, port and scheme, and the reason, never
@@ -168,9 +240,8 @@ the resolved addresses for the host operator, within the same bounds.
 
 ## Migration guide
 
-Run `varlatch admin outbound check` with the new release before or right
-after upgrading; `varlatch upgrade` runs it for you and shows the suggested
-line. Then:
+The policy came with 0.22.0. Run `sudo varlatch admin outbound check`, then
+allow what you need:
 
 - **Coolify or Convex on a tailnet:** a hostname entry for its name, or its
   address as `/32`. Do not allow `100.64.0.0/10`: that opens the whole
@@ -186,14 +257,14 @@ line. Then:
 - **A public webhook receiver over plain http:** move it to https, or add a
   hostname entry for it.
 - **Local development:** `127.0.0.1/32:*,::1/128:*`.
-- **A private certificate authority:** unchanged, through
-  `NODE_EXTRA_CA_CERTS`.
+- **A private certificate authority:** add it to the host
+  ([above](#a-private-certificate-authority)).
 
 For example, an installation whose Coolify is on a tailnet and whose Convex
 answers on port 3210 on the LAN:
 
-```sh
-VARLATCH_OUTBOUND_ALLOW=coolify.internal.example.com,convex.lan.example.com:3210
+```ini
+outbound_allow = coolify.internal.example.com,convex.example.com:3210
 ```
 
 ### OIDC issuers that redirect

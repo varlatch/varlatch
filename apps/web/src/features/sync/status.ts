@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import type { PlatformConnection, SyncTarget, SyncTargetNote } from "@varlatch/protocol";
+import {
+  outboundRefusalOfStatus,
+  type OutboundRefusalReason,
+  type PlatformConnection,
+  type SyncTarget,
+  type SyncTargetNote,
+} from "@varlatch/protocol";
+import { outboundRefusalText } from "../../lib/outbound";
 import { platformMeta } from "./platform-meta";
 
 /**
@@ -63,12 +70,12 @@ export function heldSummary(t: SyncTarget): { detail: string; error: string } | 
   const count = named.length + more;
   if (count > 0) {
     return {
-      detail: `${count} name${count === 1 ? "" : "s"} not pushed`,
+      detail: `${count} name${count === 1 ? "" : "s"}`,
       error: named.map((n) => n.name).join(", ") + (more > 0 ? ` and ${more} more` : ""),
     };
   }
   const text = heldText(t.lastResult);
-  return text ? { detail: "some names not pushed", error: text } : undefined;
+  return text ? { detail: "", error: text } : undefined;
 }
 
 /**
@@ -79,6 +86,17 @@ export function heldSummary(t: SyncTarget): { detail: string; error: string } | 
 export function redeployError(result: string | null | undefined): string | undefined {
   const match = /; redeploy failed \((.*?)\)?$/s.exec(result ?? "");
   return match ? cleanError(match[1]) : undefined;
+}
+
+/**
+ * The outbound policy's wording when this installation refuses a Target's
+ * destination (ADR-0057 Decision 7): varlatchd records "outbound_refused:
+ * <reason>", counts no failure and keeps the run owed until the host
+ * operator allows it. Undefined otherwise.
+ */
+export function outboundRefusal(result: string | null | undefined): string | undefined {
+  const reason = outboundRefusalOfStatus(result);
+  return reason ? outboundRefusalText(reason) : undefined;
 }
 
 /**
@@ -114,7 +132,13 @@ export function targetStatus(t: SyncTarget): TargetStatus {
     };
   }
   if (reaffirm) {
-    return { tone: "warn", label: "Needs re-affirmation", detail: "a mapped item became a secret", fix: "reaffirm", at: t.lastAttemptAt };
+    return { tone: "warn", label: "Needs your OK", detail: "a value became a secret and is no longer sent", fix: "reaffirm", at: t.lastAttemptAt };
+  }
+  // Refused by this installation's outbound policy: nothing failed and
+  // nothing is lost, it waits for the host operator (ADR-0057 Decision 7).
+  const refused = outboundRefusal(t.lastResult);
+  if (refused) {
+    return { tone: "warn", label: "Address blocked", detail: "by this server's settings", error: refused, at: t.lastAttemptAt };
   }
   // Every failed run counts in failureCount; a successful one resets it and
   // records "ok" (values written) or "converged" (nothing to change).
@@ -136,7 +160,7 @@ export function targetStatus(t: SyncTarget): TargetStatus {
   // changed value (or, on a Coolify application, for Coolify to resolve them).
   const held = heldSummary(t);
   if (held) {
-    return { tone: "warn", label: "Values held", detail: held.detail, error: held.error, at: t.lastAttemptAt };
+    return { tone: "warn", label: "Some values not sent", detail: held.detail, error: held.error, at: t.lastAttemptAt };
   }
   if (t.drained === false) return { tone: "live", label: "Pushing", at: t.runStartedAt ?? t.lastAttemptAt };
   if (!t.lastAttemptAt) return { tone: "live", label: "Waiting for first push", at: null };
@@ -157,8 +181,12 @@ export function targetDestination(
       qualifier: d.environment ? `environment ${d.environment}` : undefined,
     };
   }
-  if (d.applicationUuid) return { primary: d.applicationUuid, qualifier: "application" };
-  if (d.serviceUuid) return { primary: d.serviceUuid, qualifier: "service" };
+  // By name once Varlatch has read it; the UUID, which tells two apart, stays beside it.
+  const uuid = d.applicationUuid ?? d.serviceUuid;
+  if (uuid) {
+    const kind = d.applicationUuid ? "application" : "service";
+    return t.destinationName ? { primary: t.destinationName, qualifier: `${kind} ${uuid}` } : { primary: uuid, qualifier: kind };
+  }
   // Convex: the connection's deployment is the destination.
   return { primary: connection ? hostOf(connection.baseIdentity) : "deployment" };
 }
@@ -179,14 +207,14 @@ export function hostOf(urlOrName: string): string {
   }
 }
 
-/** "All items", "All items except CONVEX_*", "Explicit list · 4 items". */
+/** "Everything, now and later", "Everything except CONVEX_*", "4 values you picked". */
 export function mappingSummary(t: SyncTarget): { label: string; excluded?: string[]; renames: number } {
   if (t.mapping.kind === "wildcard") {
     const ex = t.mapping.exclude ?? [];
-    return ex.length > 0 ? { label: "All items except", excluded: ex, renames: 0 } : { label: "All items", renames: 0 };
+    return ex.length > 0 ? { label: "Everything except", excluded: ex, renames: 0 } : { label: "Everything, now and later", renames: 0 };
   }
   const n = t.mapping.items.length;
-  return { label: `Explicit list · ${n} item${n === 1 ? "" : "s"}`, renames: t.mapping.items.filter((i) => i.rename).length };
+  return { label: `${n} picked value${n === 1 ? "" : "s"}`, renames: t.mapping.items.filter((i) => i.rename).length };
 }
 
 /** Behaviour flags worth a word on the card. */
@@ -201,10 +229,12 @@ export function targetOptions(t: SyncTarget): string[] {
           : "redeploys after changes",
     );
   }
-  if (t.removeOrphans) out.push("removes names that leave");
+  if (t.removeOrphans) out.push("removes there what is removed here");
   if (t.destination.buildTime === "true") out.push("build-time keys");
   if (t.destination.buildTime === "false") out.push("runtime-only keys");
   if (t.destination.platformExpands) out.push(`Coolify resolves ${t.destination.platformExpands.split(",").join(", ")}`);
+  if (t.destination.runtimeOnly) out.push(`runtime only: ${t.destination.runtimeOnly.split(",").join(", ")}`);
+  if (t.destination.buildOnly) out.push(`build only: ${t.destination.buildOnly.split(",").join(", ")}`);
   return out;
 }
 
@@ -213,45 +243,73 @@ export interface ConnectionHealth {
   label: string;
   /** Set when the platform rejected the credential. */
   credentialRejected: boolean;
+  /** The outbound policy's wording, when this installation refuses the connection's host. */
+  refusal?: string | undefined;
+  /** Whether the label already says so; otherwise the refusal is shown next to it (paused, unused). */
+  refusalInLabel?: boolean | undefined;
   at?: string | null | undefined;
 }
 
-/** A connection is as healthy as the targets that use it. */
-export function connectionHealth(targets: SyncTarget[]): ConnectionHealth {
+/**
+ * A connection is as healthy as the targets that use it, except for the
+ * outbound policy (ADR-0057 Decision 8): `current` is this installation's
+ * refusal of the connection's host as the check found it now (the
+ * Organization's refused destinations), shown whatever the targets are
+ * doing, paused or unused included. Without it, a target's recorded
+ * refusal, paused ones included, stands in.
+ */
+export function connectionHealth(targets: SyncTarget[], current?: OutboundRefusalReason | null): ConnectionHealth {
   const live = targets.filter((t) => t.state !== "paused");
-  if (targets.length === 0) return { tone: "muted", label: "Not used yet", credentialRejected: false };
-  if (live.length === 0) return { tone: "muted", label: "All targets paused", credentialRejected: false };
+  const recorded = targets.map((t) => outboundRefusalOfStatus(t.lastResult)).find((r) => r !== null) ?? null;
+  const reason = current ?? recorded;
+  const refusal = reason ? outboundRefusalText(reason) : undefined;
+  if (targets.length === 0) return { tone: "muted", label: "Not used yet", credentialRejected: false, refusal };
+  if (live.length === 0) return { tone: "muted", label: "All paused", credentialRejected: false, refusal };
+  // Refused: nothing reaches the platform, so an older credential error is not the news.
+  const refusedTarget = live.find((t) => outboundRefusalOfStatus(t.lastResult));
+  if (current || refusedTarget) {
+    return {
+      tone: "warn",
+      label: "Blocked by this server",
+      credentialRejected: false,
+      refusal,
+      refusalInLabel: true,
+      at: refusedTarget?.lastAttemptAt,
+    };
+  }
+  // A refusal only a paused Target recorded stays next to the live Targets' status.
+  const withRefusal = (health: ConnectionHealth): ConnectionHealth => (refusal ? { ...health, refusal } : health);
   const rejected = live.find((t) => (t.failureCount > 0 || t.state === "disabled") && isCredentialError(t.lastResult));
-  if (rejected) return { tone: "error", label: "Credential rejected", credentialRejected: true, at: rejected.lastAttemptAt };
+  if (rejected) return withRefusal({ tone: "error", label: "Credential rejected", credentialRejected: true, at: rejected.lastAttemptAt });
   const failing = live.filter((t) => t.state === "disabled" || t.failureCount > 0);
   if (failing.length > 0) {
-    return {
+    return withRefusal({
       tone: "error",
-      label: `${failing.length} target${failing.length === 1 ? "" : "s"} failing`,
+      label: `${failing.length} integration${failing.length === 1 ? "" : "s"} failing`,
       credentialRejected: false,
       at: failing[0]!.lastAttemptAt,
-    };
+    });
   }
   const redeploys = live.filter((t) => redeployError(t.lastResult));
   if (redeploys.length > 0) {
-    return {
+    return withRefusal({
       tone: "warn",
       label: `${redeploys.length} redeploy${redeploys.length === 1 ? "" : "s"} failed`,
       credentialRejected: false,
       at: redeploys[0]!.lastAttemptAt,
-    };
+    });
   }
   const holding = live.filter((t) => heldSummary(t));
   if (holding.length > 0) {
-    return {
+    return withRefusal({
       tone: "warn",
-      label: `${holding.length} target${holding.length === 1 ? "" : "s"} holding values`,
+      label: `${holding.length} integration${holding.length === 1 ? "" : "s"} not sending everything`,
       credentialRejected: false,
       at: holding[0]!.lastAttemptAt,
-    };
+    });
   }
-  if (live.every((t) => !t.lastAttemptAt)) return { tone: "live", label: "Waiting for first push", credentialRejected: false };
-  return { tone: "ok", label: "Healthy", credentialRejected: false };
+  if (live.every((t) => !t.lastAttemptAt)) return withRefusal({ tone: "live", label: "Waiting for first push", credentialRejected: false });
+  return withRefusal({ tone: "ok", label: "Healthy", credentialRejected: false });
 }
 
 /**
@@ -262,9 +320,9 @@ export function noteText(note: SyncTargetNote): string {
   const where = note.containers?.join(", ") ?? "";
   switch (note.code) {
     case "held":
-      return `${note.name}: not pushed. ${note.reason ?? ""}`.trim();
+      return `${note.name}: not sent. ${note.reason ?? ""}`.trim();
     case "held-more":
-      return `${note.count ?? 0} more name${note.count === 1 ? "" : "s"} not pushed`;
+      return `${note.count ?? 0} more name${note.count === 1 ? "" : "s"} not sent`;
     case "shadowed":
       return `${note.name}: the compose file sets it in ${where}, which wins over the pushed value`;
     case "not-delivered":

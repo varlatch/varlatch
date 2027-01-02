@@ -4,8 +4,9 @@ import { startAuthentication, type PublicKeyCredentialRequestOptionsJSON } from 
 import { Clock, Fingerprint, ShieldAlert, ShieldCheck, ShieldX, TriangleAlert } from "lucide-react";
 import { VarlatchApiError, type Approval, type ApprovalChange, type VarlatchClient } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
+import { InScope, activeViewScope, type ViewScope } from "../../lib/orgView";
 import { countdown, formatDateTime, formatTime, useNow } from "../../lib/time";
-import { Badge, Button, Callout, cn } from "../../components/ui";
+import { Button, Callout, cn } from "../../components/ui";
 import { Dialog } from "../../components/Dialog";
 
 /**
@@ -25,7 +26,80 @@ const FIELD_LABELS: Record<string, string> = {
   defaultTtlSeconds: "Default lifetime",
   maxTtlSeconds: "Maximum lifetime",
   passkey: "Passkey",
+  // A Tailnet Requirement (requirement-protection).
+  target: "Applies to",
+  selector: "Devices allowed",
+  // Machine identities, credentials and OIDC bindings (admin-step-up).
+  name: "Name",
+  kind: "Kind",
+  credentialExpiry: "Credential expires",
+  credentialUses: "Credential uses",
+  issuer: "Issuer",
+  audience: "Audience",
+  subject: "Subject",
+  claims: "Required claims",
+  // Grants, roles, groups and teams (admin-step-up).
+  scope: "Scope",
+  permission: "Permission",
+  actions: "Actions",
+  actionsAdded: "Actions added",
+  actionsRemoved: "Actions removed",
+  // People: admin invitations, promotion and demotion (admin-step-up).
+  role: "Role",
+  // Integrations: webhooks, Connections and the GitHub App (admin-step-up).
+  url: "Address",
+  eventTypes: "Events",
+  platform: "Platform",
+  baseIdentity: "Base identity",
+  credential: "Credential",
+  installationId: "Installation",
+  app: "GitHub App",
+  owner: "Owner",
+  appId: "GitHub App id",
+  privateKey: "Private key",
+  // Where an integration pushes (admin-step-up).
+  destination: "Destination",
+  mapping: "Values pushed",
+  removeOrphans: "Remove names no longer pushed",
+  redeploy: "Redeploy after a push",
+  buildTime: "Available at build time",
+  deployAction: "Deploy action",
+  platformExpands: "Resolved by Coolify",
+  runtimeOnly: "Runtime only",
+  buildOnly: "Build only",
+  // Import allowances: moving an app in.
+  connection: "Connection",
+  application: "Application",
+  environment: "Environment",
+  // Connecting an app to an environment.
+  connectedApp: "App",
+  appSays: "The app says it's for",
+  access: "It may",
+  appSignIn: "The app signs in with",
+  machinesSignIn: "Its machines sign in with",
+  // Deletion and export (admin-step-up).
+  afterDays: "Waiting period",
+  selection: "Secrets chosen",
+  requested: "Secrets requested",
+  disclosed: "Secrets exported",
+  // Moving an app in: the server's own words for its rows, said plainer.
+  "left for Coolify to resolve": "Resolved by Coolify",
+  "runtime only": "Only while running",
+  "build only": "Only while building",
+  "stays in Coolify": "Stays in Coolify",
+  "standing Sync Target": "From then on",
+  "may reveal the moved Secrets": "Can see them",
+  "may use them in runs or through a broker": "Can use them",
+  "may manage its Sync Target": "Can change where they go",
 };
+
+/** Lists of names that say nothing when empty; every other "none" is shown, for it may matter (a credential that never expires). */
+const SILENT_WHEN_NONE = new Set(["left for Coolify to resolve", "runtime only", "build only", "platformExpands", "runtimeOnly", "buildOnly"]);
+
+/** A change that only says "there are none of these", which nobody has to read before approving. */
+export function saysNothing(change: ApprovalChange): boolean {
+  return !change.loosens && SILENT_WHEN_NONE.has(change.field) && change.from === null && (change.to === null || change.to === "" || change.to === "none");
+}
 
 /** 86400 -> "1 day", 5400 -> "90 minutes": a lifetime in seconds, in words. */
 export function durationWords(seconds: number): string {
@@ -40,11 +114,16 @@ export function durationWords(seconds: number): string {
 export function changeValue(field: string, value: string | null): string {
   if (value === null || value === "") return "none";
   if (/TtlSeconds$/.test(field) && /^\d+$/.test(value)) return durationWords(Number(value));
-  return value;
+  return VALUE_WORDS[value] ?? value;
 }
 
+/** The server's words for an integration a freeze stopped. */
+const VALUE_WORDS: Record<string, string> = { held: "stopped", "resumes pushing": "sends again" };
+
 export function fieldLabel(field: string): string {
-  return FIELD_LABELS[field] ?? field;
+  const moved = /^Secrets moved in \((\d+)\)$/.exec(field);
+  if (moved) return `Moves in (${moved[1]})`;
+  return FIELD_LABELS[field] ?? field.replace(/^Sync Target /, "Integration ");
 }
 
 /** What went wrong, for the person, from an approval route's error. */
@@ -157,19 +236,22 @@ function requesterText(approval: Approval): string {
 function ChangeRow({ change }: { change: ApprovalChange }) {
   return (
     <li
-      className={cn("flex flex-wrap items-baseline gap-x-2 gap-y-0.5", change.loosens && "text-warn")}
+      className={cn("grid grid-cols-1 gap-x-3 sm:grid-cols-[9rem_minmax(0,1fr)]", change.loosens && "text-warn")}
       data-testid="approval-change"
       data-loosens={change.loosens ? "true" : "false"}
     >
-      <span className="w-36 shrink-0 text-muted">{fieldLabel(change.field)}</span>
-      <span className="font-mono text-[12.5px]">
-        {changeValue(change.field, change.from)} {"→"} {changeValue(change.field, change.to)}
+      <span className={change.loosens ? undefined : "text-muted"}>
+        {fieldLabel(change.field)}
+        {change.loosens && <TriangleAlert size={12} className="ml-1.5 inline align-[-1px]" aria-hidden="true" />}
       </span>
-      {change.loosens && (
-        <Badge tone="warn" className="ml-1">
-          weakens
-        </Badge>
-      )}
+      {/* pre-wrap: a name's spaces (quoted by the server) are shown as they are, never collapsed. */}
+      <span className="min-w-0 whitespace-pre-wrap break-words font-mono text-[12.5px]">
+        {/* Something new has no "before" to compare with. An empty one does: it was set to nothing. */}
+        {change.from !== null && <>{changeValue(change.field, change.from)} {"→"} </>}
+        {/* Neither side: a change the server does not spell out, such as a replaced key. */}
+        {change.from === null && change.to === null ? "changed (not shown here)" : changeValue(change.field, change.to)}
+      </span>
+      {change.loosens && <span className="sr-only">(gives more access or weakens a protection)</span>}
     </li>
   );
 }
@@ -179,7 +261,7 @@ export function ApprovalSummary({ approval, now }: { approval: Approval; now: nu
   const state = effectiveState(approval, now);
   return (
     <div data-testid="approval-summary" data-state={state}>
-      <p className="text-[15px] font-medium leading-snug" data-testid="approval-title">
+      <p className="whitespace-pre-wrap break-words text-[15px] font-medium leading-snug" data-testid="approval-title">
         {approval.summary.title}
       </p>
       <dl className="mt-3 space-y-1.5 rounded-lg border border-bd bg-inset px-4 py-3 text-[13px]">
@@ -208,14 +290,14 @@ export function ApprovalSummary({ approval, now }: { approval: Approval; now: nu
         )}
       </dl>
       {approval.summary.changes.length > 0 && (
-        <ul className="mt-3 space-y-1 text-[13px]" data-testid="approval-changes">
-          {approval.summary.changes.map((c, i) => (
+        <ul className="mt-3 space-y-2 text-[13px] sm:space-y-1.5" data-testid="approval-changes">
+          {approval.summary.changes.filter((c) => !saysNothing(c)).map((c, i) => (
             <ChangeRow key={`${c.field}-${i}`} change={c} />
           ))}
         </ul>
       )}
       {approval.summary.changes.some((c) => c.loosens) && (
-        <p className="mt-3 text-[13px] text-muted">The highlighted parts weaken a protection. Approve only a change you made yourself.</p>
+        <p className="mt-3 text-[13px] text-muted">The parts with a triangle give more access or weaken a protection.</p>
       )}
     </div>
   );
@@ -361,7 +443,7 @@ export function ApprovalActions({
   );
 }
 
-type Pending = { approval: Approval; resolve: (approved: boolean) => void };
+type Pending = { approval: Approval; resolve: (approved: boolean) => void; off: () => void; scope: ViewScope | undefined };
 
 /**
  * The inline approval for a change made here in the dashboard: the session's
@@ -372,25 +454,54 @@ type Pending = { approval: Approval; resolve: (approved: boolean) => void };
  * effort. Several requests queue: one dialog at a time.
  */
 export function ApprovalDialogProvider({ children }: { children: React.ReactNode }) {
-  const { setStepUpHandler } = useSession();
+  const { api, setStepUpHandler } = useSession();
   const [queue, setQueue] = useState<Pending[]>([]);
   useEffect(() => {
-    setStepUpHandler((approval) => new Promise<boolean>((resolve) => setQueue((q) => [...q, { approval, resolve }])));
+    setStepUpHandler((approval, from) => {
+      // A change asked for by an Organization view (lib/orgView.ts): the
+      // view its request started in (the session's clients say SESSION_SCOPE,
+      // which no view adopts; the view on screen only when nothing is said).
+      // Once that view ends, for instance on a change of the caller's role,
+      // its approval is withdrawn and the change not repeated; one asked for
+      // after it ended is withdrawn at once and never shown.
+      const scope = from ?? activeViewScope() ?? undefined;
+      const withdraw = () => void api.cancelApproval(approval.id).catch(() => undefined);
+      if (scope && !scope.alive) {
+        withdraw();
+        return Promise.resolve(false);
+      }
+      return new Promise<boolean>((resolve) => {
+        const entry: Pending = { approval, resolve, off: () => {}, scope };
+        entry.off =
+          scope?.onEnd(() => {
+            setQueue((q) => q.filter((p) => p !== entry));
+            withdraw();
+            resolve(false);
+          }) ?? (() => {});
+        setQueue((q) => [...q, entry]);
+      });
+    });
     return () => setStepUpHandler(null);
-  }, [setStepUpHandler]);
+  }, [setStepUpHandler, api]);
   const current = queue[0];
   const done = useCallback(
     (approved: boolean) => {
       if (!current) return;
+      current.off();
       current.resolve(approved);
-      setQueue((q) => q.slice(1));
+      setQueue((q) => q.filter((p) => p !== current));
     },
     [current],
   );
   return (
     <>
       {children}
-      {current && <ApprovalDialog key={current.approval.id} approval={current.approval} onDone={done} />}
+      {current && (
+        // In the view that asked: hidden with it while its role is read again.
+        <InScope scope={current.scope}>
+          <ApprovalDialog key={current.approval.id} approval={current.approval} onDone={done} />
+        </InScope>
+      )}
     </>
   );
 }
@@ -420,7 +531,7 @@ export function ApprovalDialog({ approval, onDone }: { approval: Approval; onDon
     <Dialog
       open
       onClose={close}
-      size="sm"
+      size="md"
       data-testid="approval-dialog"
       icon={
         <span className="flex size-9 items-center justify-center rounded-full bg-warn/12 text-warn">
@@ -428,7 +539,7 @@ export function ApprovalDialog({ approval, onDone }: { approval: Approval; onDon
         </span>
       }
       title="Approve this change"
-      description="This change needs your approval with a trusted passkey. It is applied right after you approve."
+      description="It happens right after you approve."
     >
       <ApprovalSummary approval={current} now={now} />
       <ApprovalActions flow={flow} now={now} onApproved={() => finish(true)} onDenied={() => finish(false)} denyLabel="Cancel" />

@@ -1,39 +1,46 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import React, { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import React, { useEffect, useRef, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { Check, Lock, Plus, ShieldAlert } from "lucide-react";
-import type { PlatformConnection, SyncMappingInput, SyncPlatform } from "@varlatch/protocol";
+import type { PlatformConnection, SyncPlatform } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
 import { Dialog } from "../../components/Dialog";
-import { Button, Callout, Checkbox, Field, Input, Mono, Segmented, Select, cn } from "../../components/ui";
+import { Button, Callout, Checkbox, Field, Fold, Input, Mono, Segmented, Select, cn } from "../../components/ui";
 import { useToast } from "../../components/Toast";
-import { keys } from "../projects/hooks";
+import { useCapability } from "../projects/hooks";
 import { AccessCheckNotice } from "./AccessCheckNotice";
 import { DestinationPicker } from "./DestinationPicker";
 import { useBoundCheck } from "./useBoundCheck";
+import { ChoosableState, ItemChooser, NOTHING_CHOSEN, chosenItems, choiceValid, excludesOf, mappingOf, useChoosableItems } from "./ItemChooser";
 import { CredentialHint } from "./CredentialHint";
 import { checkPasses, fixStep } from "./accessCheck";
 import { connectionLabel, platformMeta } from "./platform-meta";
 import { hostOf } from "./status";
 import { PlatformTile } from "./TargetCard";
+import { approvalOutcomeMessage } from "../security-controls/approval";
+import { BUILD_ONLY_CAVEAT, BUILD_ONLY_HINT, COOLIFY_EXPOSURE_CAPABILITY, EXPOSURE_EXISTING, RUNTIME_ONLY_HINT, exposureErrors, nameList } from "./exposure";
 
 /**
- * Add an integration in four steps: connection, destination, items, and a
+ * Add an integration in four steps: connection, place, values, and a
  * review that says in plain words what leaves Varlatch and where. Creating
  * one is a standing, audited disclosure; nothing is on by default. The
  * review checks, read-only, that the credential reaches the destination,
  * so a wrong token or name shows up here rather than on the first push.
  */
 
-const STEPS = ["Connection", "Destination", "Items", "Review"] as const;
+const STEPS = ["Connection", "Place", "Values", "Check"] as const;
 const GITHUB_REPO = /^[A-Za-z0-9._-]{1,100}$/;
 const COOLIFY_UUID = /^[A-Za-z0-9][A-Za-z0-9-]{2,63}$/;
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-type Item = { name: string; sensitive: boolean };
-
-function excluded(patterns: string[], name: string): boolean {
-  return patterns.some((p) => (p.endsWith("*") ? name.startsWith(p.slice(0, -1)) : name === p));
+/** Names in running text: monospace, comma-separated. */
+function namesInline(names: string[]): React.ReactNode {
+  return names.map((n, i) => (
+    <span key={n}>
+      {i > 0 && ", "}
+      <Mono>{n}</Mono>
+    </span>
+  ));
 }
 
 export function AddIntegrationDialog({
@@ -44,7 +51,8 @@ export function AddIntegrationDialog({
   project,
   envName,
   adapters,
-  connections,
+  connections: listed,
+  connectionsUnchecked = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -54,11 +62,32 @@ export function AddIntegrationDialog({
   envName: string;
   adapters: SyncPlatform[];
   connections: PlatformConnection[];
+  /**
+   * The connections could not be checked (refused, or failed with nothing
+   * loaded): `connections` is empty and means nothing, so New connection is
+   * not chosen for the user, and the step says so.
+   */
+  connectionsUnchecked?: boolean | undefined;
 }) {
   const { api } = useSession();
   const toast = useToast();
   const [step, setStep] = useState(0);
-  const [connectionId, setConnectionId] = useState(connections.length === 0 ? "__new" : "");
+  // A connection this dialog created: missing from a list read before it,
+  // not gone. It stays chosen when its integration was then not created
+  // (an approval not given), so trying again uses it.
+  const createdHere = useRef<PlatformConnection | null>(null);
+  // Whether the last try got as far as the integration on that connection.
+  const onlyTargetLeft = useRef(false);
+  const connections = createdHere.current && !listed.some((c) => c.id === createdHere.current?.id) ? [...listed, createdHere.current] : listed;
+  const [connectionId, setConnectionId] = useState(connections.length === 0 && !connectionsUnchecked ? "__new" : "");
+  // New connection chosen for the user (no connection was listed yet) and
+  // not touched since: withdrawn if the list then turns out unchecked.
+  const [autoNew, setAutoNew] = useState(connectionId === "__new");
+  useEffect(() => {
+    if (!connectionsUnchecked || !autoNew) return;
+    setAutoNew(false);
+    setConnectionId((id) => (id === "__new" ? "" : id));
+  }, [connectionsUnchecked, autoNew]);
   const [platform, setPlatform] = useState<SyncPlatform | null>(null);
   const [baseIdentity, setBaseIdentity] = useState("");
   const [connectionName, setConnectionName] = useState("");
@@ -77,10 +106,13 @@ export function AddIntegrationDialog({
   // Names Coolify resolves itself ({{team.X}}, $VAR), stored as its own
   // variables instead of literal text (ADR-0031 amendment 2026-10-22).
   const [expandsText, setExpandsText] = useState("");
+  // Names Varlatch creates as runtime-only or build-only variables, where
+  // the server takes them; not with buildTime, which sets every name's.
+  const exposureSettable = useCapability(COOLIFY_EXPOSURE_CAPABILITY);
+  const [runtimeOnlyText, setRuntimeOnlyText] = useState("");
+  const [buildOnlyText, setBuildOnlyText] = useState("");
   const [redeploy, setRedeploy] = useState(false);
-  const [mappingMode, setMappingMode] = useState<"wildcard" | "explicit">("wildcard");
-  const [excludeText, setExcludeText] = useState("");
-  const [picked, setPicked] = useState<Record<string, { on: boolean; rename: string }>>({});
+  const [choice, setChoice] = useState(NOTHING_CHOSEN);
   const [removeOrphans, setRemoveOrphans] = useState(false);
   const [showAll, setShowAll] = useState(false);
 
@@ -90,43 +122,10 @@ export function AddIntegrationDialog({
   const meta = effectivePlatform ? platformMeta(effectivePlatform) : null;
   const owner = isNew ? baseIdentity.trim() : (selected?.baseIdentity ?? "");
 
-  // Items of this environment (names and secrecy only), plus contract items
-  // without a value yet: both can be mapped.
-  const effective = useQuery({
-    queryKey: keys.effectiveMeta(org, project, envName),
-    queryFn: () => api.effectiveConfiguration(org, project, envName),
-    enabled: open,
-  });
-  const contract = useQuery({
-    queryKey: keys.contract(org, project),
-    queryFn: () => api.getActiveContract(org, project),
-    enabled: open,
-    retry: false,
-  });
-  const items: Item[] = useMemo(() => {
-    const map = new Map<string, Item>();
-    for (const i of effective.data?.items ?? []) map.set(i.name, { name: i.name, sensitive: i.sensitive });
-    const contractItems = ((contract.data?.contract as { items?: { name: string; sensitive: boolean }[] } | undefined)?.items ?? []);
-    for (const i of contractItems) if (!map.has(i.name)) map.set(i.name, { name: i.name, sensitive: i.sensitive });
-    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
-  }, [effective.data, contract.data]);
-  const withValue = new Set((effective.data?.items ?? []).map((i) => i.name));
-
-  const excludes = excludeText
-    .split(/[\n,]/)
-    .map((e) => e.trim())
-    .filter(Boolean);
-  const explicitItems = items
-    .filter((i) => picked[i.name]?.on)
-    .map((i) => ({ name: i.name, ...(picked[i.name]?.rename.trim() ? { rename: picked[i.name]!.rename.trim() } : {}) }));
-  const mapping: SyncMappingInput =
-    mappingMode === "wildcard"
-      ? { kind: "wildcard", ...(excludes.length ? { exclude: excludes } : {}) }
-      : { kind: "explicit", items: explicitItems };
-  const pushed: Item[] =
-    mappingMode === "wildcard"
-      ? items.filter((i) => withValue.has(i.name) && !excluded(excludes, i.name))
-      : items.filter((i) => picked[i.name]?.on);
+  const choosable = useChoosableItems(org, project, envName, open);
+  const mapping = mappingOf(choice);
+  const excludes = excludesOf(choice);
+  const pushed = chosenItems(choice, choosable.items, choosable.withValue);
   const secrets = pushed.filter((i) => i.sensitive).length;
 
   const expandsList = [...new Set(expandsText.split(/[\s,]+/).filter(Boolean))];
@@ -135,6 +134,10 @@ export function AddIntegrationDialog({
     : expandsList.length > 100
       ? "At most 100 names."
       : null;
+  const exposureShown = exposureSettable && buildTime === "";
+  const runtimeOnlyList = exposureShown ? nameList(runtimeOnlyText) : [];
+  const buildOnlyList = exposureShown ? nameList(buildOnlyText) : [];
+  const exposureError = exposureErrors(runtimeOnlyList, buildOnlyList);
 
   const destination =
     effectivePlatform === "github-actions"
@@ -148,6 +151,8 @@ export function AddIntegrationDialog({
               ...(buildTime ? { buildTime } : {}),
               ...(redeploy && deployAction === "restart" ? { deployAction } : {}),
               ...(expandsList.length > 0 ? { platformExpands: expandsList } : {}),
+              ...(runtimeOnlyList.length > 0 ? { runtimeOnly: runtimeOnlyList } : {}),
+              ...(buildOnlyList.length > 0 ? { buildOnly: buildOnlyList } : {}),
             }
         : // Convex: the connection's deployment is the destination.
           {};
@@ -164,9 +169,9 @@ export function AddIntegrationDialog({
       : effectivePlatform === "coolify"
         ? coolifyKind === "service"
           ? Boolean(serviceUuid.trim()) && !serviceError
-          : Boolean(appUuid.trim()) && !appError && !expandsError
+          : Boolean(appUuid.trim()) && !appError && !expandsError && !exposureError.runtime && !exposureError.build
         : effectivePlatform !== null,
-    mappingMode === "wildcard" || explicitItems.length > 0,
+    choosable.state === "known" && choiceValid(choice),
     true,
   ];
 
@@ -191,6 +196,7 @@ export function AddIntegrationDialog({
     setServiceUuid("");
   };
   const chooseConnection = (id: string) => {
+    setAutoNew(false);
     if (id !== connectionId) clearDestination();
     setConnectionId(id);
   };
@@ -198,14 +204,15 @@ export function AddIntegrationDialog({
   const coolifyUuid = coolifyKind === "service" ? serviceUuid.trim() : appUuid.trim();
   const coolifyField = coolifyKind === "service" ? "serviceUuid" : "applicationUuid";
   const pickedAppName = destinations.result?.items.find((o) => o.destination[coolifyField] === coolifyUuid)?.label;
+  // Typed, not picked from the list: shown when the step is opened again.
+  const pasted = coolifyUuid !== "" && !pickedAppName;
   const destLabel =
     effectivePlatform === "github-actions"
       ? `${owner ? `${owner}/` : ""}${repo.trim()}`
       : effectivePlatform === "coolify"
-        ? pickedAppName
-          ? `${pickedAppName} (${coolifyUuid})`
-          : coolifyUuid
+        ? (pickedAppName ?? coolifyUuid)
         : hostOf(owner);
+  const notListed = coolifyKind === "service" ? "My service isn't listed" : "My app isn't listed";
   // The picker offers the chosen kind only: one listing holds both.
   const coolifyListing = {
     ...destinations,
@@ -241,8 +248,22 @@ export function AddIntegrationDialog({
 
   const accessFailed = Boolean((reviewCheck && !checkPasses(reviewCheck)) || access.error);
 
+  // The existing connection chosen is no longer in a list Varlatch could
+  // check (it was refused, or failed): what it pushes with and to cannot be
+  // shown, so the review cannot stand. Back to the connection step, which
+  // says the connections could not be checked; the choice, the destination
+  // picked for it and its access check go with it.
+  const chosenUnchecked = connectionsUnchecked && !isNew && connectionId !== "" && !selected;
+  useEffect(() => {
+    if (!chosenUnchecked) return;
+    setConnectionId("");
+    clearDestination();
+    setStep(0);
+  }, [chosenUnchecked]);
+
   const create = useMutation({
     mutationFn: async () => {
+      onlyTargetLeft.current = false;
       let cid = connectionId;
       if (isNew) {
         const created = await api.createPlatformConnection(org, {
@@ -252,8 +273,10 @@ export function AddIntegrationDialog({
           credential,
         });
         cid = created.id;
+        createdHere.current = created;
         setConnectionId(created.id);
       }
+      onlyTargetLeft.current = cid === createdHere.current?.id;
       await api.createSyncTarget(org, project, envName, {
         connectionId: cid,
         destination,
@@ -264,11 +287,29 @@ export function AddIntegrationDialog({
       });
     },
     onSuccess: () => {
-      toast.success("Integration created", { description: `The first push to ${destLabel} starts in a moment.` });
+      toast.success("Integration added", { description: `${destLabel} gets its first values in a moment.` });
       onCreated();
     },
-    onError: (err) => toast.error("Could not create the integration", { description: err instanceof Error ? err.message : String(err) }),
+    onError: (err) => {
+      const approval = approvalOutcomeMessage(err);
+      toast.error("Could not create the integration", {
+        // With admin-step-up enforced, a new connection and its integration
+        // are approved one after the other: the connection may be there.
+        description:
+          approval && onlyTargetLeft.current
+            ? "The connection was added, but the integration was not: it needs an approval of its own with a trusted passkey. Create it again to approve it."
+            : (approval ?? (err instanceof Error ? err.message : String(err))),
+      });
+    },
   });
+
+  // The review checked the credential as typed. Once the connection was
+  // added and its integration was not, a next try uses the stored one: it is
+  // checked again before Create is offered.
+  const createFailed = create.isError;
+  useEffect(() => {
+    if (createFailed && onlyTargetLeft.current) checkAccess();
+  }, [createFailed, checkAccess]);
 
   const next = () => {
     if (stepValid[step]) setStep((s) => Math.min(STEPS.length - 1, s + 1));
@@ -284,11 +325,11 @@ export function AddIntegrationDialog({
         : undefined,
     stepValid[1] ? `${destLabel}${ghEnvironment.trim() && effectivePlatform === "github-actions" ? ` · ${ghEnvironment.trim()}` : ""}` : undefined,
     stepValid[2]
-      ? mappingMode === "wildcard"
+      ? choice.mode === "wildcard"
         ? excludes.length
-          ? `All except ${excludes.join(", ")}`
-          : "All items"
-        : `${explicitItems.length} item${explicitItems.length === 1 ? "" : "s"}`
+          ? `Everything except ${excludes.join(", ")}`
+          : "Everything, now and later"
+        : `${pushed.length} value${pushed.length === 1 ? "" : "s"}`
       : undefined,
   ];
 
@@ -298,12 +339,12 @@ export function AddIntegrationDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title="Add integration"
+      title={`Add integration for ${envName}`}
       size="lg"
       data-testid="add-integration-dialog"
       className="max-w-[860px]"
     >
-      <div className="-mx-6 -mb-2 -mt-4 flex min-h-[460px] border-t border-bd max-sm:flex-col">
+      <div className="-mx-6 -mb-2 flex min-h-[460px] border-t border-bd max-sm:flex-col">
         <ol className="w-56 shrink-0 space-y-1 border-r border-bd px-4 py-5 max-sm:w-full max-sm:border-b max-sm:border-r-0">
           {STEPS.map((label, i) => {
             const done = i < step;
@@ -349,7 +390,12 @@ export function AddIntegrationDialog({
           <div className="min-h-0 flex-1 space-y-5">
             {step === 0 && (
               <>
-                <StepTitle title="Which account should Varlatch push with?" hint="A connection holds one platform credential. Several integrations can share it." />
+                <StepTitle title="Which account?" hint="Varlatch uses this connection to send the values. Several integrations can share one." />
+                {connectionsUnchecked && (
+                  <Callout tone="warn" data-testid="connections-unchecked" title="Varlatch could not check the existing connections">
+                    One of them may already hold this account's credential. Add a new connection only if none does.
+                  </Callout>
+                )}
                 <div className="grid gap-2" role="radiogroup" aria-label="Connection">
                   {connections.map((c) => (
                     <ChoiceCard
@@ -390,11 +436,12 @@ export function AddIntegrationDialog({
                           aria-checked={platform === a}
                           data-testid={`platform-card-${a}`}
                           onClick={() => {
+                            setAutoNew(false);
                             if (a !== platform) clearDestination();
                             setPlatform(a);
                           }}
                           className={cn(
-                            "flex cursor-pointer items-center gap-2.5 rounded-lg border bg-raised px-3 py-2.5 text-left text-sm font-medium transition-colors",
+                            "flex cursor-pointer items-center gap-2.5 rounded-lg border bg-raised px-3 py-2.5 text-left text-sm font-medium transition-colors max-sm:flex-col max-sm:gap-1.5 max-sm:px-1 max-sm:text-xs",
                             platform === a ? "border-accent ring-2 ring-accent/20" : "border-bd hover:border-bd-strong",
                           )}
                         >
@@ -404,7 +451,7 @@ export function AddIntegrationDialog({
                       ))}
                     </div>
                     {platform && meta && (
-                      <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <Field label={meta.identityLabel} hint={`Fixed once created: another ${meta.identityNoun} is another connection.`}>
                           <Input
                             data-testid="base-identity"
@@ -450,9 +497,9 @@ export function AddIntegrationDialog({
 
             {step === 1 && meta && (
               <>
-                <StepTitle title={`Where in ${meta.shortLabel}?`} hint={meta.description} />
+                <StepTitle title={`Where in ${meta.shortLabel}?`} hint={effectivePlatform === "coolify" ? "Pick the app that needs the values." : meta.description} />
                 {effectivePlatform === "github-actions" && (
-                  <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <Field label="Repository" error={repoError} hint={owner ? `In ${owner}.` : undefined}>
                       <Input
                         data-testid="dest-repo"
@@ -498,14 +545,28 @@ export function AddIntegrationDialog({
                       setRedeploy(false);
                     }}
                     options={[
-                      { value: "application", label: "Application", "data-testid": "dest-kind-application" },
+                      { value: "application", label: "App", "data-testid": "dest-kind-application" },
                       { value: "service", label: "Service", "data-testid": "dest-kind-service" },
                     ]}
                   />
                 )}
+                {effectivePlatform === "coolify" && (
+                  <DestinationPicker
+                    key={`${connectionId} ${coolifyKind}`}
+                    noun={coolifyKind === "service" ? { one: "service", many: "services" } : { one: "application", many: "applications" }}
+                    value={coolifyUuid}
+                    valueOf={(o) => o.destination[coolifyField] ?? ""}
+                    listing={coolifyListing}
+                    onPick={(o) => (coolifyKind === "service" ? setServiceUuid : setAppUuid)(o.destination[coolifyField] ?? "")}
+                    onRetry={() => runListing()}
+                    searchable
+                    typeInstead={`Paste its id under "${notListed}".`}
+                  />
+                )}
                 {effectivePlatform === "coolify" && coolifyKind === "service" && (
                   <>
-                    <Field label="Service UUID" error={serviceError} hint="Pick it below, or paste it from the service's URL in Coolify.">
+                    <Fold title={notListed} key="service" open={Boolean(serviceError)} startOpen={pasted} data-testid="dest-not-listed">
+                    <Field label="Service UUID" error={serviceError} hint="It is in the service's address in Coolify.">
                       <Input
                         data-testid="dest-service"
                         mono
@@ -516,6 +577,7 @@ export function AddIntegrationDialog({
                         onChange={(e) => setServiceUuid(e.target.value)}
                       />
                     </Field>
+                    </Fold>
                     <Callout tone="neutral" data-testid="dest-service-scope">
                       A service's variables reach all of its containers, its databases included, and any container added later.
                       Coolify sets some names itself (<Mono>SERVICE_URL_*</Mono>, <Mono>SERVICE_FQDN_*</Mono>, <Mono>SERVICE_NAME_*</Mono>,{" "}
@@ -525,8 +587,8 @@ export function AddIntegrationDialog({
                   </>
                 )}
                 {effectivePlatform === "coolify" && coolifyKind === "application" && (
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="Application UUID" error={appError} hint="Pick it below, or paste it from the application's URL in Coolify.">
+                  <Fold title={notListed} key="application" open={Boolean(appError)} startOpen={pasted} data-testid="dest-not-listed">
+                    <Field label="Application UUID" error={appError} hint="It is in the application's address in Coolify.">
                       <Input
                         data-testid="dest-app"
                         mono
@@ -537,6 +599,11 @@ export function AddIntegrationDialog({
                         onChange={(e) => setAppUuid(e.target.value)}
                       />
                     </Field>
+                  </Fold>
+                )}
+                {effectivePlatform === "coolify" && coolifyKind === "application" && (
+                  <Fold title="Build options" open={Boolean(expandsError || exposureError.runtime || exposureError.build)} startOpen={Boolean(buildTime || expandsText || runtimeOnlyText || buildOnlyText)} data-testid="dest-options">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <Field
                       label="Build time"
                       hint="Values baked into a build (VITE_*, NEXT_PUBLIC_*) need it. Build-time values end up in image layers."
@@ -569,17 +636,37 @@ export function AddIntegrationDialog({
                         onChange={(e) => setExpandsText(e.target.value)}
                       />
                     </Field>
+                    {exposureShown && (
+                      <>
+                        <Field label="Runtime-only names" error={exposureError.runtime} hint={RUNTIME_ONLY_HINT}>
+                          <Input
+                            data-testid="dest-runtime-only"
+                            mono
+                            className="w-full"
+                            placeholder="DATABASE_URL, API_KEY"
+                            value={runtimeOnlyText}
+                            invalid={Boolean(exposureError.runtime)}
+                            onChange={(e) => setRuntimeOnlyText(e.target.value)}
+                          />
+                        </Field>
+                        <Field label="Build-only names" error={exposureError.build} hint={BUILD_ONLY_HINT}>
+                          <Input
+                            data-testid="dest-build-only"
+                            mono
+                            className="w-full"
+                            placeholder="NPM_TOKEN"
+                            value={buildOnlyText}
+                            invalid={Boolean(exposureError.build)}
+                            onChange={(e) => setBuildOnlyText(e.target.value)}
+                          />
+                        </Field>
+                        {(runtimeOnlyList.length > 0 || buildOnlyList.length > 0) && (
+                          <p className="text-[13px] text-muted sm:col-span-2">{EXPOSURE_EXISTING}</p>
+                        )}
+                      </>
+                    )}
                   </div>
-                )}
-                {effectivePlatform === "coolify" && (
-                  <DestinationPicker
-                    noun={coolifyKind === "service" ? { one: "service", many: "services" } : { one: "application", many: "applications" }}
-                    value={coolifyUuid}
-                    valueOf={(o) => o.destination[coolifyField] ?? ""}
-                    listing={coolifyListing}
-                    onPick={(o) => (coolifyKind === "service" ? setServiceUuid : setAppUuid)(o.destination[coolifyField] ?? "")}
-                    onRetry={() => runListing()}
-                  />
+                  </Fold>
                 )}
                 {effectivePlatform === "convex" && (
                   <Callout tone="neutral" data-testid="dest-convex">
@@ -626,88 +713,31 @@ export function AddIntegrationDialog({
 
             {step === 2 && (
               <>
-                <StepTitle title="Which items?" hint="Choose everything, with exceptions, or an explicit list. Secrets are included only when you say so." />
-                <Segmented
-                  aria-label="Items to push"
-                  value={mappingMode}
-                  onChange={setMappingMode}
-                  options={[
-                    { value: "wildcard", label: "All items", "data-testid": "mapping-mode-wildcard" },
-                    { value: "explicit", label: "Explicit list", "data-testid": "mapping-mode-explicit" },
-                  ]}
-                />
-                {mappingMode === "wildcard" ? (
-                  <div className="space-y-3">
-                    <p className="text-[13px] text-muted">Every current item with a value, and every item added later, except:</p>
-                    <Input
-                      data-testid="mapping-exclude"
-                      mono
-                      className="w-full"
-                      placeholder="CONVEX_*, INTERNAL_KEY"
-                      value={excludeText}
-                      onChange={(e) => setExcludeText(e.target.value)}
-                    />
-                    <p className="text-xs text-muted">Exact names or prefixes ending in *, separated by commas.</p>
-                    {excludes.length > 0 && (
-                      <p className="text-xs text-muted">
-                        Excluded now:{" "}
-                        {items.filter((i) => excluded(excludes, i.name)).map((i) => i.name).join(", ") || "nothing yet"}
-                      </p>
-                    )}
-                  </div>
-                ) : (
-                  <div className="max-h-72 overflow-y-auto rounded-xl border border-bd" data-testid="mapping-items">
-                    {items.length === 0 && <p className="p-4 text-[13px] text-muted">This environment has no items yet.</p>}
-                    {items.map((i) => {
-                      const p = picked[i.name] ?? { on: false, rename: "" };
-                      return (
-                        <div key={i.name} className="flex items-center gap-3 border-b border-bd px-3 py-2 last:border-b-0">
-                          <input
-                            type="checkbox"
-                            data-testid={`mapping-item-${i.name}`}
-                            aria-label={`Push ${i.name}`}
-                            checked={p.on}
-                            onChange={(e) => setPicked({ ...picked, [i.name]: { ...p, on: e.target.checked } })}
-                            className="size-4 cursor-pointer accent-[var(--accent)]"
-                          />
-                          <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                            {i.sensitive && <Lock size={12} className="shrink-0 text-tier-production" aria-label="secret" />}
-                            <Mono className="truncate">{i.name}</Mono>
-                            {!withValue.has(i.name) && <span className="text-xs text-subtle">no value yet</span>}
-                          </span>
-                          {p.on && (
-                            <Input
-                              mono
-                              aria-label={`Destination name for ${i.name}`}
-                              className="h-7 w-44 text-xs"
-                              placeholder="same name"
-                              value={p.rename}
-                              onChange={(e) => setPicked({ ...picked, [i.name]: { ...p, rename: e.target.value.toUpperCase() } })}
-                            />
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                <StepTitle title="Which values?" hint={`Varlatch keeps a copy of them up to date in ${destLabel}.`} />
+                <ItemChooser {...choosable} choice={choice} onChange={setChoice} />
               </>
             )}
 
             {step === 3 && meta && (
               <div data-testid="integration-review" className="space-y-4">
-                <h3 className="text-lg font-semibold">Review what leaves Varlatch</h3>
-                <p className="text-[15px] leading-relaxed text-fg/90">
-                  Push {pushed.length} value{pushed.length === 1 ? "" : "s"}
-                  {secrets > 0 && ` (${secrets} secret${secrets === 1 ? "" : "s"})`} from <Chip>{project}</Chip> / <Chip>{envName}</Chip> to{" "}
+                <h3 className="text-lg font-semibold">This is what leaves Varlatch</h3>
+                <ChoosableState state={choosable.state} retry={choosable.retry} />
+                {choosable.state === "known" && <p className="text-[15px] leading-relaxed text-fg/90">
+                  Varlatch keeps {pushed.length} value{pushed.length === 1 ? "" : "s"}
+                  {secrets > 0 && ` (${secrets} secret${secrets === 1 ? "" : "s"})`} from <Chip>{project}</Chip> / <Chip>{envName}</Chip> in{" "}
                   {meta.label} <Chip>{destLabel}</Chip>
+                  {effectivePlatform === "coolify" && pickedAppName && <span className="text-[13px] text-muted"> (<Mono>{coolifyUuid}</Mono>)</span>}
                   {effectivePlatform === "github-actions" && ghEnvironment.trim() && (
                     <>
                       , environment <Chip>{ghEnvironment.trim()}</Chip>
                     </>
-                  )}
-                  {mappingMode === "wildcard" ? ", and every item added later." : "."}
+                  )}{" "}
+                  up to date.{choice.mode === "wildcard" && " Every value you add later goes there too."}
                   {effectivePlatform === "coolify" && coolifyKind === "service" && (
                     <> Each value reaches every container of the service, its databases included, and any container added later.</>
+                  )}
+                  {effectivePlatform === "coolify" && coolifyKind === "application" && buildTime !== "" && (
+                    <> {buildTime === "true" ? "They are available while the app is built, and end up in its image." : "They are available to the running app only, not while it is built."}</>
                   )}
                   {effectivePlatform === "coolify" && coolifyKind === "application" && expandsList.length > 0 && (
                     <>
@@ -722,7 +752,16 @@ export function AddIntegrationDialog({
                       itself; every other value is stored as text.
                     </>
                   )}
-                </p>
+                  {effectivePlatform === "coolify" && coolifyKind === "application" && runtimeOnlyList.length > 0 && (
+                    <> New variables {namesInline(runtimeOnlyList)} are available at runtime only.</>
+                  )}
+                  {effectivePlatform === "coolify" && coolifyKind === "application" && buildOnlyList.length > 0 && (
+                    <>
+                      {" "}
+                      New variables {namesInline(buildOnlyList)} are available at build time only. {BUILD_ONLY_CAVEAT}
+                    </>
+                  )}
+                </p>}
                 <AccessCheckNotice
                   pending={!access.settled}
                   check={reviewCheck}
@@ -732,7 +771,7 @@ export function AddIntegrationDialog({
                       <>
                         {fix !== null && (
                           <Button size="sm" variant="secondary" data-testid="access-fix" onClick={() => setStep(fix)}>
-                            {fix === 0 ? "Change connection" : "Change destination"}
+                            {fix === 0 ? "Change connection" : "Change place"}
                           </Button>
                         )}
                         {/* A token's permissions can change on the platform without a new token. */}
@@ -747,16 +786,17 @@ export function AddIntegrationDialog({
                   <div className="rounded-xl border border-bd bg-inset/40 px-3 py-2">
                     <ul className="divide-y divide-bd">
                       {shown.map((i) => (
-                        <li key={i.name} className="flex items-center gap-2.5 py-1.5">
+                        <li key={i.name} className="flex flex-wrap items-center gap-x-2.5 py-1.5">
                           <span className="flex w-4 justify-center">
                             {i.sensitive && <Lock size={13} className="text-tier-production" aria-label="secret" />}
                           </span>
                           <Mono>{i.name}</Mono>
-                          {mappingMode === "explicit" && picked[i.name]?.rename.trim() && (
+                          {choice.mode === "explicit" && choice.picked[i.name]?.rename.trim() && (
                             <span className="text-xs text-muted">
-                              as <Mono>{picked[i.name]!.rename.trim()}</Mono>
+                              as <Mono>{choice.picked[i.name]!.rename.trim()}</Mono>
                             </span>
                           )}
+                          {!choosable.withValue.has(i.name) && <span className="text-xs text-muted">{i.sensitive === null ? "not here now; sent if it comes back" : "no value yet"}</span>}
                         </li>
                       ))}
                     </ul>
@@ -768,14 +808,14 @@ export function AddIntegrationDialog({
                   </div>
                 )}
                 <Callout tone="warn" icon={<ShieldAlert size={16} />}>
-                  Once pushed, a value's protection is {meta.shortLabel}'s. Revoking this integration stops future pushes; it does not delete
-                  values already there. Every push is audited before values leave.
+                  Once there, {meta.shortLabel} protects these values, not Varlatch. You can stop sending at any time; what is already there
+                  stays.
                 </Callout>
                 <Checkbox
                   data-testid="remove-orphans"
                   checked={removeOrphans}
                   onChange={setRemoveOrphans}
-                  label="Remove destination names that leave this environment"
+                  label="When a value is removed here, remove it there too"
                 />
               </div>
             )}
@@ -795,11 +835,16 @@ export function AddIntegrationDialog({
               <Button
                 variant="primary"
                 data-testid="confirm-integration"
-                disabled={!access.settled}
+                disabled={!access.settled || chosenUnchecked || !stepValid[2]}
                 loading={create.isPending}
-                onClick={() => create.mutate()}
+                onClick={() => {
+                  // Same render as the reset above: never submit a connection
+                  // that could no longer be checked.
+                  if (chosenUnchecked) return;
+                  create.mutate();
+                }}
               >
-                {accessFailed ? "Create anyway" : "Create integration"}
+                {accessFailed ? "Add it anyway" : "Add integration"}
               </Button>
             )}
           </div>
@@ -818,8 +863,8 @@ function StepTitle({ title, hint }: { title: string; hint?: string }) {
   );
 }
 
-function Chip({ children }: { children: React.ReactNode }) {
-  return <span className="whitespace-nowrap rounded-md border border-bd bg-inset px-1.5 py-0.5 font-mono text-[13px] text-fg">{children}</span>;
+function Chip({ children, title }: { children: React.ReactNode; title?: string | undefined }) {
+  return <span title={title} className="rounded-md border border-bd bg-inset box-decoration-clone px-1.5 py-0.5 font-mono text-[13px] text-fg">{children}</span>;
 }
 
 function ChoiceCard({

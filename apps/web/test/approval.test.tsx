@@ -4,7 +4,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { APPROVAL_HEADER, VarlatchApiError, VarlatchClient, type Approval } from "@varlatch/sdk";
+import { APPROVAL_HEADER, VarlatchApiError, VarlatchClient, type Approval, type ApprovalChange } from "@varlatch/sdk";
 
 /**
  * Step-up approvals in the dashboard (ADR-0054 Decision 3): the approval
@@ -44,7 +44,7 @@ vi.mock("../src/components/Dialog", () => ({
 }));
 
 import { ApprovalPage } from "../src/features/security-controls/ApprovalPage";
-import { ApprovalDialogProvider, approvalOutcomeMessage, changeValue, durationWords } from "../src/features/security-controls/approval";
+import { ApprovalDialogProvider, approvalOutcomeMessage, changeValue, durationWords, fieldLabel, saysNothing } from "../src/features/security-controls/approval";
 
 const at = (offsetSeconds: number) => new Date(Date.now() + offsetSeconds * 1000).toISOString();
 const approval = (over: Partial<Approval> = {}): Approval => ({
@@ -133,6 +133,24 @@ describe("the approval page", () => {
     expect(byTestId("approval-approve")).toHaveLength(1);
   });
 
+  it("shows quoted names exactly, whitespace included: the title and the changes keep their spaces", async () => {
+    fake.api.getApproval = vi.fn(async () => approval({
+      operation: "grant.replace",
+      summary: {
+        title: 'Change the Grant of role "reader" (rol_a) on the whole organization to "Bob" (idn_a)',
+        changes: [{ field: "permission", from: 'role "reader" (rol_a)', to: 'role "reader  " (rol_b)', loosens: false }],
+      },
+    }));
+    await mount(<ApprovalPage />);
+    const title = one("approval-title");
+    expect(text(title)).toBe('Change the Grant of role "reader" (rol_a) on the whole organization to "Bob" (idn_a)');
+    expect(title.props.className).toContain("whitespace-pre-wrap");
+    const [change] = byTestId("approval-change");
+    expect(text(change!)).toContain('role "reader" (rol_a) → role "reader  " (rol_b)');
+    const value = change!.findAll((n) => typeof n.type === "string" && typeof n.props.className === "string" && n.props.className.includes("font-mono"))[0]!;
+    expect(value.props.className).toContain("whitespace-pre-wrap");
+  });
+
   it("approves with a trusted passkey over the server's challenge, then sends the person back", async () => {
     await mount(<ApprovalPage />);
     await click("approval-approve");
@@ -207,6 +225,35 @@ describe("the approval page", () => {
   });
 });
 
+describe("what an approval leaves out", () => {
+  const change = (over: Partial<ApprovalChange>): ApprovalChange => ({ field: "runtime only", from: null, to: "none", loosens: false, ...over });
+
+  it("hides only a move's empty lists of names", () => {
+    expect(saysNothing(change({}))).toBe(true);
+    expect(saysNothing(change({ field: "left for Coolify to resolve", to: null }))).toBe(true);
+    // A list with names, one that empties what was there, and one the server marks: all shown.
+    expect(saysNothing(change({ to: "DATABASE_URL" }))).toBe(false);
+    expect(saysNothing(change({ from: "DATABASE_URL" }))).toBe(false);
+    expect(saysNothing(change({ loosens: true }))).toBe(false);
+  });
+
+  it("shows every other none: a credential that never expires, a rule taken away", async () => {
+    const changes = [change({}), change({ field: "expiresAt" }), change({ field: "credential", to: null, loosens: true }), change({ field: "prefix", from: "", to: "logs/", loosens: true }), change({ field: "tailnetRequirement", from: "tag:ci", to: null, loosens: true })];
+    fake.api.getApproval = vi.fn(async () => approval({ summary: { title: "Issue a credential", changes } }));
+    await mount(<ApprovalPage />);
+    const rows = byTestId("approval-change");
+    expect(rows).toHaveLength(4);
+    // Something new shows only its value; a change shows both sides.
+    expect(text(rows[0]!)).not.toContain("→");
+    expect(text(rows[0]!)).toMatch(/none/i);
+    // A replaced key names neither side, and never reads as taken away.
+    expect(text(rows[1]!)).toMatch(/changed/);
+    expect(text(rows[1]!)).not.toMatch(/none/);
+    expect(text(rows[2]!)).toMatch(/none → logs\//);
+    expect(text(rows[3]!)).toMatch(/tag:ci → /);
+  });
+});
+
 describe("words", () => {
   it("writes lifetimes in words and names a failed approval", () => {
     expect(durationWords(3600)).toBe("1 hour");
@@ -216,6 +263,47 @@ describe("words", () => {
     expect(approvalOutcomeMessage(apiError(403, "STEP_UP_REQUIRED"))).toContain("it was not given");
     expect(approvalOutcomeMessage(apiError(409, "APPROVAL_INVALID", { reason: "mismatch" }))).toContain("a different change");
     expect(approvalOutcomeMessage(apiError(409, "VERSION_CONFLICT"))).toBeNull();
+  });
+
+  it("names the fields of a machine identity's approval (admin-step-up), and leaves their words as the server wrote them", () => {
+    expect(fieldLabel("credentialExpiry")).toBe("Credential expires");
+    expect(fieldLabel("credentialUses")).toBe("Credential uses");
+    expect(fieldLabel("claims")).toBe("Required claims");
+    expect(changeValue("credentialExpiry", "after 1 day")).toBe("after 1 day");
+    expect(changeValue("credentialExpiry", null)).toBe("none");
+  });
+
+  it("names the fields of a Grant's or a role's approval (admin-step-up)", () => {
+    expect(fieldLabel("scope")).toBe("Scope");
+    expect(fieldLabel("permission")).toBe("Permission");
+    expect(fieldLabel("actionsAdded")).toBe("Actions added");
+    expect(fieldLabel("actionsRemoved")).toBe("Actions removed");
+    expect(changeValue("actionsRemoved", null)).toBe("none");
+  });
+
+  it("names the role field of a person's invitation, promotion or demotion (admin-step-up)", () => {
+    expect(fieldLabel("role")).toBe("Role");
+    expect(changeValue("role", "admin")).toBe("admin");
+    expect(changeValue("role", null)).toBe("none");
+  });
+
+  it("names the fields of an integration's approval, and shows a secret's placeholder as it is (admin-step-up)", () => {
+    expect(fieldLabel("url")).toBe("Address");
+    expect(fieldLabel("eventTypes")).toBe("Events");
+    expect(fieldLabel("baseIdentity")).toBe("Base identity");
+    expect(fieldLabel("credential")).toBe("Credential");
+    expect(fieldLabel("privateKey")).toBe("Private key");
+    expect(fieldLabel("installationId")).toBe("Installation");
+    expect(changeValue("credential", "a new value (not shown)")).toBe("a new value (not shown)");
+  });
+
+  it("names the fields of a deletion's and an export's approval (admin-step-up)", () => {
+    expect(fieldLabel("afterDays")).toBe("Waiting period");
+    expect(changeValue("afterDays", "7 days")).toBe("7 days");
+    expect(fieldLabel("selection")).toBe("Secrets chosen");
+    expect(fieldLabel("requested")).toBe("Secrets requested");
+    expect(fieldLabel("disclosed")).toBe("Secrets exported");
+    expect(changeValue("disclosed", '["API_KEY"]')).toBe('["API_KEY"]');
   });
 });
 

@@ -7,19 +7,19 @@ distinct exit statuses, and help that never fails.
 ## JSON output
 
 Add `--json` to print one JSON document on stdout instead of the human
-format. Diagnostics stay on stderr, including the warning every command
-but `agents hook` prints first on a Node.js release without its line's
-security fixes ([Node.js version](../getting-started.md#nodejs-version))
-and the [credential expiry warning](#credential-expiry-warnings), so a
+format. Diagnostics stay on stderr, including the
+[credential expiry warning](#credential-expiry-warnings), so a
 script should not expect stderr to be empty. Every document has
 `"version": 1`; a change that removes or renames a field raises it. The
 human formats do not change either: scripts that parse them keep working.
 
 | Command | Document |
 | --- | --- |
-| `varlatch status --json` | stored credentials and the repository context; with `--probe`, each valid credential's `identity` (id, name, kind) and `organization` (id, slug, name, or null for a person), where the server can say |
-| `varlatch whoami --json` | `server`, and the caller as the server answers: `identity` (id, name, kind, email), `organization` (null for a person), `credential` (id, name, kind, expiresAt; never the token), `listener`, and on the tailnet listener `tailnet` (the device) |
-| `varlatch context --json` | the resolved context |
+| `varlatch status --json` | stored credentials and the repository context; with `--probe`, each valid credential's `identity` (id, name, kind) and `organization` (id, slug, name, or null for a person), where the server can say; `credentialProtection` while the stored sign-ins are [protected](passkeys-and-sessions.md#protecting-the-stored-sign-in-on-a-mac): `kind` (the key store, null when unknown) and `state` (`on`, `incomplete`, `unavailable`) |
+| `varlatch session protection enable --json`, `disable --json`, `reset --json` | `credentialProtection` as above, or null when it is off; `changed`; for `enable` also `replace` (servers whose credential may never expire), for `reset` also `removed` (servers signed out on this machine) |
+| `varlatch whoami --json` | `server`, and the caller as the server answers: `identity` (id, name, kind, email: null for a machine; for an account with no email address, such as a passkey-only one, a placeholder ending in `.invalid`, which the human output leaves out), `organization` (null for a person), `credential` (id, name, kind, expiresAt; never the token), `listener`, and on the tailnet listener `tailnet` (the device) |
+| `varlatch context --json` | the resolved context; `serverSource` says where the server came from: `flag`, `env-var`, `local-override` or `repository` |
+| `varlatch server --json` | `server` and `serverSource` for a command here (outside a repository also `default` or `only-credential`; both null when none resolves), `defaultServer`, `signedIn` |
 | `varlatch env list --json` | `environments`: name, tier, kind, selected |
 | `varlatch values list --json` | `environment`, `items`: name, sensitive, source, rotating (never a value) |
 | `varlatch validate --json` | `environment`, `result` (`valid`, `invalid`, `incomplete`), `complete`, `missing`, `invalid`, `unresolved`, `notEvaluated`, `exitCode` |
@@ -32,13 +32,15 @@ human formats do not change either: scripts that parse them keep working.
 | `varlatch identity reach <identity> --json` | `organization`, `identity` (id, name, kind, state, disabledReason, liveCredentials), `organizationActions`, `projects` (each with `actions` and `environments`, each with `actions`: action, grants, conditions), `requirements` (id, version, target, selector, condition), `notes` |
 | `varlatch credential list <identity> --json` | `identity`, `credentials`: id, kind, name, createdAt, expiresAt, revokedAt, lastUsedAt |
 | `varlatch credential issue <identity> --name <name> --out <file> --json` | `identity`, `credential`: id, kind, name, expiresAt, maxUses; `out`, the file that holds the token (never the token) |
-| `varlatch security report --json` | `organization`, `credentialReview`: `generatedAt`, `idleDays`, `summary` (reviewed, listed, neverUsed, idle, noExpiry), `items` (id, name, kind, createdAt, expiresAt, lastUsedAt, issuedBy, `identity` with id, name, kind, state, disabledReason, and `reasons`: never-used, idle, no-expiry; never a token), `expiry` (warningDays, `summary` with soon and expired, `items` as above with `state` soon or expired instead of reasons) |
-| `varlatch security status --json` | `organization`, `enforceAvailable`, `controls` (`availableModes`, `window` with days, since, generatedAt or null, `items`: each control as in `security controls` plus `explanation` with report and enforce, and `counts` with total, currentHour, pending, entries, or null), `approvalKeys` (`summary` with admins, withTrustedKey, withoutTrustedKey; `items`: identity, trusted, unconfirmed, lastConfirmedAt, passkeys with name, trust, trustedVia, createdAt, trustedAt; never key material), `credentialReview` (as in `security report`), `requirements` (count, protectedBy, items), `checklist` (id, title, why, url), `unavailable` (section, reason `not-permitted` or `not-supported`); a part that is unavailable is null |
-| `varlatch security controls --json` | `organization`, `items` (control, mode, config with defaultTtlSeconds and maxTtlSeconds or null, version, changedAt, changedBy), `availableModes` |
+| `varlatch security report --json` | `organization`, `credentialReview`: `generatedAt`, `idleDays`, `summary` (reviewed, listed, neverUsed, idle, noExpiry), `items` (id, name, kind, createdAt, expiresAt, lastUsedAt, issuedBy, `identity` with id, name, kind, state, disabledReason, and `reasons`: never-used, idle, no-expiry; never a token), `expiry` (warningDays, `summary` with soon and expired, `items` as above with `state` soon or expired instead of reasons), and, where the server has `security.refused-destinations`, `refusedDestinations`: `generatedAt`, `sinceDays`, `checked`, `unresolved`, `items` (kind, id, name, scheme, host, port, reason, since), or null without `organization.manage` |
+| `varlatch security status --json` | `organization`, `enforceAvailable` (whether any control can be enforced), `enforceable` (the controls this server can enforce), `controls` (`availableModes`, the modes every control accepts, `window` with days, since, generatedAt or null, `items`: each control as in `security controls` (with its own `availableModes` on servers from this release) plus `explanation` with report and enforce, and `counts` with total, currentHour, pending, entries, or null), `approvalKeys` (`summary` with admins, withTrustedKey, withoutTrustedKey; `items`: identity, trusted, unconfirmed, lastConfirmedAt, passkeys with name, trust, trustedVia, createdAt, trustedAt; never key material), `credentialReview` (as in `security report`), `requirements` (count, protectedBy, items), `checklist` (id, title, why, url), `unavailable` (section, reason `not-permitted` or `not-supported`), `incidentFreeze` (the open incident freeze as the API returns it, or null), `auditExport` (last; `enabled` and `export` as `varlatch audit-export show --json` prints them, or null where the server has no audit export or the caller may not manage the organization, which `unavailable` does not list); a part that is unavailable is null |
+| `varlatch security controls --json` | `organization`, `items` (control, mode, config with defaultTtlSeconds and maxTtlSeconds or null, version, changedAt, changedBy, and `availableModes`, the modes the server accepts for that control), `availableModes` (the modes every control accepts) |
 | `varlatch security set <control> <mode> --json` | `organization`, `control` (as in `security controls`), `changed`, `loosened` |
+| `varlatch audit-export show --json` | `organization`, `enabled` (false when the host operator turned audit export off), `export`: the live export, else the most recent, else null, as the API returns it (never the key); `create`, `remove` and a new key print `organization` and `export`, `change` adds `changed` and `loosened`, `check` prints `ok`, `message`, `conditionalCreation`, `objectLock`, `keyCanRead`, `retentionReadable`; see [audit export](audit-export.md) |
 | `varlatch audit list --json` | `organization`, `events`: the audit events as the API returns them |
 | `varlatch tailnet requirements --json` | `organization`, `requirements`: as the API returns them |
 | `varlatch scan --json` | findings and files not scanned; see [secret scanning](secret-scanning.md) |
+| `varlatch integrations list --json` | `project`, `integrations` (`id`, `environment`, `platform`, `destination`, `status`, `lastPushAt`, `exclusions`, `names`, and more; never a value), `notReadable`; see [integrations](integrations.md#list) |
 | `varlatch sync check --json` | `result` (`match`, `drift`, `incomplete`, `unchecked`), `platform`, `base`, `destination`, `environment`, `keySet`, `counts`, `keys` (name, destination, status, reason), `exitCode` (never a value); see [sync check](sync-check.md) |
 | `varlatch doctor --json` | the installation health report |
 | `varlatch self-update --check --json` | the available release |
@@ -56,7 +58,7 @@ human formats do not change either: scripts that parse them keep working.
 | 64 | The command line is wrong: an unknown command or subcommand, a missing argument, flags that conflict, or a value given the way assisted mode refuses. Checked before any credential is needed, so it is 64 whether or not you are signed in. Nothing was changed. |
 | 69 | The server cannot be reached, or is in maintenance or overloaded (502, 503, 504), including an error page from a proxy in front of it. Try again later. |
 | 75 | `varlatch login --wait` reached its deadline while the sign-in still waits for approval. The sign-in is kept: run `--wait` again. Also: a change waits for your [approval](security-controls.md#approvals) and the CLI does not wait for it (assisted mode), or the approval expired before anyone approved it. Nothing was changed. |
-| 77 | Not authenticated, or the server denied the request (401, 403). Also: an approval was denied or cancelled, was already used, or does not fit the request. |
+| 77 | Not authenticated, or the server denied the request (401, 403). Also: an approval was denied or cancelled, was already used, or does not fit the request; an organization that needs a verified passkey sign-in refused this one (`PASSKEY_VERIFICATION_REQUIRED`: run `varlatch login` again). |
 | 130 | Ctrl-C stopped the wait for an approval; the CLI cancelled it. Nothing was changed. |
 | 78 | Strict startup found a violation, or assisted mode cannot mask a Secret shorter than 8 bytes. The command was not started. |
 
@@ -81,6 +83,29 @@ These keep the meanings they always had:
   `--timeout` up to 600); 77 when it was denied, expired, or already
   collected; 69 when the server cannot be reached (the sign-in is kept). It
   never exits 0 before a credential is stored.
+- `varlatch session renew --remote`: 0 when renewed (or, without `--wait`,
+  when the request was sent); 75 when `--wait` ends with the request still
+  waiting (or another process is handling it); 77 when it was denied; 78 when
+  run inside an agent-safe run; 79 when the server refused it, it was refused
+  locally (from 0.59.0 including outcome `refused` with rule `disabled`), the machine must sign in again,
+  or `replaced` (signed in again or out while approval was in flight); 80 when
+  it expired; 81 when it was cancelled; 69 when the server cannot be reached
+  (the request is kept). With `--cancel` (from 0.59.0, `--cancel` with
+  `--wait` exits 64): 81 once cancelled, 0 with the outcome `none` when no
+  request was waiting (from 0.59.0), 0 with `approved` when a still-usable
+  approval came first, or the server's final outcome if it already
+  closed the request (such as 77 `denied` or 80 `expired`). Early
+  failures (exit 78 in an agent-safe run, 64 usage error, or 1 when
+  `VARLATCH_TOKEN` is set) exit before any `--json` document is written. See
+  [Renew from your phone](../renew-from-your-phone.md#scripting) and
+  [Passkeys and sessions](passkeys-and-sessions.md#renewing-from-your-phone).
+- `varlatch session remote-renewal enable`: 0 when confirmed, already
+  enrolled, or still pending confirmation (such as with `--no-wait`); 69 when
+  the server cannot be reached (the enrollment is kept); 78 inside an
+  agent-safe run; 79 when refused (including `disabled` from 0.59.0); 80 when
+  the enrollment expired; 81 when it was cancelled. It has no 75 wait-timeout
+  or 77 denial status, and early failures (64, 78, or 1 when `VARLATCH_TOKEN`
+  is set) exit before any `--json` document is written.
 - `varlatch upgrade` and `varlatch self-update`: 69 when GitHub cannot be
   reached in 30 seconds or answers with a server error (5xx); 1 for any
   other failed release lookup, such as a release that does not exist.

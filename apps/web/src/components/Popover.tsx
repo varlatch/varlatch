@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { useViewVisible } from "../lib/orgView";
 
 /**
  * Floating layer anchored to a trigger, rendered in a portal so cards and
@@ -26,6 +27,8 @@ export function Popover({
 }) {
   const [pos, setPos] = useState<{ top: number; left: number; width: number; above: boolean } | null>(null);
   const layerRef = React.useRef<HTMLDivElement>(null);
+  // Not rendered while its Organization view is hidden (lib/orgView.ts).
+  const visible = useViewVisible();
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -54,7 +57,7 @@ export function Popover({
     };
   }, [open, anchor, align, offset]);
 
-  if (!open) return null;
+  if (!open || !visible) return null;
   return createPortal(
     <div
       ref={layerRef}

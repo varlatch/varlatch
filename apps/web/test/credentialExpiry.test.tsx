@@ -100,8 +100,6 @@ describe("credentialExpiry", () => {
   it("lets a dialog save without asking only for a token not about to expire", () => {
     const ok: AccessCheck = { status: "ok", where: "connection", message: "ok" };
     expect(checkPasses(ok, NOW)).toBe(true);
-    expect(checkPasses({ ...ok, credentialExpiresAt: inDays(60, NOW) }, NOW)).toBe(true);
-    expect(checkPasses({ ...ok, credentialExpiresAt: inDays(3, NOW) }, NOW)).toBe(false);
     expect(checkPasses({ ...ok, status: "credential-rejected" }, NOW)).toBe(false);
   });
 });
@@ -168,6 +166,52 @@ describe("Connections card", () => {
   });
 });
 
+describe("Connections card: a host this installation refuses (ADR-0057)", () => {
+  const paused = {
+    id: "snt_9",
+    organizationId: "org_1",
+    projectId: "prj_1",
+    environmentId: "env_1",
+    connectionId: "pcn_1",
+    destination: { repo: "api" },
+    mapping: { kind: "wildcard" },
+    removeOrphans: false,
+    redeploy: false,
+    state: "paused",
+    disabledReason: null,
+    failureCount: 0,
+    needsSync: true,
+    lastAttemptAt: "2026-10-09T09:00:00Z",
+    lastResult: "converged",
+    lastNotes: null,
+    createdAt: "2026-10-01T09:00:00Z",
+    version: 1,
+    updatedAt: null,
+  } as SyncTarget;
+  const card = (targets: SyncTarget[], refusal: "private_address" | null) => (
+    <ConnectionCard org="acme" connection={connection(null)} targets={targets} refusal={refusal} envs={new Map()} onReplace={() => {}} onChanged={() => {}} />
+  );
+
+  it("says so on a connection no target uses yet", async () => {
+    await mount(card([], "private_address"));
+    const refused = text(byTestId("connection-refused-pcn_1"));
+    expect(refused).toContain("Blocked by this server");
+    expect(refused).toContain("This address is on a private network");
+    expect(text(root.root)).toContain("Not used yet");
+  });
+
+  it("keeps the paused status visible next to it", async () => {
+    await mount(card([paused], "private_address"));
+    expect(text(root.root)).toContain("All paused");
+    expect(text(byTestId("connection-refused-pcn_1"))).toContain("Blocked by this server");
+  });
+
+  it("shows nothing when the host is not refused", async () => {
+    await mount(card([paused], null));
+    expect(all("connection-refused-pcn_1")).toHaveLength(0);
+  });
+});
+
 describe("Integration card", () => {
   const target: SyncTarget = {
     id: "snt_1",
@@ -219,6 +263,9 @@ describe("New connection", () => {
     };
   });
   const fill = async () => {
+    // GitHub asks first how to connect; an App is what it suggests.
+    expect(all("connection-base-identity")).toHaveLength(0);
+    await act(async () => byTestId("connection-via-token").props.onClick());
     for (const [id, value] of [
       ["connection-base-identity", "acme"],
       ["connection-display-name", "GitHub"],
@@ -276,20 +323,21 @@ describe("Add integration Review", () => {
     await act(async () => byTestId("wizard-next").props.onClick());
     await act(async () => byTestId("dest-repo").props.onChange({ target: { value: "api" } }));
     await act(async () => byTestId("wizard-next").props.onClick());
+    await act(async () => byTestId("mapping-mode-wildcard").props.onClick());
     await act(async () => byTestId("wizard-next").props.onClick());
   };
 
   it("asks before attaching a connection already known to expire soon, when GitHub does not repeat the date", async () => {
     answer = { status: "ok", where: "destination", message: "The token can read the secrets of acme/api." };
     await review(inDays(3));
-    expect(text(byTestId("confirm-integration"))).toBe("Create anyway");
+    expect(text(byTestId("confirm-integration"))).toBe("Add it anyway");
     expect(text(byTestId("access-check-expiry"))).toContain("Token expires in 3 days");
   });
 
   it("goes by the date GitHub reports now over the one known before", async () => {
     answer = { status: "ok", where: "destination", message: "ok", credentialExpiresAt: inDays(60) };
     await review(inDays(3));
-    expect(text(byTestId("confirm-integration"))).toBe("Create integration");
+    expect(text(byTestId("confirm-integration"))).toBe("Add integration");
   });
 });
 

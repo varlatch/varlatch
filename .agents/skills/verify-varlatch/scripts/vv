@@ -1,0 +1,361 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# vv: drive a throwaway local varlatchd + varlatch CLI for verification.
+# See ../SKILL.md. Every instance gets its own port, data dir, Root KEK,
+# backup key and CLI config dir; the operator's ~/.config/varlatch is never
+# read or written, and nothing here contacts anything but 127.0.0.1.
+#
+#   vv build                    build varlatchd + varlatch from this checkout into .verify-varlatch/bin
+#   vv up [--bare]              start a new instance (seeded unless --bare); prints its run id
+#   vv doctor [RUN]             read-only: is this instance worth driving? (exit 1 if not)
+#   vv exec [--human] [--run RUN] LABEL 'shell command'
+#                               run a shell command in the isolated env (cwd: the run's repo),
+#                               record command/stdout/stderr/exit to the evidence dir
+#   vv api [--run RUN] LABEL METHOD PATH [JSON]
+#                               call /v1 as the signed-in admin (dashboard-equivalent setup), recorded
+#   vv identity [--run RUN] KIND NAME
+#                               create a machine identity (agent|broker|service|workload|ci) in org
+#                               `verify`; a credential, if issued, goes to $VV_STATE/NAME.cred only
+#   vv echo-https [RUN]         start a local HTTPS destination (self-signed); prints its port
+#   vv stop [RUN] / vv start [RUN]
+#                               stop / restart this run's varlatchd, keeping its data (e.g. for restore)
+#   vv shell [RUN]              print `export ...` lines for the isolated env (prefer vv exec)
+#   vv down [RUN]               stop everything this run started, delete its state, keep the evidence
+#   vv ls                       list runs
+# RUN defaults to the most recent `vv up` (.verify-varlatch/current).
+set -euo pipefail
+
+SCRIPT=$(readlink -f "${BASH_SOURCE[0]}")
+SKILL_DIR=$(dirname "$(dirname "$SCRIPT")")
+ROOT=$(git -C "$SKILL_DIR" rev-parse --show-toplevel)
+VV=$ROOT/.verify-varlatch            # git-ignored
+BIN=$VV/bin
+RUNS=$VV/runs
+EVIDENCE_ROOT=$VV/evidence
+
+die() { echo "vv: $*" >&2; exit 1; }
+say() { echo "vv: $*" >&2; }
+
+# ---------------------------------------------------------------- build
+find_go() {
+  if [ -n "${VV_GO:-}" ]; then echo "$VV_GO"; return; fi
+  if command -v go >/dev/null 2>&1; then command -v go; return; fi
+  local c
+  for c in $(ls -d "$HOME"/.cache/go-*/go/bin/go "$HOME"/sdk/go*/bin/go /usr/local/go/bin/go 2>/dev/null | sort -rV); do
+    [ -x "$c" ] && { echo "$c"; return; }
+  done
+  die "no Go toolchain found (need the version in go/go.mod). Put go on PATH or set VV_GO=/path/to/bin/go"
+}
+
+cmd_build() {
+  local go; go=$(find_go)
+  export GOFLAGS="${GOFLAGS:-} -modcacherw"
+  if [ -z "${GOMODCACHE:-}" ]; then
+    # A module cache with entries we cannot write (e.g. left by a root `go`
+    # run) makes every download fail; use a private one instead.
+    local mc; mc=$("$go" env GOMODCACHE)
+    if [ -d "$mc" ] && [ -n "$(find "$mc" -maxdepth 4 ! -writable -print -quit 2>/dev/null)" ]; then
+      export GOMODCACHE=$HOME/.cache/verify-varlatch/gomod
+      say "default module cache $mc has unwritable entries; using $GOMODCACHE"
+    fi
+  fi
+  mkdir -p "$BIN"
+  say "building with $("$go" version) (first build ~2-3 min, then seconds)"
+  (cd "$ROOT/go" && "$go" build -o "$BIN/" ./cmd/varlatchd ./cmd/varlatch)
+  local dirty=clean
+  [ -n "$(git -C "$ROOT" status --porcelain -- go)" ] && dirty=dirty
+  printf 'commit=%s\ngotree=%s\ngodirty=%s\nbuilt=%s\n' "$(git -C "$ROOT" rev-parse HEAD)" \
+    "$(git -C "$ROOT" rev-parse HEAD:go)" "$dirty" "$(date -u +%FT%TZ)" > "$BIN/BUILD"
+  say "built $BIN/{varlatchd,varlatch}: $(tr '\n' ' ' < "$BIN/BUILD")"
+}
+
+# ---------------------------------------------------------------- runs
+load_run() {
+  local r=${1:-}
+  if [ -z "$r" ]; then
+    [ -f "$VV/current" ] || die "no RUN given and no current run (vv up first; vv ls lists runs)"
+    r=$(cat "$VV/current")
+  fi
+  [ -f "$RUNS/$r/run.env" ] || die "unknown run $r (vv ls)"
+  # shellcheck disable=SC1090
+  . "$RUNS/$r/run.env"
+  PID=$(cat "$STATE/pid" 2>/dev/null || true)
+}
+
+free_port() {
+  local p
+  for _ in $(seq 1 50); do
+    p=$(( (RANDOM % 20000) + 30000 ))
+    if ! ss -ltnH "sport = :$p" 2>/dev/null | grep -q .; then echo "$p"; return; fi
+  done
+  die "no free port found"
+}
+
+# Is PID a process this run started (its cmdline contains MARK)? Only then
+# may we signal it. Never kill by name or pattern.
+ours() {
+  local pid=$1 mark=$2
+  [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] || return 1
+  { tr '\0' ' ' < "/proc/$pid/cmdline"; } 2>/dev/null | grep -qF -- "$mark"
+}
+server_ours() { ours "$PID" "serve --config $STATE/varlatchd.conf"; }
+
+stop_pid() {  # PID MARK NAME
+  local pid=$1 mark=$2 name=$3 i
+  if ours "$pid" "$mark"; then
+    kill -TERM "$pid"
+    for i in $(seq 1 100); do ours "$pid" "$mark" || break; sleep 0.1; done
+    ours "$pid" "$mark" && { say "$name pid $pid ignored SIGTERM for 10s; SIGKILL"; kill -KILL "$pid"; }
+    say "stopped $name (pid $pid)"
+  else
+    say "$name: pid ${pid:-?} is not running as ours; nothing signalled"
+  fi
+}
+
+# The isolated environment every command runs in. Strips the caller's
+# VARLATCH_* (a stray VARLATCH_TOKEN or VARLATCH_SERVER must not leak in).
+isolated_env() {
+  local mode=$1 v
+  local -a unset_args=()
+  for v in $(env | sed -n 's/^\(VARLATCH_[A-Za-z0-9_]*\)=.*/\1/p'); do unset_args+=(-u "$v"); done
+  ENV_CMD=(env "${unset_args[@]}"
+    HOME="$STATE/home" XDG_CONFIG_HOME="$STATE/home/.config" XDG_CACHE_HOME="$STATE/home/.cache"
+    XDG_DATA_HOME="$STATE/home/.local/share" XDG_STATE_HOME="$STATE/home/.local/state"
+    TMPDIR="$STATE/tmp"
+    VARLATCH_CONFIG_DIR="$STATE/home/.config/varlatch"
+    VARLATCH_ASSISTED="$mode"
+    PATH="$BIN:$PATH"
+    VV_RUN="$RUN" VV_URL="$URL" VV_CONF="$STATE/varlatchd.conf" VV_DATA="$STATE/data"
+    VV_STATE="$STATE" VV_REPO="$STATE/repo" VV_EVIDENCE="$EVIDENCE" VV_SCRIPTS="$SKILL_DIR/scripts")
+}
+
+serving_lines() { grep -c 'msg="varlatchd is serving"' "$STATE/varlatchd.log" 2>/dev/null || true; }
+
+start_server() {
+  rm -f "$STATE/pid"
+  local i before; before=$(serving_lines)
+  # sh records its own PID, then execs varlatchd under it: the PID is exact.
+  HOME="$STATE/home" XDG_CONFIG_HOME="$STATE/home/.config" setsid sh -c 'echo $$ > "$1"; exec "$2" serve --config "$3"' \
+    sh "$STATE/pid" "$BIN/varlatchd" "$STATE/varlatchd.conf" >> "$STATE/varlatchd.log" 2>&1 < /dev/null &
+  for i in $(seq 1 50); do [ -s "$STATE/pid" ] && break; sleep 0.1; done
+  PID=$(cat "$STATE/pid")
+  # Ready = a new "varlatchd is serving" log line AND /readyz says ready
+  # (schema, KEK, installation), not just an open port.
+  for i in $(seq 1 300); do
+    sleep 0.2
+    server_ours || { tail -20 "$STATE/varlatchd.log" >&2; die "varlatchd exited during startup (log above); vv down $RUN"; }
+    [ "$(serving_lines)" -gt "${before:-0}" ] && curl -s "http://127.0.0.1:$PORT/readyz" | grep -q '"ready":true' && break
+  done
+  [ "$i" -lt 300 ] || die "varlatchd not ready after 60s; see $STATE/varlatchd.log; vv down $RUN"
+  say "varlatchd $RUN ready at $URL (pid $PID)"
+}
+
+cmd_up() {
+  local bare=0
+  [ "${1:-}" = "--bare" ] && bare=1
+  [ -x "$BIN/varlatchd" ] && [ -x "$BIN/varlatch" ] || die "no binaries: run vv build first"
+  RUN=$(date +%Y%m%d-%H%M%S)-$$
+  # Short path on purpose: the control socket in data_dir must fit in 107
+  # bytes, and varlatchd refuses a data dir under a group/other-writable dir.
+  STATE=${XDG_RUNTIME_DIR:-$HOME/.cache}/vv-$RUN
+  EVIDENCE=$EVIDENCE_ROOT/$RUN
+  install -d -m 700 "$STATE" "$STATE/data" "$STATE/home" "$STATE/home/.config" "$STATE/repo" "$STATE/tmp"
+  mkdir -p "$RUNS/$RUN" "$EVIDENCE"
+  PORT=$(free_port)
+  URL=http://localhost:$PORT
+  (umask 077; head -c 32 /dev/urandom | base64 > "$STATE/root-kek"; head -c 32 /dev/urandom | base64 > "$STATE/backup-key")
+  printf '%s\n' "listen = 127.0.0.1:$PORT" "public_url = $URL" "data_dir = $STATE/data" \
+    "root_kek_file = $STATE/root-kek" "backup_key_file = $STATE/backup-key" "backup_interval = off" \
+    "access_log = $STATE/access.log" > "$STATE/varlatchd.conf"
+  printf 'RUN=%s\nSTATE=%s\nEVIDENCE=%s\nPORT=%s\nURL=%s\nSTARTED=%s\n' \
+    "$RUN" "$STATE" "$EVIDENCE" "$PORT" "$URL" "$(date -u +%FT%TZ)" > "$RUNS/$RUN/run.env"
+  cp "$BIN/BUILD" "$RUNS/$RUN/BUILD"
+  echo "$RUN" > "$VV/current"
+  start_server
+  if [ $bare = 0 ]; then seed; fi
+  { echo "run=$RUN url=$URL seeded=$([ $bare = 0 ] && echo yes || echo no)"; cat "$BIN/BUILD"; } > "$EVIDENCE/00-run.txt"
+  echo "$RUN"
+}
+
+# Baseline: an Installation Admin signed in to the CLI (headless bootstrap
+# credential: piped straight into the isolated store, never printed),
+# organization `verify`, project `app`, environment `development`, and the
+# repository dir $VV_REPO with varlatch.toml.
+seed() {
+  isolated_env 1
+  local out
+  out=$("${ENV_CMD[@]}" varlatchd admin bootstrap --cli-credential --name "Verify Admin" --config "$STATE/varlatchd.conf") ||
+    die "admin bootstrap failed"
+  sed -n 's/^Installation Admin identity: //p' <<<"$out" > "$STATE/admin-identity"
+  grep -o 'vlt_[A-Za-z0-9_-]*' <<<"$out" | "${ENV_CMD[@]}" varlatch login --server "$URL" --token-stdin > "$STATE/seed.log" 2>&1 ||
+    { cat "$STATE/seed.log" >&2; die "CLI login failed"; }
+  out=
+  (cd "$STATE/repo" &&
+    "${ENV_CMD[@]}" varlatch org create verify "Verify Org" &&
+    "${ENV_CMD[@]}" varlatch project create app --org verify --server "$URL" &&
+    "${ENV_CMD[@]}" varlatch init --org verify --project app --server "$URL" --no-agent-files &&
+    "${ENV_CMD[@]}" varlatch env-create development --tier development) >> "$STATE/seed.log" 2>&1 < /dev/null ||
+    { cat "$STATE/seed.log" >&2; die "seeding failed"; }
+  say "seeded: admin signed in; org verify / project app / env development; repo $STATE/repo"
+}
+
+cmd_doctor() {
+  load_run "${1:-}"
+  local ok=1 line rid
+  check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; ok=0; fi; }
+  echo "run $RUN  url $URL  state $STATE"
+  echo "evidence $EVIDENCE"
+  check "pid ${PID:-?} is this run's varlatchd (cmdline names this run's config)" 'server_ours'
+  # Whoever answers on the port must be the process writing THIS run's
+  # access log: match one /readyz call's X-Request-Id against it.
+  line=$(curl -si "http://127.0.0.1:$PORT/readyz" 2>/dev/null || true)
+  rid=$(sed -n 's/^X-Request-Id: \(req_[A-Za-z0-9-]*\).*/\1/Ip' <<<"$line" | tr -d '\r')
+  check "GET /readyz reports ready (schema, kek, installation)" 'grep -q "\"ready\":true" <<<"$line"'
+  sleep 0.2
+  check "port $PORT is answered by this run's varlatchd (request ${rid:-none} in its access log)" '[ -n "$rid" ] && grep -q "$rid" "$STATE/access.log"'
+  check "binaries match the checkout's go/ tree (else: vv build, vv down, vv up)" \
+    '[ "$(sed -n "s/^gotree=//p" "$RUNS/$RUN/BUILD")" = "$(git -C "$ROOT" rev-parse HEAD:go)" ] && [ -z "$(git -C "$ROOT" status --porcelain -- go)" ] || [ -z "$(find "$ROOT/go" -name "*.go" -newer "$RUNS/$RUN/BUILD" -print -quit)" ]'
+  check "CLI config dir is isolated (not ~/.config/varlatch)" '[ "$STATE/home/.config/varlatch" != "$HOME/.config/varlatch" ]'
+  if [ -s "$STATE/admin-identity" ]; then
+    isolated_env 1
+    line=$(cd "$STATE/repo" && "${ENV_CMD[@]}" varlatch whoami --json 2>/dev/null </dev/null | tr -d ' \n' || true)
+    check "whoami answers as this run's admin $(cat "$STATE/admin-identity")" 'grep -q "\"id\":\"$(cat "$STATE/admin-identity")\"" <<<"$line"'
+    check "whoami is against this run's server" 'grep -q "\"server\":\"$URL\"" <<<"$line"'
+  else
+    echo "--   not seeded (vv up --bare): no CLI sign-in to check"
+  fi
+  if [ $ok = 1 ]; then echo "doctor: healthy"; else echo "doctor: NOT healthy (vv down $RUN; vv up)"; return 1; fi
+}
+
+next_n() { printf '%02d' "$(find "$EVIDENCE" -maxdepth 1 -name '[0-9][0-9]-*' | wc -l)"; }
+
+cmd_exec() {
+  local mode=1 run=""
+  while [ $# -gt 0 ]; do case $1 in
+    --human) mode=0; shift ;;
+    --run) run=$2; shift 2 ;;
+    *) break ;;
+  esac; done
+  [ $# -eq 2 ] || die "usage: vv exec [--human] [--run RUN] LABEL 'shell command'"
+  load_run "$run"
+  [ -d "$STATE" ] || die "run $RUN was cleaned up (vv up for a new one)"
+  isolated_env $mode
+  local label=$1 script=$2 f rc
+  f=$EVIDENCE/$(next_n)-$label.txt
+  set +e
+  (cd "$STATE/repo" && "${ENV_CMD[@]}" bash -c "$script" > "$f.out" 2> "$f.err" < /dev/null)
+  rc=$?
+  set -e
+  {
+    echo "# label: $label"
+    echo "# run: $RUN  url: $URL  mode: $([ $mode = 1 ] && echo assisted || echo human)  at: $(date -u +%FT%TZ)"
+    echo "\$ $script"
+    echo "--- stdout"; cat "$f.out"; [ -n "$(tail -c1 "$f.out")" ] && echo
+    echo "--- stderr"; cat "$f.err"; [ -n "$(tail -c1 "$f.err")" ] && echo
+    echo "--- exit $rc"
+  } > "$f"
+  rm -f "$f.out" "$f.err"
+  cat "$f"
+  echo "(recorded $f)"
+  return $rc
+}
+
+# The admin's bearer from the isolated store, for setup the CLI has no
+# command for (the dashboard does it through the same /v1 API).
+TOKEN_SH='vv_token() { python3 -c "import json,os; print(json.load(open(os.environ[\"VARLATCH_CONFIG_DIR\"]+\"/credentials.json\"))[\"servers\"][os.environ[\"VV_URL\"]][\"token\"])"; }'
+
+cmd_api() {
+  local run=""
+  [ "${1:-}" = "--run" ] && { run=$2; shift 2; }
+  [ $# -ge 3 ] || die "usage: vv api [--run RUN] LABEL METHOD PATH [JSON]"
+  local label=$1 method=$2 path=$3 body=${4:-}
+  local script="curl -sS -X $method \"\$VV_URL/v1$path\" -H \"Authorization: Bearer \$(vv_token)\" -H 'Content-Type: application/json'"
+  [ -n "$body" ] && script+=" --data-binary $(printf '%q' "$body")"
+  script+=" -w '\n[http %{http_code}]\n'"
+  cmd_exec ${run:+--run "$run"} "$label" "$TOKEN_SH; $script"
+}
+
+cmd_identity() {
+  local run=""
+  [ "${1:-}" = "--run" ] && { run=$2; shift 2; }
+  [ $# -eq 2 ] || die "usage: vv identity [--run RUN] KIND NAME"
+  local kind=$1 name=$2
+  local body; body=$(python3 -c 'import json,sys; print(json.dumps({"name":sys.argv[2],"kind":sys.argv[1]}))' "$kind" "$name")
+  cmd_exec ${run:+--run "$run"} "identity-$kind" "$TOKEN_SH; curl -sS -X POST \"\$VV_URL/v1/organizations/verify/identities\" -H \"Authorization: Bearer \$(vv_token)\" -H 'Content-Type: application/json' --data-binary $(printf '%q' "$body") | python3 \"\$VV_SCRIPTS/save-credential.py\" $(printf '%q' "$name")"
+}
+
+cmd_echo_https() {
+  load_run "${1:-}"
+  local d=$STATE/echo port
+  mkdir -p "$d"
+  if [ -s "$d/pid" ] && ours "$(cat "$d/pid")" "echo-https.py"; then cat "$d/port"; return; fi
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=localhost \
+    -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" -keyout "$d/key.pem" -out "$d/cert.pem" 2>/dev/null
+  port=$(free_port); echo "$port" > "$d/port"
+  rm -f "$d/pid"
+  # The received log is evidence: it holds hashes of what arrived, never values.
+  setsid sh -c 'echo $$ > "$1"; exec python3 "$2" "$3" "$4" "$5" "$6"' sh "$d/pid" "$SKILL_DIR/scripts/echo-https.py" \
+    "$port" "$d/cert.pem" "$d/key.pem" "$EVIDENCE/echo-received.jsonl" > "$d/log" 2>&1 < /dev/null &
+  local i; for i in $(seq 1 50); do grep -q listening "$d/log" 2>/dev/null && break; sleep 0.1; done
+  grep -q listening "$d/log" || { cat "$d/log" >&2; die "echo-https did not start"; }
+  say "echo-https on https://127.0.0.1:$port (trust with SSL_CERT_FILE=\$VV_STATE/echo/cert.pem); receipts in $EVIDENCE/echo-received.jsonl"
+  echo "$port"
+}
+
+cmd_stop() { load_run "${1:-}"; stop_pid "$PID" "serve --config $STATE/varlatchd.conf" varlatchd; }
+cmd_start() {
+  load_run "${1:-}"
+  server_ours && die "run $RUN's varlatchd is already running (pid $PID)"
+  ss -ltnH "sport = :$PORT" | grep -q . && die "port $PORT is taken by something else now; vv down $RUN and vv up"
+  start_server
+}
+
+cmd_shell() {
+  load_run "${1:-}"
+  isolated_env 1
+  local a
+  for a in "${ENV_CMD[@]:1}"; do
+    case $a in VARLATCH_*=*|HOME=*|XDG_*=*|TMPDIR=*|PATH=*|VV_*=*) printf 'export %q\n' "$a" ;; esac
+  done
+  echo "cd $(printf '%q' "$STATE/repo")"
+}
+
+cmd_down() {
+  load_run "${1:-}"
+  [ -d "$STATE" ] || { say "run $RUN already cleaned up; evidence in $EVIDENCE"; return 0; }
+  stop_pid "$PID" "serve --config $STATE/varlatchd.conf" varlatchd
+  [ -s "$STATE/echo/pid" ] && stop_pid "$(cat "$STATE/echo/pid")" "echo-https.py" echo-https
+  # Keep the logs as evidence, then delete keys, database and credentials.
+  [ -f "$STATE/varlatchd.log" ] && cp "$STATE/varlatchd.log" "$EVIDENCE/server.log"
+  [ -f "$STATE/access.log" ] && cp "$STATE/access.log" "$EVIDENCE/access.log"
+  case $STATE in */vv-"$RUN") rm -rf "$STATE" ;; *) die "refusing to delete unexpected state path $STATE" ;; esac
+  echo "STOPPED=$(date -u +%FT%TZ)" >> "$RUNS/$RUN/run.env"
+  [ "$(cat "$VV/current" 2>/dev/null)" = "$RUN" ] && rm -f "$VV/current"
+  say "state $STATE removed; evidence kept in $EVIDENCE:"
+  ls -1 "$EVIDENCE"
+}
+
+cmd_ls() {
+  [ -d "$RUNS" ] && [ -n "$(ls -A "$RUNS")" ] || { echo "no runs"; return; }
+  local d
+  for d in "$RUNS"/*/; do
+    ( . "$d/run.env"; PID=$(cat "$STATE/pid" 2>/dev/null || true); s=down; server_ours && s=up
+      echo "$RUN  $s  $URL  evidence=$EVIDENCE${STOPPED:+  cleaned=$STOPPED}" )
+  done
+}
+
+case ${1:-} in
+  build) shift; cmd_build "$@" ;;
+  up) shift; cmd_up "$@" ;;
+  doctor) shift; cmd_doctor "$@" ;;
+  exec) shift; cmd_exec "$@" ;;
+  api) shift; cmd_api "$@" ;;
+  identity) shift; cmd_identity "$@" ;;
+  echo-https) shift; cmd_echo_https "$@" ;;
+  stop) shift; cmd_stop "$@" ;;
+  start) shift; cmd_start "$@" ;;
+  shell) shift; cmd_shell "$@" ;;
+  down) shift; cmd_down "$@" ;;
+  ls) shift; cmd_ls "$@" ;;
+  *) sed -n '3,27p' "$SCRIPT" | sed 's/^# \{0,1\}//'; [ -n "${1:-}" ] && exit 64 || exit 0 ;;
+esac

@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
-import { FileText, ShieldAlert, X } from "lucide-react";
+import { FileText, Lock, ShieldAlert, X } from "lucide-react";
 import type { AuditEventFilters } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
 import { dayLabel } from "../../lib/time";
 import { FilterInput, matchesFilter, useListNavigation } from "../../components/FilterInput";
-import { Button, EmptyState, Select, Skeleton, Spinner, cn } from "../../components/ui";
+import { Badge, Button, EmptyState, Segmented, Select, Skeleton, Spinner, cn } from "../../components/ui";
 import { Drawer } from "../../components/Drawer";
 import { useCapability, useProjects } from "../projects/hooks";
 import { describeEvent, segmentsText, type AuditEventLike } from "./describe";
 import {
   ActorMark,
-  DecisionBadge,
   EventIconGlyph,
   SentenceText,
   VARLATCH_ACTOR,
@@ -21,12 +20,16 @@ import {
   clock,
   isVarlatchEvent,
   mergeCredentials,
+  sameAct,
   sameDelivery,
   type Actor,
   type AuditEvent,
 } from "./parts";
+import { CHANGES, isOfKind, type AuditKind } from "./kinds";
 import { useAuditNames } from "./useAuditNames";
 import { AuditDetail } from "./AuditDetail";
+import { isReadRefused } from "../../lib/apiError";
+import { useAuditReads } from "./liveRefresh";
 
 /**
  * The audit timeline: plain-English events grouped by day, newest first,
@@ -41,11 +44,12 @@ export type AuditFilterState = {
   /** An identity ID, or VARLATCH_ACTOR for Varlatch's own events. */
   actor: string;
   project: string;
-  decision: "" | "allow" | "deny" | "info";
+  /** Secrets shown, changes, or refusals. */
+  kind: AuditKind;
   range: "" | "1h" | "24h" | "7d" | "30d";
 };
 
-export const NO_FILTERS: AuditFilterState = { text: "", actor: "", project: "", decision: "", range: "" };
+export const NO_FILTERS: AuditFilterState = { text: "", actor: "", project: "", kind: "", range: "" };
 
 export type AuditScope = { projectId?: string | undefined; environmentId?: string | undefined; item?: string | undefined };
 
@@ -65,7 +69,9 @@ export function rangeStart(range: AuditFilterState["range"], now = Date.now()): 
 /** What the server filters on: facets plus the fixed scope. */
 export function serverFilters(filters: AuditFilterState, scope: AuditScope, since: string | undefined): AuditEventFilters {
   const out: AuditEventFilters = {};
-  if (filters.decision) out.decision = filters.decision;
+  if (filters.kind === "refused") out.decision = "deny";
+  if (filters.kind === "secrets") out.eventType = "secret.disclosed";
+  if (filters.kind === "changes") out.eventType = CHANGES.join(",");
   if (filters.actor === VARLATCH_ACTOR) out.actor = VARLATCH_ACTOR;
   else if (filters.actor) out.actorIdentityId = filters.actor;
   const project = scope.projectId ?? filters.project;
@@ -81,20 +87,25 @@ type Line = {
   described: ReturnType<typeof describeEvent>;
   actor: Actor;
   projectId: string | undefined;
+  /** The other events of one automatic push. */
   related: AuditEvent[];
+  /** Earlier events that say exactly the same. */
+  repeats: AuditEvent[];
+  sentence: string;
   haystack: string;
 };
 
 /**
  * True when the server filters the facets (audit.filters); false when the
  * timeline filters only what is loaded. The Varlatch actor needs
- * audit.attribution too: an older server ignores `actor`, so with it chosen
- * the facets filter locally there.
+ * audit.attribution too (an older server ignores `actor`), and Changes
+ * audit.filters.types: without them the facets filter locally there.
  */
-export function useServerFiltering(filters?: Pick<AuditFilterState, "actor">): boolean {
+export function useServerFiltering(filters?: Pick<AuditFilterState, "actor" | "kind">): boolean {
   const supported = useCapability("audit.filters");
   const attribution = useCapability("audit.attribution");
-  return supported && (filters?.actor !== VARLATCH_ACTOR || attribution);
+  const types = useCapability("audit.filters.types");
+  return supported && (filters?.actor !== VARLATCH_ACTOR || attribution) && (filters?.kind !== "changes" || types);
 }
 
 function useWide(query = "(min-width: 1280px)"): boolean {
@@ -115,6 +126,12 @@ const RANGE_OPTIONS = [
   { value: "7d", label: "Last 7 days" },
   { value: "30d", label: "Last 30 days" },
 ];
+
+/** What a word is looked for in, beside the sentence: names of kinds, actions, items and places. */
+function searchable(e: AuditEvent): string {
+  const strings = (o: unknown) => Object.values((o ?? {}) as Record<string, unknown>).filter((v) => typeof v === "string" && !/^[a-z]{3}_[a-z0-9]{26}$/.test(v));
+  return [e.eventType, e.action ?? "", ...strings(e.resource), ...strings(e.metadata)].join(" ");
+}
 
 /** A facet as a chip: "Decision: all ▾", accent when set, with a clear button. */
 function Facet({
@@ -168,7 +185,7 @@ export function AuditTimeline({
   filters,
   onFiltersChange,
   scope = {},
-  facets = ["actor", "project", "decision", "range"],
+  facets = ["actor", "project", "range"],
   pageSize = 100,
   className,
   emptyHint,
@@ -177,7 +194,7 @@ export function AuditTimeline({
   filters: AuditFilterState;
   onFiltersChange: (next: AuditFilterState) => void;
   scope?: AuditScope;
-  facets?: ("actor" | "project" | "decision" | "range")[];
+  facets?: ("actor" | "project" | "range")[];
   pageSize?: number;
   className?: string;
   emptyHint?: React.ReactNode;
@@ -189,15 +206,37 @@ export function AuditTimeline({
   const since = useMemo(() => rangeStart(filters.range), [filters.range]);
   const remote = server ? serverFilters(filters, scope, since) : {};
 
+  const reads = useAuditReads(org);
+  const queryKey = ["audit", org, remote] as const;
   const history = useInfiniteQuery({
-    queryKey: ["audit", org, remote],
-    queryFn: ({ pageParam }) =>
-      api.listAuditEvents(org, { limit: pageSize, ...remote, ...(pageParam ? { cursor: pageParam } : {}) }),
+    queryKey,
+    // Every read, whatever triggered it, goes through the backoff gate.
+    queryFn: ({ pageParam, queryKey: key, signal }) =>
+      reads.read(key, signal, () =>
+        api.listAuditEvents(org, { limit: pageSize, ...remote, ...(pageParam ? { cursor: pageParam } : {}) }),
+      ),
     initialPageParam: "",
     getNextPageParam: (last) => last.nextCursor ?? undefined,
     // Changing a facet keeps the current lines on screen until the new ones arrive.
     placeholderData: keepPreviousData,
+    // A refusal is an answer, not a hiccup: asking again only records another denial.
+    // Other failures are retried once, after the backoff.
+    retry: (failures, err) => !isReadRefused(err) && failures < 1,
   });
+  // A read waiting out the backoff (or running) resets the query to pending:
+  // keep showing the last failure rather than a skeleton.
+  const error = history.error ?? (history.data === undefined ? reads.lastFailure(queryKey) : undefined);
+  const denied = isReadRefused(error);
+  const [retrying, setRetrying] = useState(false);
+  const retry = () => {
+    setRetrying(true);
+    void reads.refreshNow().finally(() => setRetrying(false));
+  };
+  const retryButton = (
+    <Button size="sm" data-testid="audit-retry" loading={retrying} onClick={retry}>
+      Try again
+    </Button>
+  );
 
   const loaded = useMemo(
     () => (history.data?.pages.flatMap((p) => p.items) ?? []) as AuditEvent[],
@@ -215,10 +254,18 @@ export function AuditTimeline({
       const prev = out[out.length - 1];
       if (prev && sameDelivery(prev.event, event)) {
         prev.related.push(event);
+        prev.haystack += ` ${searchable(event)}`;
         continue;
       }
       const described = describeEvent(event, names);
       const actor = actorOf(event, identityById, credentials);
+      const sentence = segmentsText(described.segments);
+      // The same thing again, by the same person the same way: counted, not repeated.
+      if (prev && prev.related.length === 0 && prev.sentence === sentence && sameAct(prev, { event, actor })) {
+        prev.repeats.push(event);
+        prev.haystack += ` ${searchable(event)}`;
+        continue;
+      }
       const r = (event.resource ?? {}) as Record<string, unknown>;
       const env = names.environment(r.environmentId as string | undefined);
       const projectId = (r.projectId as string | undefined) ?? env?.projectId;
@@ -228,24 +275,27 @@ export function AuditTimeline({
         actor,
         projectId,
         related: [],
+        repeats: [],
+        sentence,
         haystack: [
           actor.name,
           actor.via ?? "",
-          segmentsText(described.segments),
+          sentence,
           described.title,
-          event.eventType,
-          event.action ?? "",
-          String((event.metadata as Record<string, unknown> | undefined)?.items ?? ""),
+          searchable(event),
         ].join(" "),
       });
     }
     return out;
   }, [loaded, names, identityById, credentials]);
 
+  // The last line may go on in the pages not loaded yet.
+  const timesOf = (line: Line) => `${line.repeats.length + 1}${history.hasNextPage && line === lines[lines.length - 1] ? "+" : ""} times`;
+
   const sinceMs = since ? Date.parse(since) : undefined;
   const visible = lines.filter((l) => {
     if (!server) {
-      if (filters.decision && l.event.decision !== filters.decision) return false;
+      if (!isOfKind(filters.kind, l.event)) return false;
       if (filters.actor === VARLATCH_ACTOR ? !isVarlatchEvent(l.event) : filters.actor && l.event.actorIdentityId !== filters.actor) {
         return false;
       }
@@ -258,16 +308,22 @@ export function AuditTimeline({
     return matchesFilter(filters.text, l.haystack);
   });
 
-  const localFacets = !server && (filters.decision || filters.actor || filters.project || filters.range || scope.projectId || scope.environmentId);
+  const localFacets = !server && (filters.kind || filters.actor || filters.project || filters.range || scope.projectId || scope.environmentId);
   const filteringLoaded = Boolean(filters.text.trim()) || Boolean(localFacets);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = lines.find((l) => l.event.eventId === selectedId) ?? null;
+  // Found by any of its events: a repeat that comes in takes the front of the
+  // line, and the details stay on the event someone opened.
+  const selected = lines.find((l) => l.event.eventId === selectedId || l.repeats.some((e) => e.eventId === selectedId)) ?? null;
+  const same = selected ? [selected.event, ...selected.repeats] : [];
+  const opened = same.find((e) => e.eventId === selectedId) ?? selected?.event;
   const nav = useListNavigation(visible, (l) => setSelectedId(l.event.eventId));
   const wide = useWide();
 
   const set = (patch: Partial<AuditFilterState>) => onFiltersChange({ ...filters, ...patch });
-  const anyFilter = filters.text || filters.actor || filters.project || filters.decision || filters.range;
+  const anyFilter = filters.text || filters.actor || filters.project || filters.kind || filters.range;
+  const narrowed = Boolean(filters.text || filters.actor || (filters.project && !scope.projectId) || filters.range);
+  const [more, setMore] = useState(narrowed);
 
   // Group consecutive events by calendar day.
   const groups: { day: string; rows: { line: (typeof visible)[number]; index: number }[] }[] = [];
@@ -278,13 +334,14 @@ export function AuditTimeline({
     else groups.push({ day, rows: [{ line, index }] });
   });
 
-  const detail = selected && (
+  const detail = selected && opened && (
     <AuditDetail
       org={org}
-      event={selected.event}
+      event={opened}
       described={selected.described}
       actor={selected.actor}
       related={selected.related}
+      repeats={same.filter((e) => e !== opened)}
       names={names}
       onClose={() => setSelectedId(null)}
       onFilterActor={facets.includes("actor") ? (id) => set({ actor: id }) : undefined}
@@ -294,61 +351,57 @@ export function AuditTimeline({
 
   return (
     <div className={className}>
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <FilterInput
-          value={filters.text}
-          onChange={(text) => set({ text })}
-          placeholder="Filter events…"
-          className="min-w-56 flex-1"
-          data-testid="audit-filter"
-          aria-label="Filter events"
-          onKeyDown={nav.onKeyDown}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <Segmented<AuditKind>
+          aria-label="What to show"
+          className="max-w-full overflow-x-auto"
+          value={filters.kind}
+          onChange={(kind) => set({ kind })}
+          options={[
+            { value: "", label: "Everything", "data-testid": "audit-kind-all" },
+            { value: "secrets", label: "Secrets shown", "data-testid": "audit-kind-secrets" },
+            { value: "changes", label: "Changes", "data-testid": "audit-kind-changes" },
+            { value: "refused", label: "Refused", "data-testid": "audit-kind-refused" },
+          ]}
         />
-        {facets.includes("actor") && (
-          <Facet
-            label="Actor"
-            value={filters.actor}
-            onChange={(actor) => set({ actor })}
-            testId="audit-actor"
-            options={actorOptions(identities)}
-          />
-        )}
-        {facets.includes("project") && !scope.projectId && (
-          <Facet
-            label="Project"
-            value={filters.project}
-            onChange={(project) => set({ project })}
-            testId="audit-project"
-            options={[
-              { value: "", label: "all" },
-              ...(projects.data?.items ?? []).map((p) => ({ value: p.id, label: p.slug })),
-            ]}
-          />
-        )}
-        {facets.includes("decision") && (
-          <Facet
-            label="Decision"
-            value={filters.decision}
-            onChange={(decision) => set({ decision: decision as AuditFilterState["decision"] })}
-            testId="audit-decision"
-            options={[
-              { value: "", label: "all" },
-              { value: "allow", label: "allow" },
-              { value: "deny", label: "deny" },
-              { value: "info", label: "info" },
-            ]}
-          />
-        )}
-        {facets.includes("range") && (
-          <Facet
-            label=""
-            value={filters.range}
-            onChange={(range) => set({ range: range as AuditFilterState["range"] })}
-            testId="audit-range"
-            options={RANGE_OPTIONS}
-          />
-        )}
+        <Button size="sm" variant="secondary" aria-expanded={more} onClick={() => setMore((v) => !v)} data-testid="audit-more-filters">
+          {more ? "Fewer filters" : narrowed ? "More filters (in use)" : "More filters"}
+        </Button>
       </div>
+      {more && (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <FilterInput
+            value={filters.text}
+            onChange={(text) => set({ text })}
+            placeholder="Find a word…"
+            className="min-w-0 flex-[1_1_14rem]"
+            data-testid="audit-filter"
+            aria-label="Find a word"
+            onKeyDown={nav.onKeyDown}
+          />
+          {facets.includes("actor") && (
+            <Facet label="Who" value={filters.actor} onChange={(actor) => set({ actor })} testId="audit-actor" options={actorOptions(identities)} />
+          )}
+          {facets.includes("project") && !scope.projectId && (
+            <Facet
+              label="Project"
+              value={filters.project}
+              onChange={(project) => set({ project })}
+              testId="audit-project"
+              options={[{ value: "", label: "all" }, ...(projects.data?.items ?? []).map((p) => ({ value: p.id, label: p.name }))]}
+            />
+          )}
+          {facets.includes("range") && (
+            <Facet
+              label=""
+              value={filters.range}
+              onChange={(range) => set({ range: range as AuditFilterState["range"] })}
+              testId="audit-range"
+              options={RANGE_OPTIONS}
+            />
+          )}
+        </div>
+      )}
       {filteringLoaded && (
         <p className="-mt-1 mb-3 text-xs text-muted" data-testid="audit-local-filter">
           {localFacets
@@ -368,17 +421,27 @@ export function AuditTimeline({
           aria-label="Audit events"
           ref={nav.listRef as React.RefObject<HTMLElement>}
         >
-          {history.isLoading ? (
+          {history.isLoading && !error ? (
             <div className="space-y-3 p-5">
               {Array.from({ length: 6 }, (_, i) => (
                 <Skeleton key={i} className="h-6 w-full" />
               ))}
             </div>
-          ) : history.isError ? (
+          ) : denied ? (
             <EmptyState
+              data-testid="audit-denied"
+              icon={<Lock size={20} />}
+              title="You cannot read the audit log"
+              description="Ask an admin of this organization for access to it."
+              actions={retryButton}
+            />
+          ) : error ? (
+            <EmptyState
+              data-testid="audit-error"
               icon={<ShieldAlert size={20} />}
               title="The audit log is not available"
-              description={String((history.error as Error)?.message ?? history.error)}
+              description={String((error as Error)?.message ?? error)}
+              actions={retryButton}
             />
           ) : visible.length === 0 ? (
             <EmptyState
@@ -403,7 +466,7 @@ export function AuditTimeline({
                   {g.rows.map(({ line, index }) => {
                     const e = line.event;
                     const deny = e.decision === "deny";
-                    const isSelected = selectedId === e.eventId;
+                    const isSelected = selected === line;
                     return (
                       <li
                         key={e.eventId}
@@ -440,19 +503,30 @@ export function AuditTimeline({
                             )}
                           </span>
                         </span>
-                        <span className="flex min-w-0 items-start gap-2 @max-3xl:col-span-2 @max-3xl:col-start-2 @max-3xl:row-start-2 @max-3xl:mt-1">
+                        <span className="flex min-w-0 items-start gap-2 @max-3xl:col-start-2 @max-3xl:row-start-2 @max-3xl:mt-1">
                           <span className="mt-0.5">
                             <EventIconGlyph icon={line.described.icon} deny={deny} />
                           </span>
-                          <SentenceText segments={line.described.segments} className="min-w-0 text-muted" />
+                          <SentenceText
+                            segments={line.repeats.length > 0 ? [...line.described.segments, `, ${timesOf(line)}`] : line.described.segments}
+                            className="min-w-0 text-muted"
+                          />
                           {line.related.length > 0 && (
                             <span className="mt-px shrink-0 rounded bg-hover px-1.5 text-[11px] text-muted" title="Related events of the same push">
                               +{line.related.length}
                             </span>
                           )}
                         </span>
-                        <span className="@max-3xl:col-start-3 @max-3xl:row-start-1 @max-3xl:justify-self-end">
-                          <DecisionBadge decision={e.decision} />
+                        <span className="flex items-center gap-2 @max-3xl:col-start-3 @max-3xl:row-span-2 @max-3xl:row-start-1 @max-3xl:flex-col @max-3xl:items-end @max-3xl:self-start">
+                          {deny && (
+                            <Badge tone="danger" data-decision="deny">
+                              Refused
+                            </Badge>
+                          )}
+                          {/* The whole row opens it too: this is where you see that it does. */}
+                          <Button size="sm" variant="secondary" aria-expanded={isSelected} aria-label={`Details: ${line.actor.name} ${line.sentence}, ${clock(e.occurredAt)}`} data-testid="audit-details">
+                            Details
+                          </Button>
                         </span>
                       </li>
                     );

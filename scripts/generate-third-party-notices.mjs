@@ -10,7 +10,14 @@
  *   - the npm packages each shipped artifact contains: the varlatchd image
  *     (read from an actual `pnpm deploy --prod`, exactly as its Dockerfile
  *     runs it), the operator CLI bundle, the dashboard bundle, and the
- *     convex-deploy image (`npm ci` from convex/package-lock.json).
+ *     convex-deploy image (`npm ci` from convex/package-lock.json);
+ *   - third-party code ported or vendored into Varlatch's own files
+ *     (scripts/third-party-code.json), with the license text kept next to
+ *     it (scripts/check-licenses.mjs checks those files' headers);
+ *   - the Go modules linked into `varlatch` and `varlatchd` for the
+ *     platforms a release builds them for, and the Go standard library and
+ *     runtime (scripts/go-module-notices.mjs; each module's license is
+ *     recorded by hand in scripts/go-module-licenses.json).
  *
  * License texts are copied from each pnpm-installed package's own license
  * file, because bundling (the CLI and dashboard) strips those files.
@@ -18,8 +25,12 @@
  * Usage:
  *   generate-third-party-notices.mjs            write THIRD-PARTY-NOTICES.md
  *   generate-third-party-notices.mjs --check    fail if it is out of date
+ *   generate-third-party-notices.mjs --go-hashes
+ *                                               print each linked Go module's
+ *                                               license-text hash, to record
+ *                                               after reading its texts
  *
- * Requires `pnpm install`. Platform-specific packages (`os`/`cpu` in their
+ * Requires `pnpm install` and the Go toolchain (`go` on PATH). Platform-specific packages (`os`/`cpu` in their
  * package.json) are native build tooling that no bundle contains; they are
  * skipped so the output is identical on every development platform.
  */
@@ -28,10 +39,17 @@ import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { GO_RELEASE_PLATFORMS, goModuleNotices } from "./go-module-notices.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUTPUT = join(repoRoot, "THIRD-PARTY-NOTICES.md");
 const check = process.argv.includes("--check");
+
+if (process.argv.includes("--go-hashes")) {
+  const { modules } = goModuleNotices(resolve(dirname(fileURLToPath(import.meta.url)), ".."), { hashesOnly: true });
+  for (const m of modules) console.log(`${m.path}\t${m.version}\t${m.sha256}\t${[...m.linkedInto].sort().join(",")}`);
+  process.exit(0);
+}
 
 function fail(message) {
   console.error(message);
@@ -62,7 +80,6 @@ const BASE_IMAGE_LICENSES = {
 };
 const COMPOSE_FILES = ["docker-compose.yml", "docker-compose.caddy.yml", "docker-compose.tailscale.yml"];
 const DOCKERFILES = {
-  "services/varlatchd/Dockerfile": "varlatchd",
   "apps/web/Dockerfile": "varlatch-web",
   "infra/compose/convex-deploy.Dockerfile": "convex-deploy",
 };
@@ -108,7 +125,6 @@ function baseImages() {
 
 // The bundles: each artifact's production dependency closure.
 const ARTIFACTS = [
-  { label: "CLI", filter: "@varlatch/cli..." },
   { label: "dashboard", filter: "@varlatch/web..." },
 ];
 
@@ -135,29 +151,6 @@ function declaredLicense(manifest) {
   return "UNKNOWN";
 }
 
-// The varlatchd image: what `pnpm deploy --prod` really installs, optional
-// dependencies and resolved peers included. Kept until the texts are read.
-const deployDir = mkdtempSync(join(tmpdir(), "varlatch-notices-"));
-process.on("exit", () => rmSync(deployDir, { recursive: true, force: true }));
-execFileSync("pnpm", ["--filter", "@varlatch/varlatchd", "--prod", "deploy", join(deployDir, "out")], {
-  cwd: repoRoot,
-  stdio: "ignore",
-});
-const virtualStore = join(deployDir, "out/node_modules/.pnpm");
-for (const entry of readdirSync(virtualStore)) {
-  const modules = join(virtualStore, entry, "node_modules");
-  if (!existsSync(modules)) continue;
-  for (const name of readdirSync(modules)) {
-    const names = name.startsWith("@") ? readdirSync(join(modules, name)).map(sub => `${name}/${sub}`) : [name];
-    for (const packageName of names) {
-      const path = join(modules, packageName);
-      if (lstatSync(path).isSymbolicLink() || packageName.startsWith("@varlatch/")) continue;
-      const manifest = JSON.parse(readFileSync(join(path, "package.json"), "utf8"));
-      if (!platformSpecific(path)) record(manifest.name, manifest.version, declaredLicense(manifest), path, "varlatchd");
-    }
-  }
-}
-
 for (const { label, filter } of ARTIFACTS) {
   const json = execFileSync("pnpm", ["licenses", "list", "--prod", "--json", "--filter", filter], {
     cwd: repoRoot,
@@ -172,26 +165,6 @@ for (const { label, filter } of ARTIFACTS) {
       });
     }
   }
-}
-
-// convex-deploy installs with `npm ci --omit=dev`, so its contents come from
-// the lock. Its images target linux/amd64 and linux/arm64.
-const lock = JSON.parse(readFileSync(join(repoRoot, "convex/package-lock.json"), "utf8"));
-const convexManifest = JSON.parse(readFileSync(join(repoRoot, "convex/package.json"), "utf8"));
-for (const field of ["dependencies", "devDependencies"]) {
-  if (JSON.stringify(lock.packages[""][field] ?? {}) !== JSON.stringify(convexManifest[field] ?? {})) {
-    fail(`convex/package-lock.json ${field} differ from convex/package.json: run \`npm install --package-lock-only\` in convex/`);
-  }
-}
-for (const [path, entry] of Object.entries(lock.packages)) {
-  if (!path || entry.dev) continue;
-  if (entry.os && !entry.os.includes("linux")) continue;
-  if (entry.cpu && !entry.cpu.some(cpu => cpu === "x64" || cpu === "arm64")) continue;
-  if (entry.libc && !entry.libc.includes("glibc")) continue; // node:26-slim is Debian
-  const name = entry.name ?? path.slice(path.lastIndexOf("node_modules/") + "node_modules/".length);
-  if (!entry.license) fail(`convex/package-lock.json has no license for ${name}@${entry.version}`);
-  const known = packages.get(key(name, entry.version));
-  record(name, entry.version, entry.license, known?.path, "convex-deploy");
 }
 
 // ---- license texts -------------------------------------------------------
@@ -217,6 +190,30 @@ for (const pkg of sorted) {
   if (text) texts.set(text, [...(texts.get(text) ?? []), id]);
   else if (pkg.path) withoutFile.push(pkg);
   else npmOnly.push(pkg);
+}
+
+// ---- ported code -----------------------------------------------------------
+
+const ported = JSON.parse(readFileSync(join(repoRoot, "scripts/third-party-code.json"), "utf8")).entries.map(entry => {
+  for (const field of ["name", "version", "commit", "source", "license", "licenseFile", "files", "what"]) {
+    if (!entry[field]) fail(`scripts/third-party-code.json: ${entry.name ?? "an entry"} has no ${field}`);
+  }
+  const licensePath = join(repoRoot, entry.licenseFile);
+  if (!existsSync(licensePath)) fail(`scripts/third-party-code.json: ${entry.licenseFile} does not exist`);
+  for (const file of entry.files) {
+    if (!existsSync(join(repoRoot, file))) fail(`scripts/third-party-code.json: ${file} does not exist`);
+  }
+  const text = readFileSync(licensePath, "utf8").replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "").trim();
+  return { ...entry, text };
+});
+
+// ---- Go modules ------------------------------------------------------------
+
+let goNotices;
+try {
+  goNotices = goModuleNotices(repoRoot);
+} catch (err) {
+  fail(err.message);
 }
 
 // ---- output --------------------------------------------------------------
@@ -276,6 +273,33 @@ out("| Package | Version | License | Shipped in |");
 out("| --- | --- | --- | --- |");
 for (const pkg of sorted) out(`| ${cell(pkg.name)} | ${pkg.version} | ${cell(pkg.license)} | ${shipped(pkg)} |`);
 out("");
+out("## Go modules");
+out("");
+out("The Go binaries (ADR-0059) are statically linked: each contains the Go");
+out("standard library and runtime, and the modules below. \"Linked into\"");
+out("names the binary, for the platforms a release builds it for (`varlatch`:");
+out(`${GO_RELEASE_PLATFORMS.varlatch.join(", ")}; \`varlatchd\`: ${GO_RELEASE_PLATFORMS.varlatchd.join(", ")}).`);
+out("");
+out("| Module | Version | License | Linked into |");
+out("| --- | --- | --- | --- |");
+out("| Go standard library and runtime | the release's Go toolchain | BSD-3-Clause | varlatch, varlatchd |");
+for (const m of goNotices.modules) {
+  out(`| ${cell(m.path)} | ${m.version} | ${cell(m.license)} | ${[...m.linkedInto].sort().join(", ")} |`);
+}
+out("");
+out("## Code ported into Varlatch");
+out("");
+out("Third-party code adapted into Varlatch's own source files. Each file");
+out("keeps the code's copyright and license notice, and its SPDX header names");
+out("both licenses.");
+out("");
+out("| Project | Version | License | What | Files |");
+out("| --- | --- | --- | --- | --- |");
+for (const entry of ported) {
+  const project = `[${cell(entry.name)}](${entry.source})`;
+  out(`| ${project} | ${entry.version} (\`${entry.commit.slice(0, 12)}\`) | ${entry.license} | ${cell(entry.what)} | ${entry.files.map(f => `\`${f}\``).join(", ")} |`);
+}
+out("");
 out("## License texts");
 out("");
 out("Copied from each package's own license file. Identical texts are listed");
@@ -288,6 +312,30 @@ out("");
 const groups = [...texts.entries()].sort((a, b) => a[1][0].localeCompare(b[1][0]));
 for (const [text, ids] of groups) {
   out(`### ${ids.join(", ")}`);
+  out("");
+  out("````text");
+  out(text);
+  out("````");
+  out("");
+}
+for (const entry of ported) {
+  out(`### ${entry.name} ${entry.version} (ported code)`);
+  out("");
+  out("````text");
+  out(entry.text);
+  out("````");
+  out("");
+}
+out("### Go standard library and runtime");
+out("");
+out("````text");
+out(goNotices.stdlib);
+out("````");
+out("");
+const goGroups = new Map(); // text -> [ids]
+for (const m of goNotices.modules) goGroups.set(m.text, [...(goGroups.get(m.text) ?? []), `${m.path}@${m.version}`]);
+for (const [text, ids] of [...goGroups.entries()].sort((a, b) => (a[1][0] < b[1][0] ? -1 : 1))) {
+  out(`### ${ids.join(", ")} (Go)`);
   out("");
   out("````text");
   out(text);
@@ -309,8 +357,8 @@ if (check) {
   if (current !== generated) {
     fail("THIRD-PARTY-NOTICES.md is out of date: run `pnpm notices:generate` and commit the result");
   }
-  console.log(`THIRD-PARTY-NOTICES.md is current (${sorted.length} npm packages)`);
+  console.log(`THIRD-PARTY-NOTICES.md is current (${sorted.length} npm packages, ${goNotices.modules.length} Go modules)`);
 } else {
   writeFileSync(OUTPUT, generated);
-  console.log(`Wrote THIRD-PARTY-NOTICES.md (${sorted.length} npm packages, ${groups.length} license texts)`);
+  console.log(`Wrote THIRD-PARTY-NOTICES.md (${sorted.length} npm packages, ${goNotices.modules.length} Go modules, ${groups.length + goGroups.size + 1} license texts)`);
 }

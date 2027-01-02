@@ -1,19 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { ArrowRight, Bot, BookOpen, ChevronDown, CircleMinus, KeyRound, ScrollText, ShieldCheck, User, Users, type LucideIcon } from "lucide-react";
 import { cn } from "../../components/ui";
 
-const SEEN_KEY = "varlatch:access-explainer-seen";
-
 /**
  * The access model at a glance: who → bundles → grants → every request →
- * audit, with requirements and capabilities hanging off the request check
- * as narrowing-only mechanisms. Open on the first visit, collapsed after.
+ * audit, with network rules and capabilities hanging off the request check
+ * as narrowing-only mechanisms. For whoever opens it, under Advanced.
  */
 export function HowAccessWorks() {
-  // Open on the very first visit only; after that it starts collapsed.
-  const [open, setOpen] = useState(() => localStorage.getItem(SEEN_KEY) !== "1");
-  useEffect(() => localStorage.setItem(SEEN_KEY, "1"), []);
+  const [open, setOpen] = useState(false);
   const toggle = () => setOpen((v) => !v);
   return (
     <section data-testid="how-access-works" className="mb-6 overflow-hidden rounded-xl border border-bd bg-raised">
@@ -36,15 +32,15 @@ export function HowAccessWorks() {
       {open && (
         <div className="border-t border-bd px-5 pb-5 pt-5">
           <div className="grid grid-cols-2 items-stretch gap-2 sm:grid-cols-3 lg:grid-cols-[1fr_auto_1fr_auto_1fr_auto_1fr_auto_1fr]">
-            <Node tone="info" title="Who" icons={[User, Bot]} text="People and machines. Machines start with zero access; people get their role's built-in grants." />
+            <Node tone="info" title="Who" icons={[User, Bot]} text="People and machines. A machine can do nothing at first; a person can do what their role allows." />
             <Arrow />
-            <Node tone="warn" title="Bundles" icons={[Users]} text="Roles, groups and teams. Fewer grants, no extra power." />
+            <Node tone="warn" title="Bundles" icons={[Users]} text="Roles, groups and teams, so you choose something once." />
             <Arrow />
-            <Node tone="accent" title="Grants" icons={[KeyRound]} text="Who, what and where. Explicit, or built into the Admin and Member roles." highlight />
+            <Node tone="accent" title="What they were given" icons={[KeyRound]} text="Who may do what, and where. Nobody has access until you give it." highlight />
             <Arrow />
-            <Node tone="danger" title="Every request" icons={[ShieldCheck]} text="Checked fresh. Revoking takes effect on the next request." />
+            <Node tone="danger" title="Every request" icons={[ShieldCheck]} text="Checked every time, so taking access away works at once." />
             <Arrow />
-            <Node tone="info" title="Audit" icons={[ScrollText]} text="Every allow and every deny is recorded." />
+            <Node tone="info" title="Audit" icons={[ScrollText]} text="What was allowed and what was refused is recorded." />
           </div>
           <div className="mt-2 grid grid-cols-1 lg:grid-cols-[1fr_auto_1fr_auto_1fr_auto_1fr_auto_1fr]">
             <div className="hidden lg:col-span-6 lg:block" />
@@ -53,8 +49,8 @@ export function HowAccessWorks() {
               <div className="flex items-center gap-2.5 rounded-lg border border-dashed border-bd-strong px-3 py-2 text-[12.5px]">
                 <CircleMinus size={15} className="shrink-0 text-muted" />
                 <span>
-                  <span className="font-medium text-fg">Requirements and capabilities</span>
-                  <span className="block text-muted">can only narrow access, never grant it</span>
+                  <span className="font-medium text-fg">Network rules and agent capabilities</span>
+                  <span className="block text-muted">can only narrow access, never give it</span>
                 </span>
               </div>
             </div>
@@ -63,7 +59,7 @@ export function HowAccessWorks() {
             <span className="mr-1">Example:</span>
             <Chip tone="info">github-actions-api</Chip>
             can
-            <Chip tone="accent">Read config + use secrets</Chip>
+            <Chip tone="accent">read values</Chip>
             on
             <Chip tone="warn">api</Chip>
             in

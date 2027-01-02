@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { Project } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
+import { useOrganizationPermission } from "../access/shared";
 import { useCapability } from "./hooks";
 
 /**
@@ -23,9 +24,10 @@ export function useAuditFilters(): boolean {
 export function useProjectLastChange(org: string, project: Project, enabled: boolean) {
   const { api } = useSession();
   const supported = useAuditFilters();
+  const auditRead = useOrganizationPermission(org, "audit.read");
   return useQuery({
     queryKey: ["project-last-change", org, project.id],
-    enabled: supported && enabled,
+    enabled: supported && enabled && auditRead !== "denied",
     retry: false,
     staleTime: 60_000,
     queryFn: async (): Promise<ProjectLastChange | null> => {
@@ -43,10 +45,11 @@ export function useProjectLastChange(org: string, project: Project, enabled: boo
 /** Display names for actors; null when the caller may not list identities. */
 export function useIdentityNames(org: string, enabled: boolean): Map<string, string> | null {
   const { api } = useSession();
+  const identityRead = useOrganizationPermission(org, "identity.read");
   const identities = useQuery({
     queryKey: ["identities", org],
     queryFn: () => api.listIdentities(org),
-    enabled,
+    enabled: enabled && identityRead !== "denied",
     retry: false,
   });
   const data = identities.data;

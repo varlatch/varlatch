@@ -1,6 +1,6 @@
 {
   "name": "@varlatch/accessor-python",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "private": true,
   "description": "The Typed Accessor for Python: reads os.environ and converts it with Contract Semantics; embedded in every Python module varlatch types generates",
   "license": "Apache-2.0",
@@ -15,7 +15,12 @@
     "dist"
   ],
   "scripts": {
-    "build": "node scripts/embed.mjs",
+    "build": "node scripts/embed.mjs && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node scripts/test.mjs"
+  },
+  "devDependencies": {
+    "@varlatch/accessor": "workspace:*",
+    "@varlatch/contract": "workspace:*"
   }
 }

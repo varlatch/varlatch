@@ -3,11 +3,17 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { createPortal } from "react-dom";
 import { CircleAlert, CircleCheck, RotateCcw, X } from "lucide-react";
 import { Button, IconButton, cn } from "./ui";
+import { InScope, useViewScope, useViewVisible, type ViewScope } from "../lib/orgView";
 
 /**
  * Toasts: transient feedback for completed actions and failures, replacing
  * window.alert. Errors stay until dismissed; successes fade after a few
  * seconds; `undo` toasts run their action only if the user asks in time.
+ *
+ * A toast belongs to the Organization view of the component that showed it
+ * (lib/orgView.ts): it goes away when that view ends, and its action (an
+ * undo that would restore drafts, say) is not offered while the view is
+ * hidden.
  */
 
 type ToastTone = "success" | "error" | "info";
@@ -21,6 +27,7 @@ type ToastItem = {
   /** Milliseconds before auto-dismiss; null keeps it until dismissed. */
   duration: number | null;
   undo?: boolean | undefined;
+  scope?: ViewScope | undefined;
 };
 
 type ToastApi = {
@@ -31,28 +38,24 @@ type ToastApi = {
   undo: (title: React.ReactNode, onUndo: () => void, ms?: number) => void;
 };
 
-const ToastContext = createContext<ToastApi | null>(null);
+const ToastContext = createContext<((t: Omit<ToastItem, "id">) => void) | null>(null);
 let nextId = 1;
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const dismiss = useCallback((id: number) => setItems((all) => all.filter((t) => t.id !== id)), []);
-  const push = useCallback((t: Omit<ToastItem, "id">) => {
-    const id = nextId++;
-    setItems((all) => [...all.slice(-3), { ...t, id }]);
-  }, []);
-  const api = React.useMemo<ToastApi>(
-    () => ({
-      success: (title, opts) => push({ tone: "success", title, duration: 4000, ...opts }),
-      info: (title, opts) => push({ tone: "info", title, duration: 4000, ...opts }),
-      error: (title, opts) => push({ tone: "error", title, duration: null, ...opts }),
-      undo: (title, onUndo, ms = 6000) =>
-        push({ tone: "info", title, duration: ms, undo: true, action: { label: "Undo", onClick: onUndo } }),
-    }),
-    [push],
+  const push = useCallback(
+    (t: Omit<ToastItem, "id">) => {
+      // Shown by a view that has ended: nothing to show.
+      if (t.scope && !t.scope.alive) return;
+      const id = nextId++;
+      setItems((all) => [...all.slice(-3), { ...t, id }]);
+      t.scope?.onEnd(() => dismiss(id));
+    },
+    [dismiss],
   );
   return (
-    <ToastContext.Provider value={api}>
+    <ToastContext.Provider value={push}>
       {children}
       {createPortal(
         <div
@@ -60,7 +63,9 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           className="pointer-events-none fixed bottom-5 right-5 z-[80] flex w-[380px] max-w-[calc(100vw-2.5rem)] flex-col gap-2"
         >
           {items.map((t) => (
-            <Toast key={t.id} toast={t} onDismiss={() => dismiss(t.id)} />
+            <InScope key={t.id} scope={t.scope}>
+              <Toast toast={t} onDismiss={() => dismiss(t.id)} />
+            </InScope>
           ))}
         </div>,
         document.body,
@@ -69,14 +74,38 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
+function toastsFor(push: (t: Omit<ToastItem, "id">) => void, scope: ViewScope | undefined): ToastApi {
+  return {
+    success: (title, opts) => push({ tone: "success", title, duration: 4000, ...opts, scope }),
+    info: (title, opts) => push({ tone: "info", title, duration: 4000, ...opts, scope }),
+    error: (title, opts) => push({ tone: "error", title, duration: null, ...opts, scope }),
+    undo: (title, onUndo, ms = 6000) =>
+      push({ tone: "info", title, duration: ms, undo: true, action: { label: "Undo", onClick: onUndo }, scope }),
+  };
+}
+
+/** Toasts of the view this component is in: they go when it ends. */
 export function useToast(): ToastApi {
-  const ctx = useContext(ToastContext);
-  if (!ctx) throw new Error("useToast outside ToastProvider");
-  return ctx;
+  const push = useContext(ToastContext);
+  if (!push) throw new Error("useToast outside ToastProvider");
+  const scope = useViewScope();
+  return React.useMemo(() => toastsFor(push, scope), [push, scope]);
+}
+
+/**
+ * Toasts that outlive the Organization view they are shown from: the
+ * acknowledgment of leaving it or of a change to one's own role there,
+ * which ends that view. Nothing in them acts on the view.
+ */
+export function useSessionToast(): ToastApi {
+  const push = useContext(ToastContext);
+  if (!push) throw new Error("useSessionToast outside ToastProvider");
+  return React.useMemo(() => toastsFor(push, undefined), [push]);
 }
 
 function Toast({ toast, onDismiss }: { toast: ToastItem; onDismiss: () => void }) {
   const [paused, setPaused] = useState(false);
+  const visible = useViewVisible();
   const remaining = useRef(toast.duration);
   const startedAt = useRef(Date.now());
 
@@ -117,11 +146,12 @@ function Toast({ toast, onDismiss }: { toast: ToastItem; onDismiss: () => void }
         <p className="font-medium text-fg">{toast.title}</p>
         {toast.description && <p className="mt-0.5 text-muted">{toast.description}</p>}
       </div>
-      {toast.action && (
+      {toast.action && visible && (
         <Button
           size="sm"
           variant="secondary"
           onClick={() => {
+            if (toast.scope && !toast.scope.visible) return;
             toast.action!.onClick();
             onDismiss();
           }}

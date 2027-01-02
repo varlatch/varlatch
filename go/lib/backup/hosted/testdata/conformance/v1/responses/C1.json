@@ -1,0 +1,28 @@
+{
+  "vector": "C1",
+  "title": "Unknown members are ignored",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "an unknown top-level member",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"],\"newMember\":{\"a\":[1,2]}}",
+      "outcome": "accepted"
+    },
+    {
+      "name": "an unknown member whose value is null",
+      "route": "meta",
+      "status": 200,
+      "body": "{\"protocol\":1,\"minArchiveBytes\":16384,\"urlExpirySeconds\":60,\"retryWindowSeconds\":604800,\"uploadHeaders\":[\"content-length\",\"content-md5\"],\"newMember\":null}",
+      "outcome": "accepted"
+    },
+    {
+      "name": "an unknown member in a redemption",
+      "route": "redemption",
+      "status": 200,
+      "body": "{\"deliveryCredential\":\"{{deliveryCredential}}\",\"installationRef\":\"hbi_abcdefghijklmnopqrstuvwxyz\",\"attempt\":2,\"generation\":3,\"repaired\":false,\"portalUrl\":\"{{origin}}/portal/hbi_abcdefghijklmnopqrstuvwxyz\",\"hint\":\"x\"}",
+      "outcome": "accepted"
+    }
+  ]
+}

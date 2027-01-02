@@ -1,0 +1,88 @@
+name: macOS signing dry run
+
+# The release's macOS signing path without a release: builds the assets
+# (with a placeholder dashboard), signs and notarizes the macOS binaries
+# through the same workflow release.yml calls, and puts them back into the
+# assets. Publishes nothing; the signed binaries stay as the artifact
+# macos-signed. By hand only, and it needs the apple-signing environment
+# opened for the branch it runs on first (go/release/README.md).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-signing-dry-run
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      sums: ${{ steps.build.outputs.sums }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.27.5
+          cache: false
+      - name: Build the assets
+        id: build
+        run: |
+          version="0.0.0-dryrun.${GITHUB_RUN_NUMBER}"
+          go/release/build-assets.sh --version "$version" --out "$RUNNER_TEMP/go-assets" --dry-run
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sums=$(sha256sum "$RUNNER_TEMP/go-assets/SHA256SUMS" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: go-assets-unsigned
+          path: ${{ runner.temp }}/go-assets/
+          if-no-files-found: error
+          retention-days: 7
+
+  sign:
+    needs: build
+    uses: ./.github/workflows/sign-macos.yml
+    permissions:
+      contents: read
+    with:
+      version: ${{ needs.build.outputs.version }}
+      sums: ${{ needs.build.outputs.sums }}
+    secrets: inherit
+
+  assemble:
+    needs: [build, sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: go-assets-unsigned
+          path: go-assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-signed
+          path: macos-signed
+      - name: Put the signed macOS binaries in, as a release does
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          SUMS: ${{ needs.build.outputs.sums }}
+          ARM64: ${{ needs.sign.outputs.arm64 }}
+          AMD64: ${{ needs.sign.outputs.amd64 }}
+        run: |
+          go/release/add-signed-macos.sh --version "$VERSION" --assets go-assets --sums "$SUMS" \
+            --signed macos-signed --arm64 "$ARM64" --amd64 "$AMD64"
+          chmod +x go-assets/varlatch-* go-assets/varlatchd-*
+          go/release/check-assets.sh go-assets "$VERSION"

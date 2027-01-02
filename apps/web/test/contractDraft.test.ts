@@ -8,6 +8,7 @@ import {
   requiredFromKey,
   requiredLabel,
   rowProblem,
+  settingSentence,
   rowState,
   rowsFrom,
   type ContractItem,
@@ -80,11 +81,25 @@ describe("requiredness", () => {
   });
 });
 
+describe("settingSentence", () => {
+  const item = (more: Partial<ContractItem>): ContractItem => ({ name: "A", type: "string", sensitive: false, required: { kind: "always" }, ...more });
+  it("says what a setting is", () => {
+    expect(settingSentence(item({ type: "url" }))).toBe("URL, always required");
+    expect(settingSentence(item({ type: "url", sensitive: true }))).toBe("Secret URL, always required");
+    expect(settingSentence(item({ sensitive: true, required: { kind: "selector", selector: { kind: "tier", tier: "production" } } }))).toBe("Secret text, required in production");
+    expect(settingSentence(item({ type: "integer", required: { kind: "never" }, defaultValue: "4" }))).toBe("Whole number, optional, 4 by default");
+    // Allowed values keep their capitals: they are matched exactly.
+    expect(settingSentence(item({ type: "enum", enumValues: ["Debug", "info", "WARN"], required: { kind: "never" } }))).toBe("Debug, info or WARN; optional");
+    expect(settingSentence(item({ type: "enum", enumValues: ["a", "b", "c", "d", "e"] }))).toBe("One of 5 values; always required");
+    expect(settingSentence(item({ type: "duration" }))).toBe("duration, always required");
+  });
+});
+
 describe("rowProblem", () => {
   const names = new Map([["PORT", 1], ["DUP", 2]]);
   it("validates names", () => {
     expect(rowProblem({ ...items[2]!, name: "port" }, names)).toMatch(/capitals/);
-    expect(rowProblem({ ...items[2]!, name: "DUP" }, names)).toMatch(/Another item/);
+    expect(rowProblem({ ...items[2]!, name: "DUP" }, names)).toMatch(/Another setting/);
   });
   it("validates enum values and typed defaults", () => {
     expect(rowProblem({ ...items[1]!, enumValues: [] }, names)).toMatch(/allowed values/);

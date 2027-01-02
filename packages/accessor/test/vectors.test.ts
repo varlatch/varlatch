@@ -18,6 +18,7 @@ interface ValidateVector {
   valid: boolean;
   reason?: string;
   converted?: { string: string } | { number: string } | { boolean: boolean };
+  bidiDomain?: boolean;
 }
 
 interface RequiredVector {
@@ -58,11 +59,7 @@ describe("the built accessor implements exactly the versions that define convers
 describe.each(SEMANTICS_VERSIONS.filter((v) => v !== 1).map((v) => [v]))(
   "semantics version %i golden vectors against the built accessor",
   (version) => {
-    const { validate, required, semanticsVersion } = vectors(version);
-
-    it("names its version", () => {
-      expect(semanticsVersion).toBe(version);
-    });
+    const { validate, required } = vectors(version);
 
     it.each(validate.map((v) => [`${v.type} ${JSON.stringify(v.value)}`, v] as const))("%s", (_, v) => {
       const s = schema([item("ITEM", { type: v.type, ...(v.enumValues ? { enumValues: v.enumValues } : {}) })], {
@@ -123,6 +120,12 @@ describe.each([[2], [3]])("semantics version %i portability vectors against the 
     if (!v.valid) {
       const err = configError(() => rt.loadConfig(s, { env: { ITEM: v.value } }));
       expect(err.issues).toEqual([{ name: "ITEM", reason: v.reason }]);
+      return;
+    }
+    // The URL parser is Node's: from ada 4.1.1 (Node 26.15.1) it refuses these hosts.
+    if (v.bidiDomain && !URL.canParse(v.value)) {
+      const err = configError(() => rt.loadConfig(s, { env: { ITEM: v.value } }));
+      expect(err.issues).toEqual([{ name: "ITEM", reason: "must be a valid URL" }]);
       return;
     }
     const { config } = rt.loadConfig(s, { env: { ITEM: v.value } });

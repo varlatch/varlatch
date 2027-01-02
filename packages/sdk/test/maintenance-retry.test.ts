@@ -20,6 +20,51 @@ describe("maintenance retry", () => {
     expect(meta).toMatchObject({ apiMajor: 1 });
   });
 
+  it("ends a maintenance wait when the request's signal aborts", async () => {
+    let calls = 0;
+    const waits: number[] = [];
+    const client = new VarlatchClient({
+      server: "https://example.test",
+      onMaintenance: (w) => waits.push(w.retryInMs),
+      fetch: async () => (
+        calls++,
+        new Response(JSON.stringify({ error: { code: "MAINTENANCE", message: "Installation maintenance; retry later", requestId: "req_test" } }), {
+          status: 503,
+          headers: { "Retry-After": "60", "content-type": "application/json" },
+        })
+      ),
+    });
+    const controller = new AbortController();
+    const started = Date.now();
+    const pending = client.myOrganizationPermissions("acme", { signal: controller.signal });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(waits).toHaveLength(1);
+    const reason = new Error("the view ended");
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(calls).toBe(1);
+
+    // Aborted already: no wait announced, and no further request.
+    const aborted = new AbortController();
+    aborted.abort(reason);
+    const before = waits.length;
+    const blocked = new VarlatchClient({
+      server: "https://example.test",
+      onMaintenance: (w) => waits.push(w.retryInMs),
+      fetch: async () => maintenance(),
+    });
+    await expect(blocked.myOrganizationPermissions("acme", { signal: aborted.signal })).rejects.toBe(reason);
+    expect(waits).toHaveLength(before);
+
+    // A null reason is the reason: rejected with null, not an AbortError.
+    const nulled = new AbortController();
+    const waiting = client.myOrganizationPermissions("acme", { signal: nulled.signal });
+    await new Promise((r) => setTimeout(r, 20));
+    nulled.abort(null);
+    await expect(waiting).rejects.toBeNull();
+  });
+
   it("surfaces MAINTENANCE once the retry budget is exhausted", async () => {
     let calls = 0;
     const client = new VarlatchClient({

@@ -9,6 +9,9 @@ import { ACTION_LABELS, authorizationSummary, describeEvent, listedItems, placeO
 import { ActorMark, DecisionBadge, EventIconGlyph, SentenceText, clock, type Actor, type AuditEvent } from "./parts";
 import { ExposureButton } from "../access/ExposureDialog";
 
+/** How many earlier times are listed. */
+const REPEATS_SHOWN = 20;
+
 /**
  * One event, readable: who, through which credential and client, what,
  * where, the decision in words, when, and the request ID; the raw event JSON
@@ -21,6 +24,7 @@ export function AuditDetail({
   described,
   actor,
   related = [],
+  repeats = [],
   names,
   onClose,
   onFilterActor,
@@ -32,6 +36,8 @@ export function AuditDetail({
   actor: Actor;
   /** Further events folded into this line (one automatic push). */
   related?: AuditEvent[] | undefined;
+  /** Earlier events that say the same, newest first. */
+  repeats?: AuditEvent[] | undefined;
   names: NameResolver;
   onClose: () => void;
   onFilterActor?: ((identityId: string) => void) | undefined;
@@ -64,7 +70,7 @@ export function AuditDetail({
 
   const rows: [string, React.ReactNode][] = [
     [
-      "Actor",
+      "Who",
       <span className="flex min-w-0 items-center gap-2">
         <ActorMark actor={actor} size="xs" />
         <span className={cn("truncate", !actor.known && "font-mono text-xs text-muted")}>{actorLabel}</span>
@@ -99,7 +105,7 @@ export function AuditDetail({
   }
   if (place || item || items.length > 0) {
     rows.push([
-      "Resource",
+      "Where",
       <span className="font-mono text-[12.5px]">
         {place ?? "organization"}
         {item && <span className="text-muted"> · {item}</span>}
@@ -152,6 +158,16 @@ export function AuditDetail({
     ]);
   }
 
+  if (repeats.length > 0) {
+    rows.push([
+      "Also at",
+      <span className="text-[12.5px] tabular-nums text-muted" data-testid="audit-also-at">
+        {repeats.slice(0, REPEATS_SHOWN).map((e) => clock(e.occurredAt, true)).join(", ")}
+        {repeats.length > REPEATS_SHOWN && ` and ${repeats.length - REPEATS_SHOWN} more`}
+      </span>,
+    ]);
+  }
+
   const body = (
     <div className="space-y-5">
       {bare && (
@@ -169,11 +185,11 @@ export function AuditDetail({
       </dl>
       <details className="group rounded-lg border border-bd bg-inset/50">
         <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2.5 text-[13px] text-muted hover:text-fg [&::-webkit-details-marker]:hidden">
-          Raw event JSON
+          Everything recorded (JSON)
           <ChevronRight size={14} className="transition-transform group-open:rotate-90" />
         </summary>
         <pre className="max-h-80 overflow-auto border-t border-bd p-3 font-mono text-[11px] leading-relaxed text-fg">
-          {JSON.stringify(related.length > 0 ? [event, ...related] : event, null, 2)}
+          {JSON.stringify(related.length + repeats.length > 0 ? [event, ...related, ...repeats] : event, null, 2)}
         </pre>
       </details>
       <div className="flex flex-wrap gap-2">
@@ -183,7 +199,7 @@ export function AuditDetail({
             data-testid="audit-grant-access"
             className="inline-flex h-8 items-center gap-2 rounded-md border border-transparent bg-accent px-3 text-sm font-semibold text-accent-fg hover:bg-accent-strong"
           >
-            <KeyRound size={14} /> Grant access…
+            <KeyRound size={14} /> Give access…
           </Link>
         )}
         {onFilterActor && event.actorIdentityId && (
@@ -192,7 +208,7 @@ export function AuditDetail({
             onClick={() => onFilterActor(event.actorIdentityId!)}
             className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-md border border-bd bg-raised px-3 text-sm text-fg hover:border-bd-strong hover:bg-hover"
           >
-            <Filter size={13} className="text-muted" /> Only this actor
+            <Filter size={13} className="text-muted" /> Only {actor.known ? actor.name : "this one"}
           </button>
         )}
         {reportFor && <ExposureButton org={org} person={reportFor} />}

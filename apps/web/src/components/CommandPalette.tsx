@@ -11,26 +11,23 @@ import {
   Keyboard,
   Lock,
   Moon,
-  Plug,
   Plus,
-  ScrollText,
   Search,
-  Settings,
-  ShieldCheck,
   Sun,
-  UserRound,
-  Users,
 } from "lucide-react";
 import type { Tier } from "@varlatch/protocol";
 import { useOrgRealtime } from "../lib/realtime";
 import { useSession } from "../lib/session";
 import { applyTheme } from "../lib/theme";
 import { modKey } from "../lib/hotkeys";
-import { keys, useCapability, useEnvironments } from "../features/projects/hooks";
+import { inMenu, useAccessView, useOrganizationPermission } from "../features/access/shared";
+import { remoteRenewalAvailable } from "../features/renewal/renewal";
+import { keys, useCapability } from "../features/projects/hooks";
+import { environmentCreationAccess, useProjectPermissions } from "../features/projects/permissions";
+import { ACCOUNT_PAGE, ORG_PAGES, SERVER_PAGE, shownTabs, tabbedPages } from "../shell/pages";
 import { isTailnetOnly } from "../lib/tailnet";
 import { useTailnetConnection } from "../lib/tailnetConnection";
-import { NewProjectDialog } from "../features/projects/NewProjectDialog";
-import { NewEnvironmentDialog } from "../features/projects/NewEnvironmentDialog";
+import { openPaletteDialog, usePaletteHost } from "./PaletteDialogs";
 import { Highlight, matchesFilter } from "./FilterInput";
 import { Kbd, Spinner, TierDot, cn } from "./ui";
 
@@ -104,15 +101,6 @@ function recentFor(pathname: string): Recent | null {
   return { path: `/o/${org}/p/${project}`, label: project };
 }
 
-const PAGES = [
-  { key: "projects", label: "Projects", icon: FolderClosed, keys: ["G", "P"] },
-  { key: "access", label: "Access", icon: Users, keys: ["G", "A"] },
-  { key: "connections", label: "Connections", icon: Plug, keys: ["G", "C"] },
-  { key: "audit", label: "Audit log", icon: ScrollText, keys: ["G", "L"] },
-  { key: "security", label: "Security", icon: ShieldCheck, keys: ["G", "K"] },
-  { key: "settings", label: "Settings", icon: Settings, keys: ["G", "S"] },
-] as const;
-
 /** Lower is better: exact, prefix, word start, anywhere. */
 function score(e: Entry, needle: string): number {
   const label = e.label.toLowerCase();
@@ -123,20 +111,25 @@ function score(e: Entry, needle: string): number {
   return 3;
 }
 
-export function CommandPalette() {
+/** `currentOrg` is the menu's Organization, for the pages outside one (account, Server). */
+export function CommandPalette({ currentOrg }: { currentOrg?: string | undefined }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { api } = useSession();
   const route = /^\/o\/([^/]+)(?:\/p\/([^/]+)(?:\/e\/([^/]+))?)?/.exec(location.pathname);
-  const org = route?.[1];
+  const org = route?.[1] ?? currentOrg;
   const routeProject = route?.[2];
   const routeEnv = route?.[3] ? decodeURIComponent(route[3]) : undefined;
   useOrgRealtime(org, ["project", "environment"], [["projects", org], ["environments", org]]);
+  // Creating is offered only while the Organization's view can show the dialog (PaletteDialogs).
+  const canCreate = usePaletteHost(org);
+  const sees = useAccessView(org);
 
   const [open, setOpen] = useState(false);
+  // Asked wherever the palette opens: on the account and Server pages nothing else does, and `sees` only reads the answer.
+  const mayManageOrgProjects = useOrganizationPermission(org, "project.manage", open) !== "denied";
   const [text, setText] = useState("");
   const [cursor, setCursor] = useState(0);
-  const [dialog, setDialog] = useState<null | { kind: "project" } | { kind: "environment"; project: string }>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const restoreRef = useRef<HTMLElement | null>(null);
@@ -195,12 +188,20 @@ export function CommandPalette() {
       enabled: open && Boolean(org),
     })),
   });
-  const routeProjectId = projectList.find((p) => p.slug === routeProject)?.id;
+  const routeEnvsQuery = useQuery({
+    queryKey: keys.environments(org ?? "", routeProject ?? ""),
+    queryFn: () => api.listEnvironments(org as string, routeProject as string),
+    enabled: open && Boolean(org) && Boolean(routeProject),
+  });
+  const routeEnvs = routeEnvsQuery.data?.items ?? [];
+  const routeEnvObj = routeEnv ? routeEnvs.find((e) => e.name === routeEnv) : undefined;
+  const routePerms = useProjectPermissions(org ?? "", routeProject ?? "", open && Boolean(org) && Boolean(routeProject));
+  const { canCreateEnv: canCreateRouteEnv } = environmentCreationAccess(routePerms, routeEnvs);
+  const canRevealRouteEnv =
+    routePerms.unsupported || (Boolean(routeEnvObj) && routePerms.canEnvOrConditional(routeEnvObj!.id, "secret.reveal"));
   const { connection } = useTailnetConnection();
   // Held back unless this tab reads it through the tailnet endpoint.
-  const routeTailnetOnly =
-    connection.status !== "connected" &&
-    isTailnetOnly(envQueries.flatMap((q) => q.data?.items ?? []).find((e) => e.projectId === routeProjectId && e.name === routeEnv));
+  const routeTailnetOnly = connection.status !== "connected" && isTailnetOnly(routeEnvObj);
   // Feature-detect rather than probe: servers without search.items keep
   // the client-side search above.
   const canSearchItems = useCapability("search.items");
@@ -213,6 +214,20 @@ export function CommandPalette() {
     staleTime: 30_000,
   });
 
+  // Installation Admins only: the shell's admin-only read answered (useAdminRelease); this asks nothing itself.
+  const admin = Boolean(
+    useQuery({ queryKey: ["installation-backups"], queryFn: () => api.getInstallationBackups(), enabled: false }).data,
+  );
+  // The watcher's tab is there once it is turned on, or when its state cannot be read (WatcherTab).
+  const canWatch = useCapability("installation.watcher");
+  const watcher = useQuery({
+    queryKey: ["installation-watcher"],
+    queryFn: () => api.getInstallationWatcher(),
+    enabled: open && admin && canWatch,
+    retry: false,
+  });
+  const watcherShown = canWatch && (watcher.isError || watcher.data?.enabled === true);
+
   const theme = typeof document !== "undefined" && document.documentElement.dataset.theme === "light" ? "light" : "dark";
 
   const groups = ((): { group: Group; entries: Entry[] }[] => {
@@ -220,17 +235,34 @@ export function CommandPalette() {
     const base = org ? `/o/${org}` : "";
     const pages: Entry[] = [
       ...(org
-        ? PAGES.map((p) => ({
+        ? ORG_PAGES.filter((p) => inMenu(p.key, sees)).map((p) => ({
             id: `page:${p.key}`,
             group: "pages" as const,
             label: p.label,
             icon: <p.icon size={16} />,
-            keys: [...p.keys],
+            keys: ["G", p.hotkey.toUpperCase()],
             to: `${base}/${p.key}`,
           }))
         : []),
-      { id: "page:account", group: "pages", label: "My account", icon: <UserRound size={16} />, keys: ["G", "M"], to: "/account" },
+      { id: "page:account", group: "pages", label: ACCOUNT_PAGE.label, icon: <ACCOUNT_PAGE.icon size={16} />, keys: ["G", ACCOUNT_PAGE.hotkey.toUpperCase()], to: ACCOUNT_PAGE.to },
+      ...(admin
+        ? [{ id: "page:server", group: "pages" as const, label: SERVER_PAGE.label, icon: <SERVER_PAGE.icon size={16} />, search: "installation", to: SERVER_PAGE.to }]
+        : []),
     ];
+    const shown = { sees, renewal: remoteRenewalAvailable(), watcher: watcherShown };
+    // Offered only while searching, so that the palette opens on a short list.
+    const subpages: Entry[] = tabbedPages({ org, project: routeProject, env: routeEnv, access: inMenu("access", sees), admin }).flatMap((page) =>
+      shownTabs(page.tabs, shown).map((t) => ({
+        id: `page:${page.key}:${t.key}`,
+        group: "pages" as const,
+        label: t.label,
+        icon: <page.icon size={16} />,
+        hint: page.hint,
+        hintMono: page.mono ?? false,
+        ...(t.search ? { search: t.search } : {}),
+        to: `${page.base}${t.path}`,
+      })),
+    );
     const projectEntries: Entry[] = projectList.map((p) => ({
       id: p.slug,
       group: "projects",
@@ -277,25 +309,28 @@ export function CommandPalette() {
           })
         : [];
     const actions: Entry[] = [
-      ...(org ? [{ id: "action:new-project", group: "actions" as const, label: "New project…", icon: <Plus size={16} />, run: () => setDialog({ kind: "project" }) }] : []),
-      ...(org && routeProject
+      ...(org && canCreate && mayManageOrgProjects
+        ? [{ id: "action:new-project", group: "actions" as const, label: "New project…", icon: <Plus size={16} />, run: () => openPaletteDialog({ kind: "project" }) }]
+        : []),
+      ...(org && canCreate && routeProject && canCreateRouteEnv
         ? [
             {
               id: "action:new-environment",
               group: "actions" as const,
               label: `New environment in ${routeProject}…`,
               icon: <Plus size={16} />,
-              run: () => setDialog({ kind: "environment", project: routeProject }),
+              run: () => openPaletteDialog({ kind: "environment", project: routeProject }),
             },
           ]
         : []),
-      // Not offered where a Tailnet Requirement keeps values out of this tab.
-      ...(org && routeProject && routeEnv && !routeTailnetOnly
+      // Not offered where a Tailnet Requirement keeps values out of this tab,
+      // or where the caller cannot reveal secrets in this environment.
+      ...(org && routeProject && routeEnv && !routeTailnetOnly && canRevealRouteEnv
         ? [
             {
               id: "action:reveal",
               group: "actions" as const,
-              label: `Reveal secrets in ${routeProject} / ${routeEnv}`,
+              label: `Show secrets in ${routeProject} / ${routeEnv}`,
               icon: <Eye size={16} />,
               hint: "audited",
               to: `${base}/p/${routeProject}/e/${encodeURIComponent(routeEnv)}?reveal=1`,
@@ -344,7 +379,7 @@ export function CommandPalette() {
       { group: "environments" as const, entries: pick(envEntries, 6) },
       { group: "projects" as const, entries: pick(projectEntries, 6) },
       { group: "items" as const, entries: itemEntries },
-      { group: "pages" as const, entries: pick(pages, 6) },
+      { group: "pages" as const, entries: pick([...pages, ...subpages], 10) },
       { group: "actions" as const, entries: pick(actions, 6) },
     ].filter((g) => g.entries.length > 0);
   })();
@@ -524,17 +559,6 @@ export function CommandPalette() {
           </div>,
           document.body,
         )}
-      {org && dialog?.kind === "project" && <NewProjectDialog org={org} open onClose={() => setDialog(null)} />}
-      {org && dialog?.kind === "environment" && (
-        <PaletteEnvironmentDialog org={org} project={dialog.project} onClose={() => setDialog(null)} />
-      )}
     </>
   );
-}
-
-/** Mounts the shared dialog once the project's environments are known. */
-function PaletteEnvironmentDialog({ org, project, onClose }: { org: string; project: string; onClose: () => void }) {
-  const envs = useEnvironments(org, project);
-  if (!envs.data) return null;
-  return <NewEnvironmentDialog org={org} project={project} environments={envs.data.items} open onClose={onClose} />;
 }

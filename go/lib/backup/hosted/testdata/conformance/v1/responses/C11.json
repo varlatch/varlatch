@@ -1,0 +1,67 @@
+{
+  "vector": "C11",
+  "title": "The error envelope's display members",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "message missing",
+      "route": "redemption",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"requestId\":\"r\"}}",
+      "outcome": "error PAIRING_INVALID",
+      "expect": {
+        "message": ""
+      }
+    },
+    {
+      "name": "message null",
+      "route": "redemption",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"message\":null}}",
+      "outcome": "error PAIRING_INVALID",
+      "expect": {
+        "message": ""
+      }
+    },
+    {
+      "name": "message a number",
+      "route": "redemption",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"PAIRING_INVALID\",\"message\":5}}",
+      "outcome": "error PAIRING_INVALID",
+      "expect": {
+        "message": ""
+      }
+    },
+    {
+      "name": "details of a wrong type",
+      "route": "announce",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"VALIDATION_FAILED\",\"message\":\"m\",\"details\":[1]}}",
+      "outcome": "error VALIDATION_FAILED",
+      "expect": {
+        "field": ""
+      }
+    },
+    {
+      "name": "details.field shown",
+      "route": "announce",
+      "status": 400,
+      "body": "{\"error\":{\"code\":\"VALIDATION_FAILED\",\"message\":\"m\",\"details\":{\"field\":\"size\"}}}",
+      "outcome": "error VALIDATION_FAILED",
+      "expect": {
+        "field": "size"
+      }
+    },
+    {
+      "name": "details.cutoff shown",
+      "route": "announce",
+      "status": 403,
+      "body": "{\"error\":{\"code\":\"NOT_ENTITLED\",\"message\":\"m\",\"details\":{\"cutoff\":\"2026-12-31T00:00:00.000Z\"}}}",
+      "outcome": "error NOT_ENTITLED",
+      "expect": {
+        "cutoff": "2026-12-31T00:00:00.000Z"
+      }
+    }
+  ]
+}

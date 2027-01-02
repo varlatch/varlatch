@@ -11,16 +11,16 @@ The security authority of Varlatch: authentication, identities, credentials, org
 _Avoid_: vault, crypto service, control plane
 
 **Application Plane**:
-The non-authoritative part of Varlatch: the reactive dashboard backend and the Mirrors it serves. Anything that feeds an authorization decision, including Contracts, tiers, and the Organization/Project/Environment skeleton, is authoritative in the Secret Plane and only mirrored here. Nothing in the Application Plane can independently grant, change, or forge access to secrets; corrupting it may break the UI, never authorization. Everything it holds can be rebuilt; non-authoritative never means disposable (see Installation Archive).
+The non-authoritative part of Varlatch: the dashboard's code in a person's browser, and the Change Signals it receives. Anything that feeds an authorization decision, including Contracts, tiers, and the Organization/Project/Environment skeleton, is authoritative in the Secret Plane and only displayed here. Nothing in the Application Plane can independently grant, change, or forge access to secrets; corrupting it may break the UI, never authorization. It holds no authoritative state: the browser keeps conveniences only (the theme, the sidebar, the last organization, recent pages). (Up to 0.23.0 it was a separate backend, Convex, that held Mirrors.)
 _Avoid_: control plane (implies authority it must not have), backend, app server
 
 **varlatchd**:
-The daemon that implements the Secret Plane. The sole credential authority (alongside explicitly trusted external identity providers), the only component that can decrypt secret material, and the component that participates directly in a tailnet for tailnet-bound retrieval. Every principal authenticates to it end-to-end; it never accepts another component's word about who a caller is.
+The daemon that implements the Secret Plane, and all an Installation runs: one program with its own SQLite database, the dashboard's files embedded in it. The sole credential authority (alongside explicitly trusted external identity providers), the only component that can decrypt secret material, and the component that participates directly in a tailnet for tailnet-bound retrieval. Every principal authenticates to it end-to-end; it never accepts another component's word about who a caller is.
 _Avoid_: latchd, broker (a Broker is a different component)
 
-**Mirror**:
-A one-way, read-only copy of Secret Plane state published into the Application Plane for reactive display. Authority flows only Secret Plane → Application Plane; a stale or corrupted Mirror produces incorrect UI, never incorrect authorization.
-_Avoid_: sync, replica (both suggest bidirectionality)
+**Change Signal**:
+What the dashboard's live updates carry: that something changed in an Organization (or about an Identity), in which domains, when, and the last audit event's ID; never the data. It goes to that Organization's members only, one way, Secret Plane → Application Plane. The dashboard then reads what it may from `/v1`; a lost signal makes the UI late, never authorization wrong.
+_Avoid_: sync, mirror (a Mirror was 0.23.0's copy of Secret Plane state in Convex), event (reserved for Security Audit Events)
 
 **Installation**:
 One deployed instance of Varlatch. An Installation may contain many Organizations.
@@ -40,7 +40,7 @@ _Avoid_: superadmin, root user
 An Identity with application-level administrative authority inside one Organization. Confers nothing outside that Organization, and cannot reset another user's global authentication root.
 
 **Infrastructure Operator**:
-A threat-model authority, not an application role: whoever controls the deployment itself: host, containers, exec/terminal access, volumes, environment, Secret Plane database credentials, running image/process, or KEK. Application policy cannot constrain an Infrastructure Operator; Varlatch makes their interventions explicit and audited, never claims to prevent them.
+A threat-model authority, not an application role: whoever controls the deployment itself: host, root or exec/terminal access, the data directory, the environment, the running binary, image or process, or the KEK. Application policy cannot constrain an Infrastructure Operator; Varlatch makes their interventions explicit and audited, never claims to prevent them.
 _Avoid_: hidden super admin, root role
 
 **Identity**:
@@ -52,7 +52,7 @@ A linked mechanism by which an Identity proves who it is: a passkey, an external
 _Avoid_: login method, auth provider (the provider is the external system, not the link)
 
 **Credential**:
-A revocable bearer artifact by which an Identity exercises an Authentication Method for a bounded time: it has a kind (`browser`, `cli`, OIDC-exchanged, agent-metadata), an expiry, and an individual server-side record that can be listed and revoked. A Credential proves *who is calling right now*; it is never the Identity itself, never carries authority beyond the Identity's Grants, and expiry is a feature, not an inconvenience.
+A revocable bearer artifact by which an Identity exercises an Authentication Method for a bounded time: it has a kind (`browser`, `cli`, OIDC-exchanged, agent-metadata), an expiry, and an individual server-side record that can be listed and revoked. A Credential proves *who is calling right now*; it is never the Identity itself, never carries authority beyond the Identity's Grants, and expiry is a feature, not an inconvenience. An *exercise-only* Credential, from an OIDC binding that says so, carries less: it exercises its Broker's Capabilities (of one run, when tied to one) and nothing else.
 _Avoid_: token (overloaded: proxy tokens and Placeholders are not Credentials), API key (implies non-expiring)
 
 ### Configuration and secrets
@@ -79,6 +79,18 @@ The Environment-specific content of a Config Item. All Values, sensitive or not,
 **Secret**:
 A Config Item whose effective Contract metadata marks it sensitive. `secret.reveal`/`secret.use` policy language applies to Secrets; non-sensitive Config Items stay boring.
 _Avoid_: calling every configuration value a secret
+
+**One-time Code**:
+The short code (TOTP, RFC 6238) an item gives when its Value is a *Seed*: the secret an issuer shares once, as an `otpauth://` URI, from which codes are made. Such an item is always a Secret and is used like one, but use yields the code of the moment, never the Seed: exercising a Capability gives it, every path that delivers Values leaves the item out, and only a Reveal that asks for Seeds discloses one. The issuer and account in the URI are metadata. A code is a bearer secret until its period ends; a *fresh* one is one this Installation has not given before.
+_Avoid_: 2FA token (ambiguous with credentials), OTP secret (say Seed)
+
+**OAuth Connection**:
+An item whose use yields an access token for somebody else's API: the provider's endpoints (pinned when it is made), the client, its scopes, the account that consented, and the tokens. Always a Secret. Varlatch holds the client secret and the refresh token and delivers neither on any path, a Reveal included; exercising a Capability gives the access token, refreshed first when needed. A person *connects* it (consent in the browser), or the client has access of its own. It *needs reconnecting* when the provider refuses its refresh token; it is *disconnected* here (revoked at the provider where that is possible, and forgotten). Its *hosts* bound where its token may go, which a Capability can only narrow; its *endpoint hosts* are the provider's own, where its secrets go, and are in its redirect URI.
+_Avoid_: Platform Connection (the opposite direction: Varlatch delivering Secrets to a platform), integration, OAuth token (say access token or refresh token)
+
+**Entry Link**:
+A short-lived link with which a person *enters* one Secret's value on Varlatch's own page, once. Whoever *makes* it (a machine identity holding `entry-link.create`, or a person holding `config.value.write`) gets no value by it, only its status: pending, entered, expired or cancelled. It is bound to the item's value when it was made, and is for a member, for one person, or *open to anyone* who has it. It *ends with* the credential that made it: with its withdrawal, not its ordinary expiry. It is write-only: nothing is read through one.
+_Avoid_: Capability (the opposite: using a value), invitation, magic link, upload link
 
 **Value Reference**:
 A `${NAME}` token inside a Value that reuses another Config Item's Value from the same Effective Configuration. Expanded strictly server-side and never authority-expanding: read paths leave what the caller may not read literal, while capability exercise resolves every reference or denies. `$${NAME}` escapes to literal text.
@@ -154,8 +166,12 @@ A restrictive object (e.g., a Tailnet Constraint; future dual-control) evaluated
 _Avoid_: condition, constraint policy
 
 **Organization Role**:
-A built-in Grant bundle for humans. There are exactly two: Organization Admin and Organization Member. Evaluated directly from org membership, never through Grants; distinct from a Custom Role. Machine identities have no Organization Role and start with zero Grants.
+A built-in Grant bundle for humans. There are exactly three: Organization Admin, Organization Member and Organization Viewer. Evaluated directly from org membership, never through Grants; distinct from a Custom Role. Machine identities have no Organization Role and start with zero Grants.
 _Avoid_: role (ambiguous with Custom Role)
+
+**Organization Viewer**:
+A person in an Organization whose built-in bundle shows its Projects, Environments and item metadata, and no values and no Contract. Anything more comes from Grants.
+_Avoid_: read-only member, guest
 
 **Custom Role**:
 A named, reusable bundle of actions an org defines; a Grant may cite a Role instead of listing actions, and editing the Role re-points every Grant that uses it. Org-scoped, expanded to actions at evaluation (a revoked or missing Role contributes nothing). Never carries Organization-Role semantics.
@@ -199,14 +215,14 @@ _Avoid_: cryptographic deletion, guaranteed erasure
 
 **Installation Configuration**:
 The small set of operator-chosen inputs an Installation is built from: its public URL, ingress mode, and optional integrations. Every other setting is generated or derived from it, never set independently.
-_Avoid_: env, settings (ambiguous with Installation settings in the dashboard)
+_Avoid_: env, settings (ambiguous with the Server page in the dashboard)
 
 **Installation Health**:
-Whether the whole Installation is operating as intended: release and Application Plane consistency, Mirror lag, realtime reachability, configuration consistency, backups, and custody. Distinct from Secret Plane readiness; degraded Installation Health never withholds secret retrieval.
+Whether the whole Installation is operating as intended: its configuration, file modes, the disk and the clock, the certificate, the tailnet, backups, and custody. Distinct from Secret Plane readiness; degraded Installation Health never withholds secret retrieval.
 _Avoid_: readiness (reserved for Secret Plane serviceability)
 
 **Installation Archive**:
-A sealed, point-in-time copy of every durable source users expect to recover (today, the Secret Plane); everything else is rebuilt on restore. Recovery also takes its separately held encryption key and Root KEK, the release artifacts, and the Installation Configuration: an archive never contains the Root KEK and never suffices alone.
+A sealed, point-in-time copy of every durable source users expect to recover: the Secret Plane's database. Recovery also takes its separately held encryption key and Root KEK, the release artifacts, and the Installation Configuration: an archive never contains the Root KEK and never suffices alone.
 _Avoid_: backup (the activity, not the artifact), snapshot, dump
 
 **Custody Attestation**:
@@ -226,7 +242,7 @@ _Avoid_: audit (reserved for Security Audit Events)
 ### Outbound sync
 
 **Sync Target**:
-A configured, standing disclosure of one Environment's mapped Values to one external platform destination (a repository's CI secrets, a Coolify application, a hosting project), pushed by varlatchd itself. Its *disclosure set*, the items it may ever push including future items for a wildcard mapping, is fixed by an audited write-time gate; pushes converge the destination to the current Effective Configuration, best-effort and audited before material leaves. Surfaced in the UI as an *integration*, always opt-in: no Sync Target exists until an authorized user creates one. Explicitly not a Mirror: a Mirror projects state into Varlatch's own Application Plane and never carries Secret Material; a Sync Target deliberately sends Secret Material outside Varlatch's authority.
+A configured, standing disclosure of one Environment's mapped Values to one external platform destination (a repository's CI secrets, a Coolify application, a hosting project), pushed by varlatchd itself. Its *disclosure set*, the items it may ever push including future items for a wildcard mapping, is fixed by an audited write-time gate; pushes converge the destination to the current Effective Configuration, best-effort and audited before material leaves. Surfaced in the UI as an *integration*, always opt-in: no Sync Target exists until an authorized user creates one. It deliberately sends Secret Material outside Varlatch's authority.
 _Avoid_: mirror, export, plugin (implies installable third-party code); "integration" is the UI label, not the model term
 
 **Platform Adapter**:
@@ -244,7 +260,7 @@ _Avoid_: API key (ambiguous with Varlatch credentials)
 ### Network and agent concepts
 
 **Tailnet Context**:
-Trusted request-scoped information (node, tags, user, pinned tailnet) derived only from a connection through Varlatch's dedicated Tailscale ingress and verified via the supported Tailscale identity mechanism. Never constructed from headers, forwarded IPs, or CGNAT-range source addresses on the ordinary listener.
+Trusted request-scoped information (node, tags, user, pinned tailnet) derived only from a connection through Varlatch's own tailnet node and verified via the supported Tailscale identity mechanism. Never constructed from headers, forwarded IPs, or CGNAT-range source addresses on the ordinary listener.
 _Avoid_: tailscale headers, source-IP identity
 
 **Tailnet Selector**:
@@ -258,7 +274,7 @@ _Avoid_: IP allowlisting, VPN-gating, tailnet-bound retrieval (the flagship *use
 An explicitly enrolled mapping from a Tailscale node or tag to a Varlatch Identity, establishing the principal before ordinary authorization. Tag enrollment is a documented, audited delegation to whoever can assign that tag in the tailnet.
 
 **Capability**:
-A short-lived, constrained authorization artifact issued *and verified* by the Secret Plane, binding one Broker, one Agent, one Environment, explicit Config Items, canonical Destination Selectors, and an expiry. Represented as a server-side record redeemed with a high-entropy capability secret (hash-at-rest); it *narrows* potential future use and never expands the Agent's Grants: every exercise re-evaluates the Agent's `secret.use` against current state.
+A short-lived, constrained authorization artifact issued *and verified* by the Secret Plane, binding one Broker, one Agent, one Environment, explicit Config Items, canonical Destination Selectors, and an expiry. Represented as a server-side record redeemed with a high-entropy capability secret (hash-at-rest); it *narrows* potential future use and never expands the Agent's Grants: every exercise re-evaluates the Agent's `secret.use` against current state. Issued by its Broker, or, with `capability.issue`, by another machine identity for the Broker it names; only its Broker exercises it, and a single-use one once.
 _Avoid_: scoped token, macaroon, biscuit (all presume a self-certifying representation this is not)
 
 **Broker**:
@@ -281,7 +297,7 @@ An AI coding agent acting as a distinct, less-trusted Identity, never as the hum
 
 **Agent Run**:
 One ephemeral execution of an Agent: a spawned child process correlated by a run identifier, holding Placeholders, proxy configuration, and a per-run proxy token, but no reusable Varlatch credential (unless the explicit metadata-credential mode adds an Agent Metadata Credential). It gets its own empty configuration directory (`VARLATCH_CONFIG_DIR`, removed at exit) and `VARLATCH_AGENT_RUN`, so a CLI it starts never reads the operator's credential store. Capabilities are scoped to a run and die with it (revoke-on-exit best-effort, TTL as fail-safe).
-_Avoid_: session (overloaded with Better Auth sessions)
+_Avoid_: session (overloaded with browser sessions)
 
 **Agent Metadata Credential**:
 A short-lived (≤1h), read-only bearer a Broker mints for an Agent Identity so one Agent Run can read configuration metadata directly. Explicit opt-in, never the default; identity only (authority stays with the Agent's Grants), and refused for every non-read operation regardless of Grants.
@@ -291,8 +307,8 @@ _Avoid_: agent token (ambiguous with the per-run proxy token)
 A per-run, cryptographically random opaque token (`vlch_ph_v1_<random>`) injected into an Agent Run's environment in place of a Secret's plaintext. Carries no Config Item name or other metadata; the Broker alone maps Placeholders to Config Items and substitutes by exact-token match only, and only at the Secret's Substitution Targets.
 
 **Substitution Target**:
-A declared location in an outbound request where the Broker may substitute a given Secret's Placeholder: a named header, query parameter, JSON pointer, or form field, never a transport-owned header. At most once per target per request. Every Secret an agent-safe run carries has at least one, with no default; the operator gives them on the command line (`--target`), varlatchd records them on the Capability, and the Broker enforces the recorded ones. A Placeholder is never substituted outside its targets.
+A declared location where the Broker may put a given Secret: in an outbound request a named header, query parameter, JSON pointer, or form field, never a transport-owned header; or, for a Broker that does not send requests, a JSON pointer in a document handed to a process over a *pipe*, or a *field* it types into. At most once per target per request. Every Secret an agent-safe run carries has at least one, with no default; the operator gives them on the command line (`--target`), varlatchd records them on the Capability, and the Broker enforces the recorded ones. A Placeholder is never substituted outside its targets.
 _Avoid_: injection point, slot
 
 **Destination Selector**:
-A Capability's constraint on where secret-bearing traffic may go: canonical lowercase host (exact, or `*.suffix` wildcard matching subdomains but never the apex) plus port. Every outbound hop, including each redirect, is independently checked against it.
+A Capability's constraint on where secret-bearing traffic may go: canonical lowercase host (exact, or `*.suffix` wildcard matching subdomains but never the apex) plus port. Every outbound hop, including each redirect, is independently checked against it. For a Broker that types, it is instead a page (scheme, host, port and a path prefix of whole segments) or a desktop application on the Broker's own machine: what the Broker *reports* is compared, so it is a rule for an honest Broker and a record, not containment. A Capability names hosts, or pages and applications, not both.

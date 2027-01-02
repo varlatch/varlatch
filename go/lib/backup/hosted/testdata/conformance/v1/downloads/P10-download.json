@@ -1,0 +1,110 @@
+{
+  "vector": "P10-download",
+  "title": "The download's transfer rules",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "a redirect is never followed",
+      "status": 302,
+      "contentLength": "exact",
+      "body": "exact",
+      "expect": "record",
+      "url": "redirect",
+      "outcome": "retry",
+      "leaves": "nothing"
+    },
+    {
+      "name": "not found",
+      "status": 404,
+      "contentLength": "exact",
+      "body": "exact",
+      "expect": "record",
+      "url": "https",
+      "outcome": "retry",
+      "leaves": "nothing"
+    },
+    {
+      "name": "refused",
+      "status": 403,
+      "contentLength": "exact",
+      "body": "exact",
+      "expect": "record",
+      "url": "https",
+      "outcome": "retry",
+      "leaves": "nothing"
+    },
+    {
+      "name": "an http URL: refused before any request",
+      "status": 200,
+      "contentLength": "exact",
+      "body": "exact",
+      "expect": "record",
+      "url": "http",
+      "outcome": "malformed",
+      "leaves": "nothing"
+    },
+    {
+      "name": "a URL with user information: refused before any request",
+      "status": 200,
+      "contentLength": "exact",
+      "body": "exact",
+      "expect": "record",
+      "url": "userinfo",
+      "outcome": "malformed",
+      "leaves": "nothing"
+    },
+    {
+      "name": "an expected size of 0: refused before any request",
+      "status": 200,
+      "contentLength": "exact",
+      "body": "exact",
+      "expect": "size0",
+      "url": "https",
+      "outcome": "malformed",
+      "leaves": "nothing"
+    },
+    {
+      "name": "an expected size above an archive's bound: refused before any request",
+      "status": 200,
+      "contentLength": "exact",
+      "body": "exact",
+      "expect": "oversize",
+      "url": "https",
+      "outcome": "malformed",
+      "leaves": "nothing"
+    },
+    {
+      "name": "the output path exists: never replaced",
+      "status": 200,
+      "contentLength": "exact",
+      "body": "exact",
+      "expect": "record",
+      "url": "https",
+      "before": "out-exists",
+      "outcome": "error",
+      "leaves": "kept"
+    },
+    {
+      "name": "no room for the expected size: refused before the first byte",
+      "status": 200,
+      "contentLength": "exact",
+      "body": "exact",
+      "expect": "record",
+      "url": "https",
+      "before": "no-space",
+      "outcome": "error",
+      "leaves": "nothing"
+    },
+    {
+      "name": "an address the check refuses: no connection",
+      "status": 200,
+      "contentLength": "exact",
+      "body": "exact",
+      "expect": "record",
+      "url": "https",
+      "before": "address-refused",
+      "outcome": "retry",
+      "leaves": "nothing"
+    }
+  ]
+}

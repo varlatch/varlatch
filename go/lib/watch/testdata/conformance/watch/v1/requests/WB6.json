@@ -1,0 +1,21 @@
+{
+  "vector": "WB6",
+  "title": "beat: positive request",
+  "source": "ADR-0072 Decision 1",
+  "cases": [
+    {
+      "name": "beat",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false}",
+      "expect": {
+        "accepted": true,
+        "status": 200
+      },
+      "decoded": {
+        "installationId": "inst_conformance",
+        "run": "conformance-run-000001",
+        "held": false
+      }
+    }
+  ]
+}

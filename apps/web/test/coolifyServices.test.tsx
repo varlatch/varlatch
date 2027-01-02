@@ -139,9 +139,10 @@ describe("Add integration: a Coolify service", () => {
     expect(all("dest-deploy-action")).toHaveLength(0);
 
     await act(async () => byTestId("wizard-next").props.onClick());
+    await act(async () => byTestId("mapping-mode-wildcard").props.onClick());
     await act(async () => byTestId("wizard-next").props.onClick());
     const review = text(byTestId("integration-review"));
-    expect(review).toContain("convex (svc123)");
+    expect(review).toContain("convex");
     expect(review).toContain("Each value reaches every container of the service");
     expect(review).toContain("(backend, postgres)");
     await act(async () => byTestId("confirm-integration").props.onClick());

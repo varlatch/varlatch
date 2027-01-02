@@ -1,0 +1,31 @@
+{
+  "vector": "P10",
+  "title": "Download",
+  "source": "ADR-0040",
+  "cases": [
+    {
+      "name": "the download answer",
+      "route": "download",
+      "status": 200,
+      "body": "{\"url\":\"https://storage.example.net/get/x?sig=s\",\"expiresAt\":\"{{ts+60}}\",\"versionId\":\"v1\",\"size\":24488,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "outcome": "accepted",
+      "expect": {
+        "size": "24488"
+      }
+    },
+    {
+      "name": "size 0",
+      "route": "download",
+      "status": 200,
+      "body": "{\"url\":\"https://storage.example.net/get/x?sig=s\",\"expiresAt\":\"{{ts+60}}\",\"versionId\":\"v1\",\"size\":0,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "sha256 missing",
+      "route": "download",
+      "status": 200,
+      "body": "{\"url\":\"https://storage.example.net/get/x?sig=s\",\"expiresAt\":\"{{ts+60}}\",\"versionId\":\"v1\",\"size\":24488}",
+      "outcome": "malformed"
+    }
+  ]
+}

@@ -70,10 +70,9 @@ export function cellStateOf(
   env: Environment,
 ): CellState {
   if (server) return "set";
-  if (contract && requiredHere(contract, env)) {
-    return contract.defaultValue !== undefined ? "covered_by_default" : "missing_required";
-  }
-  return "unset_optional";
+  // A default applies to optional items too (docs/reference/strict-startup.md).
+  if (contract?.defaultValue !== undefined) return "covered_by_default";
+  return contract && requiredHere(contract, env) ? "missing_required" : "unset_optional";
 }
 
 /**
@@ -161,6 +160,25 @@ export function generateSecret(bytes = 32): string {
   let bin = "";
   for (const b of buf) bin += String.fromCharCode(b);
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** "Portal · alice@example.com" of a one-time code: what may be read of its seed. */
+export function codeLabel(server: ServerItem | undefined): string | null {
+  const code = server?.totp;
+  if (!code) return null;
+  return [code.issuer, code.account].filter((s) => s !== "").join(" · ");
+}
+
+/**
+ * What is plainly wrong with a pasted seed, before it is sent: the server
+ * decides. Fixed texts: none repeats any of it.
+ */
+export function seedProblem(text: string): string | null {
+  const uri = text.trim();
+  if (/^otpauth:\/\/hotp\b/i.test(uri)) return "A counter-based code (hotp) is not supported.";
+  if (!/^otpauth:\/\/totp\b/i.test(uri)) return "Not an otpauth://totp/ URI.";
+  if (!/[?&]secret=[^&]+/i.test(uri)) return "The URI has no secret.";
+  return null;
 }
 
 /** Editor flavour for an item: a select for enums and booleans, a blind input for Secrets. */

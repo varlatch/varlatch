@@ -48,6 +48,7 @@ export function Select({
   prefix,
   "data-testid": testId,
   "aria-label": ariaLabel,
+  "aria-describedby": describedBy,
   id,
 }: {
   value?: string | undefined;
@@ -62,6 +63,8 @@ export function Select({
   prefix?: React.ReactNode | undefined;
   "data-testid"?: string | undefined;
   "aria-label"?: string | undefined;
+  /** The id of the field's hint or error text. */
+  "aria-describedby"?: string | undefined;
   id?: string | undefined;
 }) {
   const listboxId = useId();
@@ -206,6 +209,7 @@ export function Select({
         aria-controls={open ? listboxId : undefined}
         aria-activedescendant={open && activeIndex >= 0 ? `${listboxId}-${activeIndex}` : undefined}
         aria-label={ariaLabel}
+        aria-describedby={describedBy}
         disabled={disabled}
         onClick={() => (open ? close() : openList())}
         onKeyDown={onKeyDown}

@@ -1,0 +1,874 @@
+{
+  "comment": "G3 (ADR-0059 Acceptance): for every encryption class (envelope purpose in go/lib/envelope) x fixture release x envelope version x direction, the level at which it is proven and the tests that prove it. database: through both servers' code that reads the rows (a database fixture); envelope: lib/envelope's sealed fixtures only. go/server/values/g3_test.go checks every entry against the code and CI; go test ./server/values -run TestG3Gate -args -g3-gate fails while any class but the JWT signing keys is envelope-only (the 0.50.0 gate).",
+  "releases": [
+    "v0.21.0",
+    "v0.22.0"
+  ],
+  "envelopeVersions": [
+    1
+  ],
+  "entries": [
+    {
+      "purpose": "value",
+      "class": "Secret values (payload)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "database",
+      "tests": [
+        {
+          "go": "server/values/parity_test.go",
+          "test": "TestTypeScriptFixtures/values-v0.21.0.json"
+        }
+      ]
+    },
+    {
+      "purpose": "value",
+      "class": "Secret values (payload)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "Go-sealed envelopes are opened by the TypeScript line only through the reverse migration (ADR-0059 Decision 9), whose target is the last TypeScript release: this checkout's code, frozen since v0.22.0 (the v0.22.0 entry). No path hands a Go-sealed envelope to v0.21.0's code."
+    },
+    {
+      "purpose": "value",
+      "class": "Secret values (payload)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "database",
+      "tests": [
+        {
+          "go": "server/values/parity_test.go",
+          "test": "TestTypeScriptFixtures/values-v0.22.0.json"
+        }
+      ]
+    },
+    {
+      "purpose": "value",
+      "class": "Secret values (payload)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
+    },
+    {
+      "purpose": "dek",
+      "class": "Secret values (wrapped DEK)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "database",
+      "tests": [
+        {
+          "go": "server/values/parity_test.go",
+          "test": "TestTypeScriptFixtures/values-v0.21.0.json"
+        }
+      ]
+    },
+    {
+      "purpose": "dek",
+      "class": "Secret values (wrapped DEK)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "Go-sealed envelopes are opened by the TypeScript line only through the reverse migration (ADR-0059 Decision 9), whose target is the last TypeScript release: this checkout's code, frozen since v0.22.0 (the v0.22.0 entry). No path hands a Go-sealed envelope to v0.21.0's code."
+    },
+    {
+      "purpose": "dek",
+      "class": "Secret values (wrapped DEK)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "database",
+      "tests": [
+        {
+          "go": "server/values/parity_test.go",
+          "test": "TestTypeScriptFixtures/values-v0.22.0.json"
+        }
+      ]
+    },
+    {
+      "purpose": "dek",
+      "class": "Secret values (wrapped DEK)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
+    },
+    {
+      "purpose": "org-kek",
+      "class": "Organization KEKs",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "database",
+      "tests": [
+        {
+          "go": "server/values/parity_test.go",
+          "test": "TestTypeScriptFixtures/values-v0.21.0.json"
+        }
+      ]
+    },
+    {
+      "purpose": "org-kek",
+      "class": "Organization KEKs",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "Go-sealed envelopes are opened by the TypeScript line only through the reverse migration (ADR-0059 Decision 9), whose target is the last TypeScript release: this checkout's code, frozen since v0.22.0 (the v0.22.0 entry). No path hands a Go-sealed envelope to v0.21.0's code."
+    },
+    {
+      "purpose": "org-kek",
+      "class": "Organization KEKs",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "database",
+      "tests": [
+        {
+          "go": "server/values/parity_test.go",
+          "test": "TestTypeScriptFixtures/values-v0.22.0.json"
+        }
+      ]
+    },
+    {
+      "purpose": "org-kek",
+      "class": "Organization KEKs",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
+    },
+    {
+      "purpose": "kek-canary",
+      "class": "Root KEK canary",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "database",
+      "tests": [
+        {
+          "go": "server/daemon/canary_test.go",
+          "test": "TestCanaryFromFixtures/sealed by v0.21.0"
+        },
+        {
+          "go": "server/values/parity_test.go",
+          "test": "TestTypeScriptFixtures/values-v0.21.0.json"
+        }
+      ]
+    },
+    {
+      "purpose": "kek-canary",
+      "class": "Root KEK canary",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "Go-sealed envelopes are opened by the TypeScript line only through the reverse migration (ADR-0059 Decision 9), whose target is the last TypeScript release: this checkout's code, frozen since v0.22.0 (the v0.22.0 entry). No path hands a Go-sealed envelope to v0.21.0's code."
+    },
+    {
+      "purpose": "kek-canary",
+      "class": "Root KEK canary",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "database",
+      "tests": [
+        {
+          "go": "server/daemon/canary_test.go",
+          "test": "TestCanaryFromFixtures/sealed by v0.22.0"
+        },
+        {
+          "go": "server/values/parity_test.go",
+          "test": "TestTypeScriptFixtures/values-v0.22.0.json"
+        }
+      ]
+    },
+    {
+      "purpose": "kek-canary",
+      "class": "Root KEK canary",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
+    },
+    {
+      "purpose": "webhook-secret",
+      "class": "Webhook secrets",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "database",
+      "tests": [
+        {
+          "go": "server/webhooks/parity_test.go",
+          "test": "TestTypeScriptFixtures/webhooks-v0.21.0.json"
+        }
+      ]
+    },
+    {
+      "purpose": "webhook-secret",
+      "class": "Webhook secrets",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "Go-sealed envelopes are opened by the TypeScript line only through the reverse migration (ADR-0059 Decision 9), whose target is the last TypeScript release: this checkout's code, frozen since v0.22.0 (the v0.22.0 entry). No path hands a Go-sealed envelope to v0.21.0's code."
+    },
+    {
+      "purpose": "webhook-secret",
+      "class": "Webhook secrets",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "database",
+      "tests": [
+        {
+          "go": "server/webhooks/parity_test.go",
+          "test": "TestTypeScriptFixtures/webhooks-v0.22.0.json"
+        }
+      ]
+    },
+    {
+      "purpose": "webhook-secret",
+      "class": "Webhook secrets",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
+    },
+    {
+      "purpose": "platform-credential",
+      "class": "Platform Connection credentials",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "database",
+      "tests": [
+        {
+          "go": "server/syncs/parity_test.go",
+          "test": "TestTypeScriptFixtures/connections-v0.21.0.json"
+        }
+      ]
+    },
+    {
+      "purpose": "platform-credential",
+      "class": "Platform Connection credentials",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "Go-sealed envelopes are opened by the TypeScript line only through the reverse migration (ADR-0059 Decision 9), whose target is the last TypeScript release: this checkout's code, frozen since v0.22.0 (the v0.22.0 entry). No path hands a Go-sealed envelope to v0.21.0's code."
+    },
+    {
+      "purpose": "platform-credential",
+      "class": "Platform Connection credentials",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "database",
+      "tests": [
+        {
+          "go": "server/syncs/parity_test.go",
+          "test": "TestTypeScriptFixtures/connections-v0.22.0.json"
+        }
+      ]
+    },
+    {
+      "purpose": "platform-credential",
+      "class": "Platform Connection credentials",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
+    },
+    {
+      "purpose": "github-app-key",
+      "class": "GitHub App keys",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "database",
+      "tests": [
+        {
+          "go": "server/githubapps/parity_test.go",
+          "test": "TestTypeScriptFixtures/github-app-v0.21.0.json"
+        }
+      ]
+    },
+    {
+      "purpose": "github-app-key",
+      "class": "GitHub App keys",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "Go-sealed envelopes are opened by the TypeScript line only through the reverse migration (ADR-0059 Decision 9), whose target is the last TypeScript release: this checkout's code, frozen since v0.22.0 (the v0.22.0 entry). No path hands a Go-sealed envelope to v0.21.0's code."
+    },
+    {
+      "purpose": "github-app-key",
+      "class": "GitHub App keys",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "database",
+      "tests": [
+        {
+          "go": "server/githubapps/parity_test.go",
+          "test": "TestTypeScriptFixtures/github-app-v0.22.0.json"
+        }
+      ]
+    },
+    {
+      "purpose": "github-app-key",
+      "class": "GitHub App keys",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
+    },
+    {
+      "purpose": "audit-export-credential",
+      "class": "Audit export credentials",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-in-release",
+      "fixtureKey": "auditExports",
+      "reason": "the class was added in v0.22.0: v0.21.0 sealed none (its envelope fixture has none)"
+    },
+    {
+      "purpose": "audit-export-credential",
+      "class": "Audit export credentials",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-in-release",
+      "fixtureKey": "auditExports",
+      "reason": "the class was added in v0.22.0: v0.21.0 sealed none (its envelope fixture has none)"
+    },
+    {
+      "purpose": "audit-export-credential",
+      "class": "Audit export credentials",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "database",
+      "tests": [
+        {
+          "go": "server/auditexport/parity_test.go",
+          "test": "TestTypeScriptFixture"
+        }
+      ]
+    },
+    {
+      "purpose": "audit-export-credential",
+      "class": "Audit export credentials",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
+    },
+    {
+      "purpose": "audit-export-drain",
+      "class": "Audit export drain copies",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-in-release",
+      "fixtureKey": "auditExports",
+      "reason": "the class was added in v0.22.0: v0.21.0 sealed none (its envelope fixture has none)"
+    },
+    {
+      "purpose": "audit-export-drain",
+      "class": "Audit export drain copies",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-in-release",
+      "fixtureKey": "auditExports",
+      "reason": "the class was added in v0.22.0: v0.21.0 sealed none (its envelope fixture has none)"
+    },
+    {
+      "purpose": "audit-export-drain",
+      "class": "Audit export drain copies",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "database",
+      "tests": [
+        {
+          "go": "server/auditexport/worker_parity_test.go",
+          "test": "TestTypeScriptWorkerFixture"
+        }
+      ]
+    },
+    {
+      "purpose": "audit-export-drain",
+      "class": "Audit export drain copies",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
+    },
+    {
+      "purpose": "jwt-signing-key",
+      "class": "JWT signing keys (Convex only)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "envelope",
+      "fixtureKey": "jwtSigningKeys",
+      "tests": [
+        {
+          "go": "lib/envelope/envelope_test.go",
+          "test": "TestTypeScriptFixtures"
+        }
+      ],
+      "databaseLevelWith": "never: only Convex uses it, and it goes with Convex (step 7)"
+    },
+    {
+      "purpose": "jwt-signing-key",
+      "class": "JWT signing keys (Convex only)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "Go-sealed envelopes are opened by the TypeScript line only through the reverse migration (ADR-0059 Decision 9), whose target is the last TypeScript release: this checkout's code, frozen since v0.22.0 (the v0.22.0 entry). No path hands a Go-sealed envelope to v0.21.0's code."
+    },
+    {
+      "purpose": "jwt-signing-key",
+      "class": "JWT signing keys (Convex only)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "envelope",
+      "fixtureKey": "jwtSigningKeys",
+      "tests": [
+        {
+          "go": "lib/envelope/envelope_test.go",
+          "test": "TestTypeScriptFixtures"
+        }
+      ],
+      "databaseLevelWith": "never: only Convex uses it, and it goes with Convex (step 7)"
+    },
+    {
+      "purpose": "jwt-signing-key",
+      "class": "JWT signing keys (Convex only)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "The TypeScript server (0.23.x) is retired; Go-sealed envelopes are no longer opened by TypeScript."
+    },
+    {
+      "purpose": "totp-seed",
+      "class": "Seeds of one-time codes (inside a value's payload)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0061): the TypeScript line seals no seed and opens none. What it opens, for the reverse migration's digests, is the value around one, which the value and dek entries cover (server/migration/check TestTheReverseChecksWithSeeds)."
+    },
+    {
+      "purpose": "totp-seed",
+      "class": "Seeds of one-time codes (inside a value's payload)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0061): the TypeScript line seals no seed and opens none. What it opens, for the reverse migration's digests, is the value around one, which the value and dek entries cover (server/migration/check TestTheReverseChecksWithSeeds)."
+    },
+    {
+      "purpose": "totp-seed",
+      "class": "Seeds of one-time codes (inside a value's payload)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0061): the TypeScript line seals no seed and opens none. What it opens, for the reverse migration's digests, is the value around one, which the value and dek entries cover (server/migration/check TestTheReverseChecksWithSeeds)."
+    },
+    {
+      "purpose": "totp-seed",
+      "class": "Seeds of one-time codes (inside a value's payload)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0061): the TypeScript line seals no seed and opens none. What it opens, for the reverse migration's digests, is the value around one, which the value and dek entries cover (server/migration/check TestTheReverseChecksWithSeeds)."
+    },
+    {
+      "purpose": "oauth-client",
+      "class": "OAuth connections' client secrets (inside a value's payload)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0062): the TypeScript line seals none and opens none. What it opens, for the reverse migration's digests, is the value around one, which the value and dek entries cover (server/migration/check TestTheReverseChecksWithConnections)."
+    },
+    {
+      "purpose": "oauth-client",
+      "class": "OAuth connections' client secrets (inside a value's payload)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0062): the TypeScript line seals none and opens none. What it opens, for the reverse migration's digests, is the value around one, which the value and dek entries cover (server/migration/check TestTheReverseChecksWithConnections)."
+    },
+    {
+      "purpose": "oauth-client",
+      "class": "OAuth connections' client secrets (inside a value's payload)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0062): the TypeScript line seals none and opens none. What it opens, for the reverse migration's digests, is the value around one, which the value and dek entries cover (server/migration/check TestTheReverseChecksWithConnections)."
+    },
+    {
+      "purpose": "oauth-client",
+      "class": "OAuth connections' client secrets (inside a value's payload)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0062): the TypeScript line seals none and opens none. What it opens, for the reverse migration's digests, is the value around one, which the value and dek entries cover (server/migration/check TestTheReverseChecksWithConnections)."
+    },
+    {
+      "purpose": "oauth-access-token",
+      "class": "OAuth connections' access tokens (oauth_connections)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0062), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "oauth-access-token",
+      "class": "OAuth connections' access tokens (oauth_connections)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0062), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "oauth-access-token",
+      "class": "OAuth connections' access tokens (oauth_connections)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0062), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "oauth-access-token",
+      "class": "OAuth connections' access tokens (oauth_connections)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0062), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "push-key",
+      "class": "The key phone notifications are signed with (push_keys)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0082), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "push-key",
+      "class": "The key phone notifications are signed with (push_keys)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0082), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "push-key",
+      "class": "The key phone notifications are signed with (push_keys)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0082), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "push-key",
+      "class": "The key phone notifications are signed with (push_keys)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0082), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "push-subscription",
+      "class": "A browser that gets a person's phone notifications (push_subscriptions)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0082), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "push-subscription",
+      "class": "A browser that gets a person's phone notifications (push_subscriptions)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0082), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "push-subscription",
+      "class": "A browser that gets a person's phone notifications (push_subscriptions)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0082), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "push-subscription",
+      "class": "A browser that gets a person's phone notifications (push_subscriptions)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0082), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "notification-url",
+      "class": "A person's notification URL (notification_urls)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0074), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "notification-url",
+      "class": "A person's notification URL (notification_urls)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0074), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "notification-url",
+      "class": "A person's notification URL (notification_urls)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0074), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "notification-url",
+      "class": "A person's notification URL (notification_urls)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0074), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "oauth-refresh-token",
+      "class": "OAuth connections' refresh tokens (oauth_connections)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0062), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "oauth-refresh-token",
+      "class": "OAuth connections' refresh tokens (oauth_connections)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0062), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "oauth-refresh-token",
+      "class": "OAuth connections' refresh tokens (oauth_connections)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0062), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "oauth-refresh-token",
+      "class": "OAuth connections' refresh tokens (oauth_connections)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0062), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "oauth-verifier",
+      "class": "PKCE verifiers of OAuth authorizations in progress (oauth_authorizations)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0062), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "oauth-verifier",
+      "class": "PKCE verifiers of OAuth authorizations in progress (oauth_authorizations)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0062), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "oauth-verifier",
+      "class": "PKCE verifiers of OAuth authorizations in progress (oauth_authorizations)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0062), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "oauth-verifier",
+      "class": "PKCE verifiers of OAuth authorizations in progress (oauth_authorizations)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (ADR-0062), in a table the TypeScript line does not have and no migration carries."
+    },
+    {
+      "purpose": "webhook-url",
+      "class": "Webhook URLs (webhooks.url_envelope)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 9): the TypeScript line keeps the plaintext URL and seals none. An import leaves the envelope empty and varlatchd seals it at start; the reverse export carries the plaintext url, never the envelope (server/migration/check TargetOnlyClassNames)."
+    },
+    {
+      "purpose": "webhook-url",
+      "class": "Webhook URLs (webhooks.url_envelope)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 9): the TypeScript line keeps the plaintext URL and seals none. An import leaves the envelope empty and varlatchd seals it at start; the reverse export carries the plaintext url, never the envelope (server/migration/check TargetOnlyClassNames)."
+    },
+    {
+      "purpose": "webhook-url",
+      "class": "Webhook URLs (webhooks.url_envelope)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 9): the TypeScript line keeps the plaintext URL and seals none. An import leaves the envelope empty and varlatchd seals it at start; the reverse export carries the plaintext url, never the envelope (server/migration/check TargetOnlyClassNames)."
+    },
+    {
+      "purpose": "webhook-url",
+      "class": "Webhook URLs (webhooks.url_envelope)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 9): the TypeScript line keeps the plaintext URL and seals none. An import leaves the envelope empty and varlatchd seals it at start; the reverse export carries the plaintext url, never the envelope (server/migration/check TargetOnlyClassNames)."
+    },
+    {
+      "purpose": "sync-move-staged",
+      "class": "Values staged by a move (sync_moves.staged_ciphertext)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 14): moving an app in seals it in sync_moves, a table the TypeScript line does not have and no migration carries; an import writes none (server/migration/check TestMoveRecordsAreOpenedByTheClassesCheck)."
+    },
+    {
+      "purpose": "sync-move-staged",
+      "class": "Values staged by a move (sync_moves.staged_ciphertext)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 14): moving an app in seals it in sync_moves, a table the TypeScript line does not have and no migration carries; an import writes none (server/migration/check TestMoveRecordsAreOpenedByTheClassesCheck)."
+    },
+    {
+      "purpose": "sync-move-staged",
+      "class": "Values staged by a move (sync_moves.staged_ciphertext)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 14): moving an app in seals it in sync_moves, a table the TypeScript line does not have and no migration carries; an import writes none (server/migration/check TestMoveRecordsAreOpenedByTheClassesCheck)."
+    },
+    {
+      "purpose": "sync-move-staged",
+      "class": "Values staged by a move (sync_moves.staged_ciphertext)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 14): moving an app in seals it in sync_moves, a table the TypeScript line does not have and no migration carries; an import writes none (server/migration/check TestMoveRecordsAreOpenedByTheClassesCheck)."
+    },
+    {
+      "purpose": "sync-move-safety",
+      "class": "A move's safety copy of the application's values (sync_moves.safety_ciphertext)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 14): moving an app in seals it in sync_moves, a table the TypeScript line does not have and no migration carries; an import writes none (server/migration/check TestMoveRecordsAreOpenedByTheClassesCheck)."
+    },
+    {
+      "purpose": "sync-move-safety",
+      "class": "A move's safety copy of the application's values (sync_moves.safety_ciphertext)",
+      "release": "v0.21.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 14): moving an app in seals it in sync_moves, a table the TypeScript line does not have and no migration carries; an import writes none (server/migration/check TestMoveRecordsAreOpenedByTheClassesCheck)."
+    },
+    {
+      "purpose": "sync-move-safety",
+      "class": "A move's safety copy of the application's values (sync_moves.safety_ciphertext)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "ts-to-go",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 14): moving an app in seals it in sync_moves, a table the TypeScript line does not have and no migration carries; an import writes none (server/migration/check TestMoveRecordsAreOpenedByTheClassesCheck)."
+    },
+    {
+      "purpose": "sync-move-safety",
+      "class": "A move's safety copy of the application's values (sync_moves.safety_ciphertext)",
+      "release": "v0.22.0",
+      "envelopeVersion": 1,
+      "direction": "go-to-ts",
+      "level": "not-applicable",
+      "reason": "varlatchd's own (schema version 14): moving an app in seals it in sync_moves, a table the TypeScript line does not have and no migration carries; an import writes none (server/migration/check TestMoveRecordsAreOpenedByTheClassesCheck)."
+    }
+  ]
+}

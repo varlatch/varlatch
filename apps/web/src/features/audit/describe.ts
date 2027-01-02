@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import type { SecurityControlMode, SecurityControlName } from "@varlatch/protocol";
+import { placeLabel, withoutTLS } from "../access/places";
+import { CONTROL_LABEL, MODE_LABEL } from "../security-controls/words";
 
 /**
  * Plain-English audit lines. Each event becomes an icon, a short title and a
@@ -117,17 +120,21 @@ export const ACTION_LABELS: Record<string, string> = {
   "config.metadata.read": "See item names",
   "config.value.read": "Read values",
   "config.value.write": "Write values",
-  "secret.reveal": "Reveal secrets",
+  "secret.reveal": "Show secrets",
   "secret.use": "Use secrets",
+  "capability.issue": "Issue capabilities for brokers",
+  "entry-link.create": "Ask for values",
+  "entry-link.create-open": "Ask anyone for values",
   "contract.read": "View the contract",
   "contract.submit": "Push contract revisions",
   "contract.activate": "Activate contract revisions",
-  "identity.read": "View identities",
-  "identity.manage": "Manage identities",
+  "identity.read": "View people and machines",
+  "identity.manage": "Manage people and machines",
   "policy.read": "View access",
   "policy.manage": "Manage access",
   "audit.read": "Read the audit log",
   "config.sync.manage": "Manage integrations",
+  "config.sync.import": "Move apps in",
 };
 
 const PLATFORM_LABELS: Record<string, string> = {
@@ -175,9 +182,31 @@ function who(id: unknown, names: NameResolver, fallback = "an identity"): Segmen
   return name ? { kind: "name", text: name } : fallback;
 }
 
-function actionText(action: string | null | undefined): Segment {
-  return { kind: "mono", text: action ?? "an action" };
+/** Where a value was typed (ADR-0064), as the broker said: a page or an application; nothing for a host, as ever. */
+function typedInto(metadata: Rec, names: NameResolver): Segment[] {
+  const destination = str(metadata.destination);
+  if (!destination || (metadata.destinationKind !== "web" && metadata.destinationKind !== "app")) return [];
+  const insecure = withoutTLS(destination) || withoutTLS(str(metadata.topDestination) ?? "");
+  return [
+    metadata.destinationKind === "web" ? " at " : " in ",
+    { kind: "mono", text: placeLabel(destination, (id) => names.identity(id) ?? "its machine") },
+    ...(insecure ? [" (http: not encrypted)"] : []),
+  ];
 }
+
+/** An action as it goes in a sentence: "view access"; one without words of its own keeps its name. */
+function doing(action: string | null | undefined): Segment {
+  const label = action ? ACTION_LABELS[action] : undefined;
+  return label ? lower(label) : { kind: "mono", text: action ?? "do this" };
+}
+
+const ROLE_WORDS: Record<string, string> = { admin: "an admin", member: "a member", viewer: "a viewer" };
+
+const lower = (label: string) => label.charAt(0).toLowerCase() + label.slice(1);
+
+/** A protection as the Security page calls it; one this dashboard does not know keeps its name. */
+const protection = (control: string): Segment => ({ kind: "name", text: control in CONTROL_LABEL ? `“${CONTROL_LABEL[control as SecurityControlName]}”` : control });
+const setting = (mode: string): Segment => ({ kind: "name", text: MODE_LABEL[mode as SecurityControlMode] ?? mode });
 
 /** Human summary of the decision recorded in `authorization`. */
 export function authorizationSummary(event: AuditEventLike): string | undefined {
@@ -190,10 +219,10 @@ export function authorizationSummary(event: AuditEventLike): string | undefined 
       const reqs = Array.isArray(authz.requirements) ? (authz.requirements as Rec[]) : [];
       const failed = reqs.find((r) => r.satisfied === false);
       const reason = str(failed?.reason);
-      if (reason === "no-tailnet-context") return "A network requirement applies and the request did not come from the tailnet.";
-      if (reason === "tailnet-mismatch") return "A network requirement applies and the request came from a different tailnet.";
-      if (reason === "selector-mismatch") return "A network requirement applies and the device does not match it.";
-      return "A network requirement was not met.";
+      if (reason === "no-tailnet-context") return "A network rule applies and the request did not come from the tailnet.";
+      if (reason === "tailnet-mismatch") return "A network rule applies and the request came from a different tailnet.";
+      if (reason === "selector-mismatch") return "A network rule applies and the device does not match it.";
+      return "A network rule was not met.";
     }
     const metaReason = str(rec(event.metadata).reason);
     if (metaReason) return `Refused: ${metaReason.replace(/[-_]/g, " ")}.`;
@@ -223,13 +252,44 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
   const target = names.target(str(r.targetId));
   const dest: Segment = target ? { kind: "name", text: target } : "an integration";
 
+  // An OAuth connection's events (ADR-0062), under the types Platform Connections have.
+  const oauthEvent = (icon: EventIcon, title: string, verb: string, after = "") => ({
+    icon,
+    title,
+    segments: [
+      verb,
+      { kind: "mono" as const, text: item ?? "an item" },
+      ...(str(m.account) ? [" of ", { kind: "name" as const, text: str(m.account)! }] : []),
+      ...inPlace(r, names),
+      ...(after ? [after] : []),
+    ],
+  });
+  // Where its secrets go: named when it is made, changed and connected.
+  const oauthHosts = str(m.endpointHosts) ? `, at ${str(m.endpointHosts)!.split(",").join(", ")}` : "";
+  const oauthChecked = () => {
+    const why = str(m.reason) ? `: ${str(m.reason)!.replace(/[-_]/g, " ")}` : "";
+    switch (str(m.outcome)) {
+      case "paused":
+        return oauthEvent("pause", "OAuth connection paused", "paused ");
+      case "resumed":
+        return oauthEvent("play", "OAuth connection resumed", "resumed ");
+      case "not-connected":
+        return oauthEvent("alert", "OAuth connection not connected", "tried to connect ", why);
+      case "needs-reconnect":
+        return oauthEvent("alert", "OAuth connection needs a person", "could not refresh ", `${why}; it has to be connected again`);
+      default:
+        return oauthEvent("alert", "OAuth refresh failing", "could not refresh ", why);
+    }
+  };
+
   switch (t) {
     // ---- values and secrets
     case "value.written":
       return {
         icon: "pencil",
-        title: r.previousVersionId ? "Value changed" : "Value set",
-        segments: [r.previousVersionId ? "changed " : "set ", { kind: "mono", text: item ?? "an item" }, ...inPlace(r, names)],
+        // ADR-0061, ADR-0062: a seed of one-time codes, an OAuth connection.
+        title: m.oauth === true ? (r.previousVersionId ? "OAuth connection changed" : "OAuth connection added") : m.totp === true ? "One-time code seed set" : r.previousVersionId ? "Value changed" : "Value set",
+        segments: [m.oauth === true ? (r.previousVersionId ? "changed the OAuth connection " : "added the OAuth connection ") : m.totp === true ? "set the seed of " : r.previousVersionId ? "changed " : "set ", { kind: "mono", text: item ?? "an item" }, ...(str(m.entryLinkId) ? [" with a link"] : []), ...inPlace(r, names), ...(m.oauth === true && oauthHosts ? [oauthHosts] : [])],
       };
     case "value.deleted":
       return { icon: "trash", title: "Value removed", segments: ["removed ", { kind: "mono", text: item ?? "an item" }, ...inPlace(r, names, "from")] };
@@ -253,9 +313,10 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
       const forExport = str(m.purpose) === "export";
       return {
         icon: "eye",
-        title: forExport ? "Secrets read for export" : "Secrets revealed",
+        // ADR-0061: a disclosure that asked for seeds of one-time codes.
+        title: forExport ? "Secrets read for export" : typeof m.totpSeeds === "number" ? "One-time code seed viewed" : "Secrets viewed",
         segments: [
-          str(m.mode) === "strict-retrieval" ? "received " : forExport ? "read " : "revealed ",
+          str(m.mode) === "strict-retrieval" ? "received " : forExport ? "read " : typeof m.totpSeeds === "number" ? "viewed the seed of " : "viewed ",
           ...itemsPhrase(items, "secret"),
           ...inPlace(r, names),
           ...(forExport ? [" for export"] : []),
@@ -272,7 +333,10 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
 
     // ---- access decisions
     case "authorization.denied":
-      return { icon: "shield", title: "Access denied", segments: ["was denied ", actionText(event.action), ...inPlace(r, names, "on")] };
+      if (str(m.reason) === "exercise_only_credential") {
+        return { icon: "shield", title: "Access denied", segments: ["wasn't allowed: its token is only for using secrets, not for this"] };
+      }
+      return { icon: "shield", title: "Access denied", segments: ["wasn't allowed to ", doing(event.action), ...inPlace(r, names, "in")] };
     case "authentication.failed":
       return {
         icon: "shield",
@@ -316,30 +380,65 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
         ],
       };
     case "capability.issued":
+      // A link to enter a value with (ADR-0063).
+      if (str(r.entryLinkId)) {
+        return {
+          icon: "key",
+          title: "Entry link made",
+          segments: [
+            "asked ",
+            str(m.identityId) ? who(m.identityId, names, "a person") : m.entryLink === "anyone" ? "anyone with a link" : "a member",
+            m.replace === true ? " to replace " : " for ",
+            { kind: "mono", text: item ?? "a secret" },
+            ...inPlace(r, names),
+          ],
+        };
+      }
       return {
         icon: "key",
         title: "Capability issued",
-        segments: ["let ", who(r.agentIdentityId, names, "an agent"), " use ", ...itemsPhrase(items, "secret"), ...inPlace(r, names)],
+        segments: [
+          "let ",
+          who(r.agentIdentityId, names, "an agent"),
+          " use ",
+          ...itemsPhrase(items, "secret"),
+          // Issued for another broker (ADR-0060).
+          ...(str(r.brokerIdentityId) ? [" through ", who(r.brokerIdentityId, names, "a broker")] : []),
+          ...(m.singleUse === true ? [" once"] : []),
+          ...inPlace(r, names),
+        ],
       };
     case "capability.exercised":
       return {
         icon: "key",
         title: "Capability used",
-        segments: ["used ", ...itemsPhrase(items, "secret"), " for ", who(r.agentIdentityId, names, "an agent"), ...inPlace(r, names)],
+        segments: [typeof m.oauthTokens === "string" ? "got an access token, using " : typeof m.oneTimeCodes === "string" ? "got a one-time code, using " : "used ", ...itemsPhrase(items, "secret"), " for ", who(r.agentIdentityId, names, "an agent"), ...typedInto(m, names), ...inPlace(r, names)],
       };
     case "capability.denied":
-      return { icon: "shield", title: "Capability refused", segments: ["was refused a capability use", ...inPlace(r, names)] };
+      if (str(r.entryLinkId)) {
+        return { icon: "shield", title: "Entry refused", segments: ["was refused to enter ", { kind: "mono", text: item ?? "a secret" }, " with a link", ...inPlace(r, names)] };
+      }
+      return { icon: "shield", title: "Capability refused", segments: ["was refused a capability use", ...typedInto(m, names), ...inPlace(r, names)] };
     case "capability.revoked":
+      if (str(r.entryLinkId)) {
+        // It ended with the credential that made it, which was revoked.
+        const ended = str(m.reason) === "credential-ended";
+        return {
+          icon: "trash",
+          title: ended ? "Entry link ended" : "Entry link cancelled",
+          segments: [ended ? "ended, by revoking what made it, the link to enter " : "cancelled the link to enter ", { kind: "mono", text: item ?? "a secret" }, ...inPlace(r, names)],
+        };
+      }
       return { icon: "trash", title: "Capability revoked", segments: ["revoked a capability", ...inPlace(r, names)] };
     case "credential.issued": {
       const kind = str(m.kind);
       const self = str(r.identityId) === event.actorIdentityId;
       return {
         icon: "key",
-        title: "Credential issued",
+        title: self ? "Signed in" : "Token made",
         segments: self
           ? [`signed in${kind ? ` (${kind === "cli" ? "CLI" : kind})` : ""}`]
-          : [`issued a ${kind ? `${kind === "cli" ? "CLI" : kind} ` : ""}credential for `, who(r.identityId, names)],
+          : ["made a token for ", who(r.identityId, names)],
       };
     }
     case "credential.revoked": {
@@ -356,15 +455,15 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
       const role = names.role(str(m.roleId));
       const actions = (str(m.actions) ?? "").split(",").filter(Boolean);
       const what: Segment[] = role
-        ? [{ kind: "name", text: role }]
+        ? ["the role ", { kind: "name", text: role }]
         : actions.length > 0 && actions.length <= 2
-          ? actions.flatMap((a, i) => [...(i > 0 ? [" and "] : []), ACTION_LABELS[a] ?? a])
+          ? [`the right to ${actions.map((a) => lower(ACTION_LABELS[a] ?? a)).join(" and ")}`]
           : [plural(actions.length, "permission")];
       const subject = r.subjectGroupId ? { kind: "name" as const, text: names.group(str(r.subjectGroupId)) ?? "a group" } : who(r.subjectIdentityId, names);
-      return { icon: "user-plus", title: m.replaces ? "Grant replaced" : "Grant created", segments: ["granted ", ...what, " to ", subject] };
+      return { icon: "user-plus", title: m.replaces ? "Access changed" : "Access given", segments: ["gave ", subject, " ", ...what] };
     }
     case "grant.revoked":
-      return { icon: "trash", title: "Grant revoked", segments: [m.replacedBy ? "replaced a grant" : "revoked a grant"] };
+      return { icon: "trash", title: "Access ended", segments: [m.replacedBy ? "changed what someone may do" : "ended an access"] };
     case "role.created":
       return { icon: "users", title: "Role created", segments: ["created role ", { kind: "name", text: str(m.name) ?? names.role(str(r.roleId)) ?? "a role" }] };
     case "role.updated":
@@ -399,11 +498,11 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
     case "team.project_removed":
       return { icon: "folder", title: "Team project removed", segments: ["removed project ", { kind: "place", text: names.project(str(r.projectId)) ?? "a project" }, " from team ", { kind: "name", text: names.group(str(r.groupId)) ?? "a team" }] };
     case "requirement.created":
-      return { icon: "network", title: "Network requirement added", segments: ["added a network requirement", ...(str(m.tailnet) ? [" for tailnet ", { kind: "mono" as const, text: str(m.tailnet)! }] : [])] };
+      return { icon: "network", title: "Network rule added", segments: ["added a network rule", ...(str(m.tailnet) ? [" for tailnet ", { kind: "mono" as const, text: str(m.tailnet)! }] : [])] };
     case "requirement.updated":
-      return { icon: "network", title: "Network requirement changed", segments: ["changed a network requirement"] };
+      return { icon: "network", title: "Network rule changed", segments: ["changed a network rule"] };
     case "requirement.revoked":
-      return { icon: "trash", title: "Network requirement removed", segments: ["removed a network requirement"] };
+      return { icon: "trash", title: "Network rule removed", segments: ["removed a network rule"] };
 
     // ---- identities and invitations
     case "identity.created":
@@ -422,14 +521,69 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
       return { icon: "trash", title: "Invitation revoked", segments: ["revoked the invitation for ", { kind: "name", text: str(m.inviteeName) ?? "someone" }] };
     case "invitation.accepted":
       return { icon: "user-plus", title: "Invitation accepted", segments: ["joined through an invitation"] };
+    case "invitation.group_skipped": {
+      const why =
+        m.reason === "group-deleted"
+          ? "it was deleted"
+          : m.reason === "inviter-not-authorized"
+            ? "the inviter may no longer add members to it"
+            : m.reason === "approval-required"
+              ? "admin step-up asks an approval for each join"
+              : null;
+      const kind = str(m.kind) ?? "group";
+      return {
+        icon: "user",
+        title: "Invited into a group, not added",
+        segments: [`was not added to ${kind} `, { kind: "name", text: names.group(str(r.groupId)) ?? kind }, ...(why ? [`: ${why}`] : [])],
+      };
+    }
     case "oidc_binding.created":
-      return { icon: "key", title: "OIDC sign-in added", segments: ["let ", who(r.identityId, names), " sign in with OIDC", ...(str(m.issuer) ? [" from ", { kind: "mono" as const, text: str(m.issuer)! }] : [])] };
+      return { icon: "key", title: "OIDC sign-in added", segments: ["let ", who(r.identityId, names), m.exerciseOnly === true ? " use capabilities, and nothing else, with OIDC" : " sign in with OIDC", ...(str(m.issuer) ? [" from ", { kind: "mono" as const, text: str(m.issuer)! }] : [])] };
     case "oidc_binding.revoked":
       return { icon: "trash", title: "OIDC sign-in removed", segments: ["removed an OIDC sign-in from ", who(r.identityId, names)] };
 
+    case "membership.role_changed":
+      return {
+        icon: "users",
+        title: "Role changed",
+        segments: ["made ", who(r.identityId, names, "someone"), ` ${ROLE_WORDS[str(m.role) ?? ""] ?? str(m.role) ?? "something else"}`, ...(str(m.previousRole) ? [` (was ${str(m.previousRole)})`] : [])],
+      };
+    case "membership.removed":
+      return str(r.identityId) !== undefined && str(r.identityId) === event.actorIdentityId
+        ? { icon: "user", title: "Left the organization", segments: ["left the organization"] }
+        : { icon: "user", title: "Person removed", segments: ["removed ", who(r.identityId, names, "someone"), " from the organization"] };
+    case "credential.activated":
+      return { icon: "key", title: "Sign-in renewed", segments: ["started using a renewed sign-in"] };
+    case "setup.grant_rejected":
+      return { icon: "alert", title: "Enrollment refused", segments: ["was refused: the invitation or setup link was used, has ended or was never valid"] };
+    case "exposure.revocation_confirmed":
+      return {
+        icon: "check",
+        title: "Old secret confirmed revoked",
+        segments: ["confirmed that the old ", { kind: "mono", text: str(r.itemName) ?? "secret" }, " was revoked at its provider, after ", who(r.identityId, names, "someone"), " had received it"],
+      };
+
     // ---- projects, environments, contracts
+    case "organization.deletion_scheduled":
+      return { icon: "trash", title: "Deletion of the organization scheduled", segments: ["scheduled the deletion of the organization"] };
+    case "organization.deletion_approved":
+      return { icon: "trash", title: "Deletion of the organization approved", segments: ["approved the deletion of the organization"] };
+    case "organization.deletion_cancelled":
+      return { icon: "settings", title: "Deletion of the organization cancelled", segments: ["cancelled the deletion of the organization"] };
+    case "audit_tombstone.reader_removed":
+      return { icon: "user", title: "Reader of the deletion record removed", segments: ["stopped ", who(r.identityId, names, "someone"), " from reading the record kept after the deletion"] };
+    case "outbound.refused":
+      return {
+        icon: "alert",
+        title: "Address refused",
+        segments: ["was refused a connection to ", { kind: "mono", text: str(m.host) ?? "an address" }, " by this server's rules for outgoing connections", ...(typeof m.suppressed === "number" ? [` (and ${m.suppressed} more like it)`] : [])],
+      };
     case "organization.created":
       return { icon: "settings", title: "Organization created", segments: ["created the organization"] };
+    case "organization.frozen":
+      return { icon: "shield", title: "Organization frozen", segments: ["froze the organization"] };
+    case "organization.unfrozen":
+      return { icon: "shield", title: "Freeze lifted", segments: ["lifted the freeze"] };
     case "organization.renamed":
       return { icon: "settings", title: "Organization renamed", segments: ["renamed the organization to ", { kind: "name", text: str(m.name) ?? "" }] };
     // ---- security controls (ADR-0054)
@@ -439,13 +593,13 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
       const from = str(m.fromMode);
       return {
         icon: "shield",
-        title: m.loosened === true ? "Security control weakened" : "Security control changed",
+        title: m.loosened === true ? "Protection weakened" : "Protection changed",
         segments: [
-          "changed security control ",
-          { kind: "mono", text: control },
-          ...(from && to && from !== to ? [" from ", { kind: "name" as const, text: from }, " to ", { kind: "name" as const, text: to }] : []),
-          ...(from && to && from === to ? [" (lifetimes only)"] : []),
-          ...(m.loosened === true ? [", approved with a trusted passkey"] : []),
+          "changed the protection ",
+          protection(control),
+          ...(from && to && from !== to ? [" from ", setting(from), " to ", setting(to)] : []),
+          ...(from && to && from === to ? [" (only the number of days)"] : []),
+          ...(m.loosened === true ? [", approved with a passkey"] : []),
         ],
       };
     }
@@ -454,11 +608,11 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
       const closed = typeof m.approvalsClosed === "number" ? m.approvalsClosed : 0;
       return {
         icon: "shield",
-        title: "Security control reset",
+        title: "Protection turned off from the server",
         segments: [
-          "reset security control ",
-          { kind: "mono", text: control },
-          " to off (the host operator's reset)",
+          "turned off the protection ",
+          protection(control),
+          " (by whoever runs this server)",
           ...(closed > 0 ? [`, closing ${closed} pending approval${closed === 1 ? "" : "s"}`] : []),
         ],
       };
@@ -470,18 +624,19 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
       const count = typeof m.count === "number" ? m.count : 0;
       return {
         icon: "shield",
-        title: "Security control report",
+        title: "Counted, not stopped",
         segments: [
-          `would have been stopped ${count} time${count === 1 ? "" : "s"} by `,
-          { kind: "mono", text: control },
+          `would have been stopped ${count === 1 ? "once" : `${count} times`} by `,
+          protection(control),
           ...(str(m.operation) ? [" doing ", { kind: "mono" as const, text: str(m.operation)! }] : []),
           ...(str(m.reason) ? [` (${str(m.reason)})`] : []),
-          " in report mode",
         ],
       };
     }
     case "project.created":
       return { icon: "folder", title: "Project created", segments: ["created project ", { kind: "place", text: str(r.projectSlug) ?? names.project(str(r.projectId)) ?? "a project" }] };
+    case "project.deleted":
+      return { icon: "trash", title: "Project deleted", segments: ["deleted project ", { kind: "place", text: str(m.name) ?? str(r.projectSlug) ?? "a project" }] };
     case "project.renamed":
       return { icon: "folder", title: "Project renamed", segments: ["renamed project ", { kind: "place", text: str(r.projectSlug) ?? "a project" }, " to ", { kind: "name", text: str(m.name) ?? "" }] };
     case "environment.created":
@@ -507,12 +662,14 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
 
     // ---- integrations
     case "sync.connection_created":
+      if (m.connection === "oauth") return oauthEvent("plug", "OAuth connection connected", "connected ", oauthHosts);
       return {
         icon: "plug",
         title: "Connection created",
         segments: ["connected ", PLATFORM_LABELS[str(m.platform) ?? ""] ?? "a platform", ...(str(m.baseIdentity) ? [" ", { kind: "mono" as const, text: str(m.baseIdentity)! }] : [])],
       };
     case "sync.connection_checked": {
+      if (m.connection === "oauth") return oauthChecked();
       const status = str(m.status);
       const where = str(m.destination) ?? str(m.baseIdentity);
       return {
@@ -546,8 +703,13 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
       };
     }
     case "sync.connection_credential_replaced":
+      if (m.connection === "oauth")
+        return str(m.outcome) === "refreshed"
+          ? oauthEvent("rotate", "OAuth access token refreshed", "refreshed ")
+          : oauthEvent("plug", "OAuth connection connected again", "connected ", `${m.accountChanged === true ? " to another account" : " again"}${oauthHosts}`);
       return { icon: "key", title: "Credential replaced", segments: ["replaced the credential of ", { kind: "name", text: names.connection(str(r.connectionId)) ?? "a connection" }] };
     case "sync.connection_revoked":
+      if (m.connection === "oauth") return oauthEvent("trash", "OAuth connection disconnected", "disconnected ", str(m.atProvider) === "revoked" ? ", and revoked its tokens" : "");
       return { icon: "trash", title: "Connection revoked", segments: ["revoked connection ", { kind: "name", text: names.connection(str(r.connectionId)) ?? "a connection" }] };
     case "sync.github_app_registered": {
       const imported = str(m.via) === "import";
@@ -594,6 +756,20 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
         ],
       };
     }
+    case "sync.github_app_registration_abandoned":
+      return {
+        icon: "alert",
+        title: "GitHub App registration abandoned",
+        segments: [
+          "deleted the key of the pending GitHub App ",
+          { kind: "mono", text: str(m.slug) ?? "an App" },
+          str(m.reason) === "discarded"
+            ? ": discarded before it was attached"
+            : str(m.reason) === "machine-credential"
+              ? ": a machine credential cannot approve attaching it"
+              : ": not attached within the hour",
+        ],
+      };
     case "sync.github_app_registration_refused":
       return {
         icon: "alert",
@@ -610,6 +786,101 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
                 : []),
         ],
       };
+    case "sync.platform_values_read": {
+      // Moving an app in: Coolify's variables read with a Connection's
+      // credential. Counts only, never a value.
+      const rows = typeof m.rows === "number" ? m.rows : null;
+      const failed = str(m.outcome) === "failed";
+      return {
+        icon: "eye",
+        title: "Platform values read",
+        segments: [
+          failed ? "tried to read the variables of " : `read ${rows === null ? "the" : plural(rows, "variable")} of `,
+          { kind: "mono", text: str(m.destination) ?? "an application" },
+          " in Coolify",
+          ...(names.connection(str(r.connectionId)) ? [" through ", { kind: "name" as const, text: names.connection(str(r.connectionId))! }] : []),
+          ...inPlace(r, names, "to move into"),
+          ...(failed && str(m.reason) ? [`: ${str(m.reason)!.replace(/-/g, " ")}`] : []),
+        ],
+      };
+    }
+    case "sync.move_planned": {
+      const adopted = typeof m.adopted === "number" ? m.adopted : 0;
+      const excluded = typeof m.excluded === "number" ? m.excluded : 0;
+      return {
+        icon: "layers",
+        title: "Move planned",
+        segments: [
+          "planned moving ",
+          { kind: "mono", text: str(m.destination) ?? "a Coolify application" },
+          " into ",
+          ...(str(m.environmentName) ? [{ kind: "mono" as const, text: str(m.environmentName)! }, " of "] : []),
+          names.project(str(r.projectId)) ? { kind: "place", text: names.project(str(r.projectId))! } : "a project",
+          `: ${adopted} to take over, ${excluded} left in Coolify`,
+          ...(str(r.allowanceId) ? [", through an import allowance"] : []),
+        ],
+      };
+    }
+    case "sync.move_handover": {
+      const adopted = typeof m.adopted === "number" ? m.adopted : 0;
+      return {
+        icon: "check",
+        title: "Move handed over",
+        segments: [
+          "moved ",
+          { kind: "mono", text: str(m.destination) ?? "a Coolify application" },
+          " in as ",
+          ...(str(m.environmentName) ? [{ kind: "mono" as const, text: str(m.environmentName)! }, " of "] : ["a new environment of "]),
+          names.project(str(r.projectId)) ? { kind: "place", text: names.project(str(r.projectId))! } : "a project",
+          `: ${plural(adopted, "Secret")}, and an integration that keeps the application in step`,
+          ...(str(r.allowanceId) ? [", through an import allowance"] : []),
+        ],
+      };
+    }
+    case "sync.move_invalidated":
+      return {
+        icon: "alert",
+        title: "Move invalidated",
+        segments: [
+          "handed over a move",
+          ...inPlace(r, names, "into"),
+          ", which was invalidated instead",
+          ...(str(m.reason) ? [`: ${str(m.reason)!.replace(/-/g, " ")}`] : []),
+        ],
+      };
+    case "sync.move_undone": {
+      const count = (k: string) => (typeof m[k] === "number" ? (m[k] as number) : 0);
+      return {
+        icon: "rotate",
+        title: "Move undone",
+        segments: [
+          "undid a move",
+          ...inPlace(r, names, "into"),
+          `: its integration revoked, ${count("removed")} removed, ${count("kept")} kept, ${count("absent")} already gone`,
+        ],
+      };
+    }
+    case "sync.move_discarded":
+      return { icon: "trash", title: "Move discarded", segments: ["discarded a move", ...inPlace(r, names, "into"), " that was not handed over"] };
+    case "sync.move_expired":
+      return { icon: "trash", title: "Move expired", segments: ["a move", ...inPlace(r, names, "into"), " expired after 30 days"] };
+    case "sync.import_allowance_created":
+      return {
+        icon: "shield",
+        title: "Import allowance created",
+        segments: [
+          "allowed moving ",
+          { kind: "mono", text: str(m.applicationUuid) ?? "a Coolify application" },
+          " into ",
+          ...(str(m.environmentName) ? [{ kind: "mono" as const, text: str(m.environmentName)! }, " of "] : []),
+          names.project(str(r.projectId)) ? { kind: "place", text: names.project(str(r.projectId))! } : "a project",
+          " once",
+        ],
+      };
+    case "sync.import_allowance_revoked":
+      return { icon: "trash", title: "Import allowance revoked", segments: ["revoked an import allowance", ...inPlace(r, names, "for")] };
+    case "sync.import_allowance_consumed":
+      return { icon: "check", title: "Import allowance used", segments: ["used an import allowance", ...inPlace(r, names, "for")] };
     case "sync.target_created":
       return { icon: "upload", title: "Integration added", segments: ["added an integration", ...inPlace(r, names, "from"), ...(str(m.destination) ? [" to ", { kind: "mono" as const, text: str(m.destination)! }] : [])] };
     case "sync.target_updated":
@@ -673,15 +944,114 @@ export function describeEvent(event: AuditEventLike, names: NameResolver = empty
 
     // ---- webhooks and installation
     case "webhook.created":
-      return { icon: "webhook", title: "Webhook registered", segments: ["registered an audit webhook", ...(str(m.url) ? [" ", { kind: "mono" as const, text: str(m.url)! }] : [])] };
+      return { icon: "webhook", title: "Webhook added", segments: ["added a webhook", ...(str(m.url) ? [" ", { kind: "mono" as const, text: str(m.url)! }] : [])] };
     case "webhook.updated":
-      return { icon: "webhook", title: "Webhook changed", segments: ["changed an audit webhook"] };
+      return { icon: "webhook", title: "Webhook changed", segments: ["changed a webhook"] };
     case "webhook.revoked":
-      return { icon: "trash", title: "Webhook revoked", segments: ["revoked an audit webhook"] };
+      return { icon: "trash", title: "Webhook removed", segments: ["removed a webhook"] };
     case "bootstrap.completed":
       return { icon: "login", title: "Installation bootstrapped", segments: ["set up this installation"] };
     case "recovery.completed":
       return { icon: "login", title: "Recovery completed", segments: ["recovered access"] };
+    // ---- upgrades (ADR-0065): the host's, and those asked for in the web app
+    case "installation.upgraded": {
+      const src = str(m.source);
+      const how = src === "web" ? ", as asked in the web app" : src === "launcher" ? " via the container launcher" : " on the host";
+      return {
+        icon: "upload",
+        title: "Varlatch upgraded",
+        segments: [`upgraded Varlatch from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"}`, how],
+      };
+    }
+    case "installation.upgrade_requested":
+      return {
+        icon: "upload",
+        title: "Upgrade requested",
+        segments: [
+          str(m.source) === "upload"
+            ? `uploaded and requested an offline upgrade from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"}, approved with a passkey`
+            : `asked the host to upgrade Varlatch from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"}, approved with a passkey`,
+        ],
+      };
+    case "installation.upgrade_uploaded":
+      return {
+        icon: "upload",
+        title: "Release uploaded offline",
+        segments: [`uploaded release ${str(m.to) ?? "?"} for an offline upgrade from ${str(m.from) ?? "?"}`],
+      };
+    case "installation.security_floor_raised":
+      return {
+        icon: "shield",
+        title: "Security floor raised",
+        segments: [`raised the launcher security floor from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"} on release ${str(m.release) ?? "?"}`],
+      };
+    case "installation.trust_updated":
+      return {
+        icon: "shield",
+        title: "Trust root updated",
+        segments: [`updated Sigstore TUF trust root from v${String(m.oldVersion ?? "?")} to v${String(m.newVersion ?? "?")}`],
+      };
+    case "installation.trust_update_refused":
+      return {
+        icon: "alert",
+        title: "Trust root update refused",
+        segments: [`refused Sigstore TUF trust update from v${String(m.oldVersion ?? "?")}: ${str(m.reason) ?? "verification failed"}`],
+      };
+    case "installation.upgrade_confirmed":
+      return { icon: "upload", title: "Irreversible upgrade confirmed", segments: [`confirmed the irreversible upgrade from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"} with a second passkey approval after pre-flight backup`] };
+    case "installation.upgrade_plan_approved": {
+      const steps = Array.isArray(m.steps) ? m.steps.length : "?";
+      return { icon: "upload", title: "Upgrade through several releases approved", segments: [`approved the upgrade from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"} in ${steps} steps`] };
+    }
+    case "installation.upgrade_plan_ended": {
+      const upgrade = `the upgrade from ${str(m.from) ?? "?"} to ${str(m.to) ?? "?"}`;
+      const reached = `${String(m.reached ?? "?")} of ${String(m.steps ?? "?")} steps`;
+      switch (str(m.outcome)) {
+        case "done":
+          return { icon: "upload", title: "Upgrade through several releases done", segments: [`finished ${upgrade}, ${reached}`] };
+        case "cancelled":
+          return { icon: "pause", title: "Upgrade through several releases cancelled", segments: [`ended ${upgrade} after ${reached}`] };
+        case "expired":
+          return { icon: "pause", title: "Upgrade through several releases expired", segments: [`${upgrade} ended after ${reached}: its approval lasts two hours`] };
+        default:
+          return { icon: "alert", title: "Upgrade through several releases stopped", segments: [`${upgrade} stopped after ${reached}: ${str(m.detail) ?? (str(m.reason) ?? "unknown").replace(/-/g, " ")}`] };
+      }
+    }
+    case "installation.upgrade_cancelled":
+      return str(m.reason) === "expired"
+        ? { icon: "pause", title: "Upgrade request expired", segments: [`the request to upgrade to ${str(m.to) ?? "?"} expired before the host took it`] }
+        : { icon: "pause", title: "Upgrade request cancelled", segments: [`cancelled the request to upgrade to ${str(m.to) ?? "?"}`] };
+    case "installation.upgrade_cancel_too_late":
+      return { icon: "alert", title: "Too late to cancel", segments: [`tried to cancel the upgrade to ${str(m.to) ?? "?"}, which the host had taken`] };
+    case "installation.upgrade_refused":
+      return { icon: "alert", title: "Upgrade refused by the host", segments: [`the host refused the upgrade to ${str(m.to) ?? "?"}: ${(str(m.reason) ?? "").replace(/-/g, " ")}`] };
+    case "installation.upgrade_backup_verified": {
+      const passed = str(m.result) === "passed";
+      return {
+        icon: passed ? "upload" : "alert",
+        title: passed ? "Pre-upgrade backup verified" : "Pre-upgrade backup not verified",
+        segments: [
+          passed
+            ? "checked the pre-upgrade archive's hosted copy with the read credential pasted for the upgrade"
+            : "could not check the pre-upgrade archive's hosted copy with the read credential pasted for the upgrade, so the upgrade stopped before Varlatch did",
+        ],
+      };
+    }
+    case "installation.upgrade_undone":
+      return { icon: "rotate", title: "Upgrade undone", segments: [`a health check of ${str(m.to) ?? "?"} failed, so the host went back to ${str(m.from) ?? "?"}`] };
+    // ---- the offline watcher (ADR-0072 Decision 7): the host's own, one per change
+    case "installation.watcher_paired":
+      return { icon: "plug", title: "Watcher paired", segments: [`this host was paired with the watcher service (generation ${typeof m.generation === "number" ? m.generation : "?"})`] };
+    case "installation.watcher_unpaired":
+      return { icon: "pause", title: "Watcher unpaired", segments: ["this host was unpaired from the watcher service: no heartbeat is sent"] };
+    case "installation.watcher_pair_again":
+      return { icon: "alert", title: "Watcher needs pairing again", segments: [`the watcher service ended this host's credential (${str(m.code) ?? "?"}): pair the host again`] };
+    case "installation.watcher_watched":
+      return { icon: "check", title: "Being watched", segments: ["the watcher service is watching this server"] };
+    case "installation.watcher_suspended":
+      return { icon: "pause", title: "Watching suspended", segments: [str(m.reason) || "the watcher service suspended monitoring"] };
+    case "installation.watcher_unwatched":
+      return { icon: "alert", title: "No longer watched", segments: [`this server is not being watched${str(m.reason) ? `: ${str(m.reason)}` : ""}`] };
   }
 
   // Unknown or rare types: the type itself, readable, plus the place.

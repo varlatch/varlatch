@@ -27,26 +27,50 @@ export const ACTION_INFO: Record<string, { label: string; group: ActionGroup; de
   "contract.submit": { label: "Push contract revisions", group: "Contract", description: "Store new contract revisions (not activate them)." },
   "contract.activate": { label: "Activate contracts", group: "Contract", description: "Make a stored revision the active contract." },
   "secret.use": { label: "Use secrets", group: "Secrets", description: "Retrieve secret material for running software (varlatch run, brokers)." },
-  "secret.reveal": { label: "Reveal secrets", group: "Secrets", description: "See secret plaintext in tools. Every reveal is audited." },
+  "capability.issue": { label: "Issue capabilities for brokers", group: "Secrets", description: "Let a broker it names use named secrets for an agent, within that agent's own grants. Machines only; it reads no value itself." },
+  "entry-link.create": { label: "Ask for values", group: "Secrets", description: "Make a link a signed-in member enters one secret's value with, once. Machines only; it reads and replaces no value itself." },
+  "entry-link.create-open": { label: "Ask anyone for values", group: "Secrets", description: "The same, with a link whoever has it can use without signing in. Machines only." },
+  "secret.reveal": { label: "Show secrets", group: "Secrets", description: "See the secret itself in the dashboard and tools. Each time is recorded." },
   "identity.read": { label: "See people and machines", group: "Access", description: "List identities and their credentials metadata." },
   "identity.manage": { label: "Manage people and machines", group: "Access", description: "Invite people, create and retire machines, manage credentials." },
   "policy.read": { label: "See grants and roles", group: "Access", description: "Read grants, roles, groups, teams and requirements." },
   "policy.manage": { label: "Manage grants and roles", group: "Access", description: "Create and change grants, roles, groups, teams and requirements." },
   "audit.read": { label: "Read the audit log", group: "Audit", description: "Read and export audit events and manage audit webhooks." },
   "config.sync.manage": { label: "Manage integrations", group: "Sync", description: "Create and change sync targets and platform connections." },
+  "config.sync.import": {
+    label: "Move apps in",
+    group: "Sync",
+    description: "Move an application an admin allowed into a project, once per allowance. On the organization or a whole project only; implies nothing else.",
+  },
 };
 
 export const ACTION_GROUPS: ActionGroup[] = ["Configuration", "Secrets", "Contract", "Access", "Audit", "Sync", "Organization"];
 
+/**
+ * Whether a grant of these actions on this scope would be refused for Move
+ * apps in (config.sync.import): a move creates its environment, so the
+ * action is granted on the organization or a whole project, never on
+ * environments or a team's projects (a role holding it included).
+ */
+export function refusesImportScope(actions: readonly string[], scope: GrantScope | null): boolean {
+  return actions.includes("config.sync.import") && (scope?.kind === "environments" || scope?.kind === "team");
+}
+
 export function actionLabel(action: string): string {
   return ACTION_INFO[action]?.label ?? action;
+}
+
+/** The preset that holds exactly these actions. */
+export function presetOf(actions: readonly string[]) {
+  const set = new Set(actions);
+  return PRESETS.find((p) => p.actions.length === set.size && p.actions.every((a) => set.has(a)));
 }
 
 /** A short phrase for a permission: a preset name when it matches one exactly. */
 export function permissionPhrase(actions: string[] | null | undefined, roleName?: string | null): string {
   if (roleName) return roleName;
   const set = new Set(actions ?? []);
-  const preset = PRESETS.find((p) => p.actions.length === set.size && p.actions.every((a) => set.has(a)));
+  const preset = presetOf([...set]);
   if (preset) return preset.label;
   if (set.size === 0) return "No actions";
   // Lead with the strongest abilities a reader cares about.
@@ -119,19 +143,22 @@ export const KIND_LABEL: Record<SubjectKind, string> = {
   team: "team",
 };
 
-/** How a machine kind authenticates, in words. */
-export const KIND_AUTH: Record<Exclude<OrgIdentity["kind"], "human">, string> = {
-  service: "Long-lived token",
-  workload: "Long-lived token",
-  ci: "OIDC federation, no stored secret",
-  broker: "Token; mediates secret use for agents",
-  agent: "Secrets via a broker only",
+type MachineKind = Exclude<OrgIdentity["kind"], "human">;
+
+/** What a machine is, in words. */
+export const MACHINE_WORDS: Record<MachineKind, string> = {
+  service: "Server or app",
+  workload: "Job or container",
+  ci: "CI pipeline",
+  broker: "Broker for AI agents",
+  agent: "AI agent",
 };
 
-export const KIND_HELP: Record<Exclude<OrgIdentity["kind"], "human">, string> = {
-  service: "A server or app that runs continuously. Gets a token, shown once.",
-  workload: "A job or container. Gets a token, shown once; give it an expiry or use budget.",
-  ci: "A CI pipeline that signs in with its platform's OIDC token. No stored secret at all.",
-  broker: "Issues short-lived capabilities so AI agents can use secrets without seeing them.",
-  agent: "An AI agent. Never holds a token; uses secrets only through a broker.",
+/** How each kind gets in, for whoever is choosing one. */
+export const KIND_HELP: Record<MachineKind, string> = {
+  service: "It gets a token, which you see once.",
+  workload: "It gets a token, which you see once.",
+  ci: "It signs in with the identity its platform gives it. There is no token to store.",
+  broker: "It gets a token, and lets AI agents use secrets without seeing them.",
+  agent: "It never holds a token. It uses secrets through a broker.",
 };

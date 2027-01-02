@@ -1,0 +1,74 @@
+{
+  "vector": "P2",
+  "title": "Redemption",
+  "source": "ADR-0040",
+  "note": "{{origin}} is the test service's origin; the attempt sent is 2",
+  "cases": [
+    {
+      "name": "the positive answer, for the attempt sent",
+      "route": "redemption",
+      "status": 200,
+      "body": "{\"deliveryCredential\":\"{{deliveryCredential}}\",\"installationRef\":\"hbi_abcdefghijklmnopqrstuvwxyz\",\"attempt\":2,\"generation\":3,\"repaired\":false,\"portalUrl\":\"{{origin}}/portal/hbi_abcdefghijklmnopqrstuvwxyz\"}",
+      "outcome": "accepted",
+      "expect": {
+        "generation": "3",
+        "installationRef": "hbi_abcdefghijklmnopqrstuvwxyz",
+        "portalUrl": "{{origin}}/portal/hbi_abcdefghijklmnopqrstuvwxyz"
+      }
+    },
+    {
+      "name": "an answer for another attempt is refused",
+      "route": "redemption",
+      "status": 200,
+      "body": "{\"deliveryCredential\":\"{{deliveryCredential}}\",\"installationRef\":\"hbi_abcdefghijklmnopqrstuvwxyz\",\"attempt\":1,\"generation\":3,\"repaired\":false,\"portalUrl\":\"{{origin}}/portal/hbi_abcdefghijklmnopqrstuvwxyz\"}",
+      "outcome": "malformed"
+    },
+    {
+      "name": "portalUrl on another origin: the link is built from the slot instead",
+      "route": "redemption",
+      "status": 200,
+      "body": "{\"deliveryCredential\":\"{{deliveryCredential}}\",\"installationRef\":\"hbi_abcdefghijklmnopqrstuvwxyz\",\"attempt\":2,\"generation\":3,\"repaired\":false,\"portalUrl\":\"https://portal.example.net/p\"}",
+      "outcome": "accepted",
+      "expect": {
+        "portalUrl": "{{origin}}/portal/hbi_abcdefghijklmnopqrstuvwxyz"
+      }
+    },
+    {
+      "name": "portalUrl over http: the link is built from the slot instead",
+      "route": "redemption",
+      "status": 200,
+      "body": "{\"deliveryCredential\":\"{{deliveryCredential}}\",\"installationRef\":\"hbi_abcdefghijklmnopqrstuvwxyz\",\"attempt\":2,\"generation\":3,\"repaired\":false,\"portalUrl\":\"http://backup.example.com/portal\"}",
+      "outcome": "accepted",
+      "expect": {
+        "portalUrl": "{{origin}}/portal/hbi_abcdefghijklmnopqrstuvwxyz"
+      }
+    },
+    {
+      "name": "portalUrl with user information: the link is built from the slot instead",
+      "route": "redemption",
+      "status": 200,
+      "body": "{\"deliveryCredential\":\"{{deliveryCredential}}\",\"installationRef\":\"hbi_abcdefghijklmnopqrstuvwxyz\",\"attempt\":2,\"generation\":3,\"repaired\":false,\"portalUrl\":\"https://user@{{origin}}/portal\"}",
+      "outcome": "accepted",
+      "expect": {
+        "portalUrl": "{{origin}}/portal/hbi_abcdefghijklmnopqrstuvwxyz"
+      }
+    },
+    {
+      "name": "portalUrl with a terminal escape: the link is built from the slot instead (D1)",
+      "route": "redemption",
+      "status": 200,
+      "body": "{\"deliveryCredential\":\"{{deliveryCredential}}\",\"installationRef\":\"hbi_abcdefghijklmnopqrstuvwxyz\",\"attempt\":2,\"generation\":3,\"repaired\":false,\"portalUrl\":\"{{origin}}/portal/\\u001b[2J\"}",
+      "outcome": "accepted",
+      "expect": {
+        "portalUrl": "{{origin}}/portal/hbi_abcdefghijklmnopqrstuvwxyz"
+      }
+    },
+    {
+      "name": "a credential of another form",
+      "route": "redemption",
+      "status": 200,
+      "body": "{\"deliveryCredential\":\"vlbt_short\",\"installationRef\":\"hbi_abcdefghijklmnopqrstuvwxyz\",\"attempt\":2,\"generation\":3,\"repaired\":false,\"portalUrl\":\"{{origin}}/portal/hbi_abcdefghijklmnopqrstuvwxyz\"}",
+      "outcome": "malformed"
+    }
+  ]
+}

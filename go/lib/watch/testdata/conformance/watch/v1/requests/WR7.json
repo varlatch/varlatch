@@ -1,0 +1,122 @@
+{
+  "vector": "WR7",
+  "title": "patterns",
+  "source": "ADR-0072 Decision 1",
+  "note": "pairingCode ^vlwp_[A-Za-z0-9_-]{43}$; redemptionId ^[A-Za-z0-9_-]{22,128}$; installationId as protocol v1.",
+  "cases": [
+    {
+      "name": "a backup Pairing Code's prefix",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"vlbp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "pairingCode"
+      }
+    },
+    {
+      "name": "a Watcher Credential's prefix",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"vlwh_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "pairingCode"
+      }
+    },
+    {
+      "name": "42 characters after vlwp_",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"vlwp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "pairingCode"
+      }
+    },
+    {
+      "name": "44 characters after vlwp_",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"vlwp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "pairingCode"
+      }
+    },
+    {
+      "name": "a padding character in the code",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"vlwp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "pairingCode"
+      }
+    },
+    {
+      "name": "redemptionId of 21 characters",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"rrrrrrrrrrrrrrrrrrrrr\",\"attempt\":1,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "redemptionId"
+      }
+    },
+    {
+      "name": "redemptionId of 22 characters",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"rrrrrrrrrrrrrrrrrrrrrr\",\"attempt\":1,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "name": "redemptionId of 128 characters",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\",\"attempt\":1,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "name": "redemptionId of 129 characters",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr\",\"attempt\":1,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "redemptionId"
+      }
+    },
+    {
+      "name": "installationId without inst_",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "installationId"
+      }
+    },
+    {
+      "name": "the longest installationId",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+      "expect": {
+        "accepted": true
+      }
+    },
+    {
+      "name": "installationId one character longer",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED",
+        "field": "installationId"
+      }
+    }
+  ]
+}

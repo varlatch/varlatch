@@ -1,0 +1,61 @@
+{
+  "vector": "WB1",
+  "title": "beat: duplicate member names and key case",
+  "source": "ADR-0072 Decision 1; as ADR-0040, R2 and R3",
+  "cases": [
+    {
+      "name": "held twice, same value",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false,\"held\":false}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "name": "run twice, different values",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false,\"run\":\"BBBBBBBBBBBBBBBBBBBBBB\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "name": "installationId twice",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "name": "Run for run",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"Run\":\"conformance-run-000001\",\"held\":false}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "name": "installationID for installationId",
+      "route": "watch-beat",
+      "body": "{\"installationID\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "name": "HELD beside held",
+      "route": "watch-beat",
+      "body": "{\"installationId\":\"inst_conformance\",\"run\":\"conformance-run-000001\",\"held\":false,\"HELD\":false}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    }
+  ]
+}

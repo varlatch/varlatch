@@ -7,17 +7,18 @@
   "engines": {
     "node": ">=22"
   },
-  "packageManager": "pnpm@12.3.4",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "build": "pnpm -r --workspace-concurrency=1 build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "compose:generate": "node infra/coolify/generate-compose.mjs",
-    "compose:check": "node infra/coolify/generate-compose.mjs --check --verify-docker && node infra/compose/check-overlays.mjs",
+    "compose:check": "node infra/coolify/generate-compose.mjs --check --verify-docker && node infra/compose/check-overlays.mjs && node infra/coolify/check-varlatchd-compose.mjs",
     "notices:generate": "node scripts/generate-third-party-notices.mjs",
     "notices:check": "node scripts/generate-third-party-notices.mjs --check",
     "license:check": "node scripts/check-licenses.mjs",
     "license:fix": "node scripts/check-licenses.mjs --fix",
+    "test:conformance": "node --test scripts/conformance/test/",
     "verify": "scripts/verify.sh",
     "ready": "scripts/ready.sh",
     "dev:up": "scripts/dev.sh up",
@@ -26,6 +27,7 @@
     "dev:reset": "scripts/dev.sh reset"
   },
   "devDependencies": {
+    "typescript": "5.9.2",
     "yaml": "^2.9.1"
   }
 }

@@ -2,22 +2,55 @@
 import type {
   Approval,
   ApprovalOptions,
+  AuditExport,
+  AuditExportChange,
+  AuditExportChangeInput,
+  AuditExportCheck,
+  AuditExportCheckInput,
+  AuditExportCreateInput,
+  AuditExportCredentialChange,
+  AuditExportStatus,
   SecurityControlChange,
   SecurityControlChangeInput,
   SecurityControlList,
   SecurityControlName,
   SecurityControlReport,
   ApprovalKeys,
+  RefusedDestinations,
   OrganizationPermissions,
+  ProjectPermissions,
   AuditCredential,
   AuditEventFilters,
   InstallationBackups,
   InstallationRelease,
+  UpgradeRequestState,
+  InstallationOutbound,
+  InstallationReplication,
+  InstallationWatcher,
   InstallationListeners,
   TailnetDevice,
   TailnetEndpoint,
   ApiError,
   CapabilityExercise,
+  OneTimeCode,
+  ConnectAppInput,
+  ConnectAppWithTokensInput,
+  ConnectedApp,
+  ConnectedAppWithTokens,
+  CreatedEntryLink,
+  EntryLink,
+  EntryLinkInput,
+  OAuthAuthorization,
+  OAuthAuthorizationAnswer,
+  OAuthAuthorizationOutcome,
+  OAuthConnection,
+  OAuthConnectionChange,
+  OAuthConnectionInput,
+  OAuthDisconnection,
+  OAuthDiscovery,
+  OAuthGrant,
+  OAuthProviderInput,
+  OAuthRefresh,
   CapabilitySummary,
   ConfigItemSearchResult,
   ContractRevision,
@@ -33,8 +66,23 @@ import type {
   MemberRemoval,
   MemberReview,
   OrganizationDeletion,
+  IncidentFreeze,
+  IncidentFreezeLift,
+  IncidentFreezeState,
   OwnCredential,
   OwnPasskey,
+  NotificationUrlState,
+  PushState,
+  MyMachine,
+  MyMachineRemembering,
+  MyMachineSession,
+  PendingRenewal,
+  RemoteRenewalSettings,
+  RenewalEnrollment,
+  RenewalEnrollmentPage,
+  RenewalPage,
+  RenewalResult,
+  ChosenRenewal,
   PasskeyConfirmationOptions,
   Requirement,
   IssuedAgentCredential,
@@ -46,6 +94,8 @@ import type {
   Grant,
   GrantScope,
   Invitation,
+  InvitationGroup,
+  OrgRole,
   Group,
   Role,
   Meta,
@@ -80,6 +130,9 @@ import type {
   SyncMappingInput,
   SyncPlatform,
   SyncTarget,
+  SyncMove,
+  SyncMoveUndo,
+  ImportAllowance,
 } from "@varlatch/protocol";
 
 /** A response's media type for a diagnostic, without parameters. */
@@ -112,6 +165,28 @@ export class DeviceSignInRedirectError extends Error {
   override name = "DeviceSignInRedirectError";
   constructor(readonly status: number, readonly location: string | null) {
     super(`The server answered ${status} with a redirect${location ? ` to ${location}` : ""}; device sign-in follows no redirect`);
+  }
+}
+
+/**
+ * A request that sends something answered with a redirect, which the SDK
+ * never follows (its body, a value or a credential, would go to wherever
+ * the redirect points). A fetch that honours `redirect: "error"` rejects
+ * before this; this is the answer of one that hands the redirect back.
+ */
+export class RedirectRefusedError extends Error {
+  override name = "RedirectRefusedError";
+  constructor(readonly status: number, readonly location: string | null) {
+    super(`The server answered ${status} with a redirect${location ? ` to ${location}` : ""}; the request was not sent again`);
+  }
+}
+
+/** A redirect handed back to a request that sends something: refused. */
+function redirectRefused(method: string, res: Response): void {
+  if (method === "GET" || method === "HEAD") return;
+  // Browsers report a manual redirect as an opaque response (status 0).
+  if ((res.status >= 300 && res.status < 400) || res.type === "opaqueredirect") {
+    throw new RedirectRefusedError(res.status, res.headers.get("Location"));
   }
 }
 
@@ -189,6 +264,20 @@ export const APPROVAL_HEADER = "Varlatch-Approval";
 /** Names the presenting machine credential's expiry in its last 7 days (server side, ADR-0054 Decision 8). */
 export const CREDENTIAL_EXPIRES_HEADER = "Varlatch-Credential-Expires";
 
+/**
+ * Set (true) on the RequestInit of a request that must reach the server at
+ * most once, such as one that carries a pasted read credential. A custom
+ * `fetch` (the dashboard's session fetch) must then never send it again: not
+ * after a 401 and a refreshed session, nor for any other reason. It hands
+ * the first response back as it is. `fetch` itself ignores the property.
+ */
+export const SEND_ONCE: unique symbol = Symbol.for("varlatch.sdk.sendOnce");
+
+/** Whether `init` asks for SEND_ONCE: a custom fetch reads this before it would send a request again. */
+export function isSendOnce(init: RequestInit | undefined): boolean {
+  return (init as { [SEND_ONCE]?: unknown } | undefined)?.[SEND_ONCE] === true;
+}
+
 export interface MaintenanceWait {
   /** How long this wait lasts. */
   retryInMs: number;
@@ -207,7 +296,7 @@ export interface OrgIdentity {
   kind: "human" | "service" | "workload" | "ci" | "broker" | "agent";
   disabled: boolean;
   /** A live member's built-in role; null for machines and former members. */
-  orgRole: "admin" | "member" | null;
+  orgRole: OrgRole | null;
   /** When a former member was removed or left (capability members.lifecycle); null otherwise. */
   removedAt?: string | null;
   /**
@@ -227,6 +316,38 @@ export type { CredentialExpiryReview, CredentialReview, ExpiringCredential, Revi
 export type { AdminApprovalKeys, ApprovalKey, ApprovalKeys } from "@varlatch/protocol";
 /** The caller's own organization-level permissions (capability organizations.permissions). */
 export type { OrganizationPermissions } from "@varlatch/protocol";
+/** The caller's own permissions on a Project and each of its live Environments (capability projects.permissions). */
+export type { EnvironmentPermissions, ProjectPermissions } from "@varlatch/protocol";
+/** Refused outbound destinations (capabilities security.refused-destinations and installation.outbound, ADR-0057 Decision 8). */
+export type {
+  InstallationOutbound,
+  InstallationRefusedDestination,
+  OutboundDestinationKind,
+  RefusedDestination,
+  RefusedDestinations,
+} from "@varlatch/protocol";
+/** The offline watcher's state (capability installation.watcher, ADR-0072 Decision 7). */
+export type { InstallationWatcher } from "@varlatch/protocol";
+/** Client-side replica health (capability installation.replication, ADR-0075). */
+export type { InstallationReplication } from "@varlatch/protocol";
+import { refusedHeader, refusedUrl } from "./userinfo.js";
+
+/** Diagnostics never print credential values (userinfo.ts). */
+export { maskServer, maskUserinfo, maskUserinfoInText, refusedHeader, refusedUrl } from "./userinfo.js";
+
+/**
+ * fetch's own refusals, made before it is called, so that its message never
+ * quotes a header value (the credential) or a URL's user name and password.
+ * The errors are the same TypeErrors fetch throws, with those values left out.
+ */
+function checkRequest(url: string, headers: Record<string, string>): void {
+  const badUrl = refusedUrl(url);
+  if (badUrl) throw badUrl;
+  for (const [name, value] of Object.entries(headers)) {
+    const badHeader = refusedHeader(name, value);
+    if (badHeader) throw badHeader;
+  }
+}
 
 /** Credential metadata (ADR-0034 §2); never includes token material. */
 export interface IdentityCredential {
@@ -242,6 +363,9 @@ export interface IdentityCredential {
    * or for kinds other than browser and cli, absent from older servers.
    */
   client?: string | null;
+  /** An exercise-only credential (ADR-0060), and the run it is tied to, if any. */
+  exerciseOnly?: boolean;
+  runId?: string;
 }
 
 /**
@@ -253,9 +377,31 @@ export interface AuditEventPage extends Page<Record<string, unknown>> {
   credentials?: Record<string, AuditCredential>;
 }
 
+export type {
+  AuditExport,
+  AuditExportChange,
+  AuditExportChangeInput,
+  AuditExportCheck,
+  AuditExportCheckInput,
+  AuditExportCreateInput,
+  AuditExportCredentialChange,
+  AuditExportCredentialInput,
+  AuditExportDestination,
+  AuditExportDestinationInput,
+  AuditExportRetention,
+  AuditExportStatus,
+} from "@varlatch/protocol";
 export type { Approval, ApprovalChange, ApprovalOptions, CredentialLifetimeConfig, SecurityControl, SecurityControlChange, SecurityControlChangeInput, SecurityControlList, SecurityControlMode, SecurityControlName } from "@varlatch/protocol";
 export type { SecurityControlCounts, SecurityControlReport, SecurityReportEntry, SecurityReportReason } from "@varlatch/protocol";
-export type { AuditCredential, AuditEventFilters, DeviceSignInLookup, DeviceSignInStarted, ExposureConfirmation, ExposureReport, Invitation, MachineReach, ReachAction, MemberRemoval, MemberReview, OrganizationDeletion, OwnCredential, OwnPasskey, PasskeyConfirmationOptions, IssuedCliCredential, Profile, TailnetDevice, TailnetEndpoint, WhoAmI } from "@varlatch/protocol";
+export type { AuditCredential, AuditEventFilters, DeviceSignInLookup, DeviceSignInStarted, ExposureConfirmation, ExposureReport, Invitation, InvitationGroup, MachineReach, OrgRole, ReachAction, MemberRemoval, MemberReview, OrganizationDeletion, IncidentFreeze, IncidentFreezeLift, IncidentFreezeState, ResumingTarget, OwnCredential, OwnPasskey, PasskeyConfirmationOptions, IssuedCliCredential, Profile, TailnetDevice, TailnetEndpoint, WhoAmI } from "@varlatch/protocol";
+/** Remote renewal (ADR-0074) and the notification URL its requests are announced at. */
+/** A browser's web push subscription, as PushSubscription.toJSON() gives it. */
+export interface PushSubscriptionInput {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+export type { ChosenRenewal, RenewalResult, MyMachine, MyMachineRemembering, MyMachineSession, NotificationUrlState, PendingRenewal, PushBrowser, PushState, RemoteRenewalSettings, RenewalEnrollment, RenewalEnrollmentPage, RenewalPage, RenewalState } from "@varlatch/protocol";
 
 const AUDIT_FILTERS = [
   "decision",
@@ -276,6 +422,38 @@ function setAuditFilters(params: URLSearchParams, filters: AuditEventFilters): v
   }
 }
 
+/** s without the slashes at its end, in one pass (a regular expression for it backtracks on a long run of them). */
+function withoutTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 0x2f) end--;
+  return s.slice(0, end);
+}
+
+/** What an aborted signal rejects with: its reason (null included), as fetch rejects. */
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason === undefined ? new DOMException("This operation was aborted", "AbortError") : signal.reason;
+}
+
+/** Waits ms, or rejects as soon as signal aborts (abortReason). */
+function waitUnlessAborted(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  if (!signal) return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(abortReason(signal));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortReason(signal));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export class VarlatchClient {
   readonly server: string;
   private readonly token: string | undefined;
@@ -290,7 +468,7 @@ export class VarlatchClient {
   private maintenanceDeadline: number | null = null;
 
   constructor(options: VarlatchClientOptions) {
-    this.server = options.server.replace(/\/+$/, "");
+    this.server = withoutTrailingSlashes(options.server);
     this.token = options.token;
     this.maintenanceRetryMs = options.maintenanceRetryMs ?? 180_000;
     this.onMaintenance = options.onMaintenance;
@@ -314,14 +492,37 @@ export class VarlatchClient {
       ? { ...headers, [APPROVAL_HEADER]: this.approval }
       : headers;
     try {
-      return await this.requestRiding<T>(method, path, body, sent, signal);
+      return await this.requestApproved<T>(method, path, body, sent, signal);
     } catch (err) {
       // A step-up approval (ADR-0054 Decision 3): wait for the person, then
       // repeat the identical request once, carrying the approval.
       const approval = stepUpApproval(err);
       if (!approval || !this.onStepUp || APPROVAL_HEADER in sent) throw err;
       if (!(await this.onStepUp(approval))) throw err;
-      return this.requestRiding<T>(method, path, body, { ...sent, [APPROVAL_HEADER]: approval.id }, signal);
+      return this.requestApproved<T>(method, path, body, { ...sent, [APPROVAL_HEADER]: approval.id }, signal);
+    }
+  }
+
+  /**
+   * A request carrying an approval whose read the server found stale (an
+   * export's values changed between its snapshot and the approval's use,
+   * ADR-0054 amendment C) left the approval unused: repeat it, with the same
+   * approval, at most twice. Each repeat reads afresh.
+   */
+  private async requestApproved<T>(
+    method: string,
+    path: string,
+    body: unknown,
+    headers: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    for (let repeats = 0; ; repeats++) {
+      try {
+        return await this.requestRiding<T>(method, path, body, headers, signal);
+      } catch (err) {
+        const stale = err instanceof VarlatchApiError && err.code === "STATE_CHANGED" && err.details?.reason === "stale-capture";
+        if (!stale || !(APPROVAL_HEADER in headers) || repeats >= 2) throw err;
+      }
     }
   }
 
@@ -356,8 +557,10 @@ export class VarlatchClient {
       const base = (Number.isFinite(after) && after >= 0 ? after : 5) * 1000;
       // ±20% jitter: clients released by one window don't return in lockstep.
       const retryInMs = Math.min(Math.round(base * (0.8 + 0.4 * Math.random())), remaining);
+      if (signal?.aborted) throw abortReason(signal);
       this.onMaintenance?.({ retryInMs, remainingMs: remaining - retryInMs });
-      await new Promise((r) => setTimeout(r, retryInMs));
+      // The request's signal ends the wait too, as it would the request.
+      await waitUnlessAborted(retryInMs, signal);
     }
   }
 
@@ -367,19 +570,31 @@ export class VarlatchClient {
     body?: unknown,
     headers: Record<string, string> = {},
     signal?: AbortSignal,
+    once = false,
   ): Promise<Response> {
-    const res = await this.fetchImpl(`${this.server}${path}`, {
+    const sent = {
+      ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+      ...(this.userAgent ? { "User-Agent": this.userAgent } : {}),
+      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...headers,
+    };
+    checkRequest(`${this.server}${path}`, sent);
+    const init: RequestInit & { [SEND_ONCE]?: true } = {
       method,
-      headers: {
-        ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
-        ...(this.userAgent ? { "User-Agent": this.userAgent } : {}),
-        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-        ...headers,
-      },
+      headers: sent,
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      // A request that sends something (a value, a credential, an
+      // approval) never follows a redirect: fetch repeats a 307/308 with
+      // its body and its headers but the bearer to wherever Location
+      // points. The API never redirects, so a redirect fails the request,
+      // with nothing sent again (redirectRefused).
+      ...(method !== "GET" && method !== "HEAD" ? { redirect: "error" as const } : {}),
       ...(signal ? { signal } : {}),
-    });
+    };
+    if (once) init[SEND_ONCE] = true;
+    const res = await this.fetchImpl(`${this.server}${path}`, init);
     this.noticeCredentialExpiry(res);
+    redirectRefused(method, res);
     return res;
   }
 
@@ -484,6 +699,34 @@ export class VarlatchClient {
     return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/deletion/${encodeURIComponent(deletionId)}/approve`, {});
   }
 
+  /**
+   * The Organization's open incident freeze, or null, the Sync Targets that
+   * resume pushing when it is lifted, and the last freezes (capability
+   * organizations.incident-freeze, ADR-0055). Readable while frozen.
+   */
+  incidentFreeze(org: string): Promise<IncidentFreezeState> {
+    return this.request("GET", `/v1/organizations/${encodeURIComponent(org)}/incident-freeze`);
+  }
+
+  /**
+   * Freeze the Organization for an incident: every read and write of its
+   * members and machines is refused (ORGANIZATION_FROZEN) except inspection,
+   * audit, recovery and the lift. A person's credential with
+   * organization.manage; no approval.
+   */
+  freezeOrganization(org: string, reason: string): Promise<IncidentFreeze> {
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/incident-freeze`, { reason });
+  }
+
+  /**
+   * Lift this freeze. Always needs a step-up approval with a trusted
+   * passkey: the server answers STEP_UP_REQUIRED, which onStepUp handles
+   * (or the error surfaces).
+   */
+  liftIncidentFreeze(org: string, freezeId: string): Promise<IncidentFreezeLift> {
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/incident-freeze/${encodeURIComponent(freezeId)}/lift`, {});
+  }
+
   /** Cancel this deletion request; what it suspended comes back. */
   cancelOrganizationDeletion(org: string, deletionId: string): Promise<OrganizationDeletion> {
     return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/deletion/${encodeURIComponent(deletionId)}/cancel`, {});
@@ -553,12 +796,132 @@ export class VarlatchClient {
     );
   }
 
+  /** The apps that may ask a person to connect them (capability apps.connect). */
+  listConnectApps(): Promise<Page<{ returnTo: string }>> {
+    return this.request("GET", "/v1/connect-apps");
+  }
+
+  /**
+   * Let an app read every value of an environment (capability apps.connect).
+   * Always needs the person's approval; the credential is sealed to the
+   * app's key.
+   */
+  connectApp(org: string, project: string, environment: string, input: ConnectAppInput): Promise<ConnectedApp> {
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(environment)}/connected-apps`, input);
+  }
+
+  /**
+   * Let an app that signs in with its own OIDC tokens have secrets used
+   * (capability apps.connect-tokens). Always needs the person's approval;
+   * makes no credential.
+   */
+  connectAppWithTokens(org: string, project: string, input: ConnectAppWithTokensInput): Promise<ConnectedAppWithTokens> {
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/connected-apps`, input);
+  }
+
+  /**
+   * Make a link a person enters one Secret's value with, once (capability
+   * values.entry-links, ADR-0063). The address is in this answer only.
+   */
+  createEntryLink(org: string, project: string, environment: string, input: EntryLinkInput): Promise<CreatedEntryLink> {
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(environment)}/entry-links`, input);
+  }
+
+  /** The environment's entry links: a machine's own, a person's all (config.value.write). */
+  listEntryLinks(org: string, project: string, environment: string): Promise<Page<EntryLink>> {
+    return this.request("GET", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(environment)}/entry-links`);
+  }
+
+  /** One entry link: its status says whether the value was entered. */
+  getEntryLink(org: string, project: string, environment: string, entryLinkId: string): Promise<EntryLink> {
+    return this.request("GET", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(environment)}/entry-links/${encodeURIComponent(entryLinkId)}`);
+  }
+
+  /** Cancel a pending entry link. */
+  cancelEntryLink(org: string, project: string, environment: string, entryLinkId: string): Promise<void> {
+    return this.request("DELETE", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(environment)}/entry-links/${encodeURIComponent(entryLinkId)}`);
+  }
+
+  /** The environment's own OAuth connections (capability oauth.connections, ADR-0062): no secret and no token of them. */
+  listOAuthConnections(
+    org: string,
+    project: string,
+    environment: string,
+  ): Promise<Page<OAuthConnection> & { redirectBase?: string | null }> {
+    return this.request("GET", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(environment)}/oauth-connections`);
+  }
+
+  createOAuthConnection(org: string, project: string, environment: string, input: OAuthConnectionInput): Promise<OAuthConnection> {
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(environment)}/oauth-connections`, input);
+  }
+
+  /** What a connection to this provider would pin, and the redirect URI to register there. */
+  discoverOAuthProvider(
+    org: string,
+    project: string,
+    environment: string,
+    input: { provider: OAuthProviderInput; grant?: OAuthGrant },
+  ): Promise<OAuthDiscovery> {
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(environment)}/oauth-connections/discovery`, input);
+  }
+
+  getOAuthConnection(org: string, project: string, environment: string, item: string): Promise<OAuthConnection> {
+    return this.request("GET", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(environment)}/oauth-connections/${encodeURIComponent(item)}`);
+  }
+
+  updateOAuthConnection(
+    org: string,
+    project: string,
+    environment: string,
+    item: string,
+    change: OAuthConnectionChange,
+  ): Promise<OAuthConnection> {
+    return this.request("PATCH", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(environment)}/oauth-connections/${encodeURIComponent(item)}`, change);
+  }
+
+  /** Begin connecting: where to send the browser. A person in their dashboard session only. */
+  startOAuthAuthorization(
+    org: string,
+    project: string,
+    environment: string,
+    item: string,
+    input: { confirmAccountChange?: boolean; expectedVersionId?: string } = {},
+  ): Promise<OAuthAuthorization> {
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(environment)}/oauth-connections/${encodeURIComponent(item)}/authorizations`, input);
+  }
+
+  completeOAuthAuthorization(
+    org: string,
+    project: string,
+    environment: string,
+    item: string,
+    answer: OAuthAuthorizationAnswer,
+  ): Promise<OAuthAuthorizationOutcome> {
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(environment)}/oauth-connections/${encodeURIComponent(item)}/authorizations/complete`, answer);
+  }
+
+  refreshOAuthConnection(org: string, project: string, environment: string, item: string): Promise<OAuthRefresh> {
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(environment)}/oauth-connections/${encodeURIComponent(item)}/refresh`);
+  }
+
+  /** Revokes its tokens at the provider, unless told not to, and forgets them here in every case. */
+  disconnectOAuthConnection(
+    org: string,
+    project: string,
+    environment: string,
+    item: string,
+    input: { revokeAtProvider?: boolean } = {},
+  ): Promise<OAuthDisconnection> {
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/environments/${encodeURIComponent(environment)}/oauth-connections/${encodeURIComponent(item)}/disconnect`, input);
+  }
+
   setValue(
     org: string,
     project: string,
     environment: string,
     item: string,
-    input: { value: string; expectedVersionId?: string },
+    /** A value, or the seed of one-time codes as an otpauth:// URI (capability values.totp; an older server refuses it). */
+    input: ({ value: string } | { otpauth: string }) & { expectedVersionId?: string },
     opts: { idempotencyKey?: string } = {},
   ): Promise<ValueVersion> {
     return this.request(
@@ -582,7 +945,8 @@ export class VarlatchClient {
     project: string,
     environment: string,
     item: string,
-    input: { value: string; expectedVersionId?: string; graceSeconds?: number },
+    /** Of a seed of one-time codes, to another seed: otpauth (capability values.totp). */
+    input: ({ value: string } | { otpauth: string }) & { expectedVersionId?: string; graceSeconds?: number },
   ): Promise<ValueRotation> {
     return this.request(
       "POST",
@@ -632,13 +996,18 @@ export class VarlatchClient {
     org: string,
     project: string,
     environment: string,
-    request: ({ items: string[] } | { scope: "all-authorized-secrets" }) & { purpose?: DisclosurePurpose },
+    request:
+      | (({ items: string[] } | { scope: "all-authorized-secrets" }) & { purpose?: DisclosurePurpose; totpSeeds?: undefined })
+      /** Also the seeds of one-time codes among the items, each as its otpauth:// URI (capability values.totp). */
+      | { items: string[]; totpSeeds: true },
   ): Promise<{
     items: {
       name: string;
       versionId: string;
       value: string;
       retiring?: { versionId: string; value: string };
+      /** Present when value is a seed. */
+      totp?: OneTimeCode;
     }[];
     withheld: string[];
     /** Present when the caller also holds config.metadata.read. */
@@ -677,6 +1046,8 @@ export class VarlatchClient {
     environment: string,
     changes: (
       | { op: "set"; item: string; value: string; expectedVersionId?: string }
+      /** The seed of one-time codes (capability values.totp). */
+      | { op: "set"; item: string; otpauth: string; expectedVersionId?: string }
       | { op: "delete"; item: string; expectedVersionId?: string }
     )[],
     opts: { idempotencyKey?: string } = {},
@@ -732,23 +1103,33 @@ export class VarlatchClient {
     );
   }
 
-  /** The token is returned once; `id` (servers with invitations.manage) is what list and revoke use. */
+  /**
+   * The token is returned once; `id` (servers with invitations.manage) is what list and revoke use.
+   * `groups` are group and team IDs the invitee joins when they accept (capability
+   * invitations.groups; naming any needs policy.manage too). An older server ignores them:
+   * check the capability before offering it. Left out when empty, so the request is the one
+   * any server accepts.
+   */
   createInvitation(
     org: string,
-    input: { name: string; role: "admin" | "member" },
-  ): Promise<{ id?: string; token: string; expiresAt: string }> {
-    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/invitations`, input);
+    input: { name: string; role: OrgRole; groups?: string[] },
+  ): Promise<{ id?: string; token: string; expiresAt: string; groups?: InvitationGroup[] }> {
+    const { groups, ...rest } = input;
+    const body = groups && groups.length > 0 ? { ...rest, groups } : rest;
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/invitations`, body);
   }
 
   /**
    * The organization's invitations, newest first (capability
    * invitations.manage): pending only unless `status` is "all". Metadata
-   * only, never a token.
+   * only, never a token. `groupsReported` is true from a server that reports
+   * each invitation's groups (an item without `groups` then names none);
+   * an older server omits it.
    */
   listInvitations(
     org: string,
     opts: { status?: "pending" | "all"; limit?: number; cursor?: string } = {},
-  ): Promise<{ items: Invitation[]; nextCursor: string | null }> {
+  ): Promise<{ items: Invitation[]; nextCursor: string | null; groupsReported?: boolean }> {
     const params = new URLSearchParams();
     if (opts.status) params.set("status", opts.status);
     if (opts.limit) params.set("limit", String(opts.limit));
@@ -777,12 +1158,16 @@ export class VarlatchClient {
     );
   }
 
-  /** Admin or member (capability members.lifecycle); the last admin cannot be demoted. */
+  /**
+   * Admin, member or viewer (capability members.lifecycle): a higher role is
+   * a promotion, refused while the Organization is frozen; the last admin
+   * cannot be demoted.
+   */
   changeMemberRole(
     org: string,
     member: string,
-    role: "admin" | "member",
-  ): Promise<{ identityId: string; role: "admin" | "member"; previousRole: "admin" | "member" }> {
+    role: OrgRole,
+  ): Promise<{ identityId: string; role: OrgRole; previousRole: OrgRole }> {
     return this.request(
       "PATCH",
       `/v1/organizations/${encodeURIComponent(org)}/members/${encodeURIComponent(member)}`,
@@ -822,6 +1207,11 @@ export class VarlatchClient {
     return this.request("GET", `/v1/organizations/${encodeURIComponent(org)}/requirements`);
   }
 
+  /**
+   * Edit a Requirement in place. While the Organization enforces
+   * requirement-protection, an edit that changes anything needs a step-up
+   * approval: STEP_UP_REQUIRED, which onStepUp handles.
+   */
   updateRequirement(
     org: string,
     requirementId: string,
@@ -851,6 +1241,11 @@ export class VarlatchClient {
     });
   }
 
+  /**
+   * Revoke a Requirement. While the Organization enforces
+   * requirement-protection, the server answers STEP_UP_REQUIRED, which
+   * onStepUp handles (or the error surfaces).
+   */
   deleteRequirement(org: string, requirementId: string): Promise<void> {
     return this.request(
       "DELETE",
@@ -858,6 +1253,13 @@ export class VarlatchClient {
     );
   }
 
+  /**
+   * Create a machine identity; a service, workload or broker identity gets
+   * its first credential, returned once. While the Organization enforces
+   * credential-lifetime, that credential gets its default lifetime when no
+   * credentialTtlSeconds is given, and one above its maximum is refused with
+   * CREDENTIAL_LIFETIME_EXCEEDED.
+   */
   createIdentity(
     org: string,
     input: {
@@ -877,11 +1279,16 @@ export class VarlatchClient {
     input: {
       agentIdentityId: string;
       items: string[];
+      /** Hosts; or pages (web:https://host/path) and applications (app:name@broker), capability capabilities.destination-kinds. */
       destinations: string[];
-      /** Per item, 1 to 4 substitution targets (header:, query:, json:, form:). */
+      /** Per item, 1 to 4 substitution targets (header:, query:, json:, form:; pipe: and field:, capability capabilities.target-kinds). */
       targets: Record<string, string[]>;
       ttlSeconds: number;
       runId?: string;
+      /** The Broker it is for, when not the caller (capability capabilities.delegate). */
+      brokerIdentityId?: string;
+      /** Exercised once (capability capabilities.single-use; an older server ignores it). */
+      singleUse?: boolean;
       /** Agent-safe strict preflight: the state the preflight retrieval saw. */
       precondition?: {
         projectId: string;
@@ -919,9 +1326,21 @@ export class VarlatchClient {
     capabilityId: string,
     input: {
       capabilitySecret: string;
-      destination: { host: string; port: number };
+      /**
+       * Where the values go: a host, or (capability capabilities.destination-kinds, ADR-0064) the page whose field
+       * it is, as the browser has its address, or an application on this machine. Report what is there, not what
+       * should be. An older server refuses the last two.
+       */
+      destination: { host: string; port: number } | { url: string; topUrl?: string } | { app: string };
       /** Each substitution the Broker will make: an item and one of its recorded targets. */
       placements: { item: string; target: string }[];
+      /**
+       * Still valid for this long: one-time codes among the items, else the next one (capability values.totp), and
+       * access tokens of OAuth connections, else refreshed first (capability oauth.connections).
+       */
+      minValiditySeconds?: number;
+      /** One-time codes among the items: none given before, else RATE_LIMITED (capability values.totp). */
+      fresh?: boolean;
     },
   ): Promise<CapabilityExercise> {
     return this.request(
@@ -962,7 +1381,10 @@ export class VarlatchClient {
   /**
    * Issue another service credential for an in-org service, workload, or
    * broker identity (identity.manage; capability identity.credentials.issue).
-   * The token is in the response only: it is never retrievable again.
+   * The token is in the response only: it is never retrievable again. While
+   * the Organization enforces credential-lifetime, a request without
+   * ttlSeconds gets its default lifetime, and one above its maximum is
+   * refused with CREDENTIAL_LIFETIME_EXCEEDED.
    */
   issueMachineCredential(
     org: string,
@@ -994,10 +1416,28 @@ export class VarlatchClient {
 
   /**
    * The caller's own role and organization-level actions in `org`
-   * (organization.read; capability organizations.permissions).
+   * (organization.read; capability organizations.permissions). `signal`
+   * aborts the request (the dashboard gives up on one that a newer read
+   * replaced, or that took too long).
    */
-  myOrganizationPermissions(org: string): Promise<OrganizationPermissions> {
-    return this.request("GET", `/v1/organizations/${encodeURIComponent(org)}/me/permissions`);
+  myOrganizationPermissions(org: string, options: { signal?: AbortSignal } = {}): Promise<OrganizationPermissions> {
+    return this.request("GET", `/v1/organizations/${encodeURIComponent(org)}/me/permissions`, undefined, {}, options.signal);
+  }
+
+  /**
+   * The caller's own role, project-scoped actions, and per-environment
+   * actions on `project` in `org` (project.read; capability
+   * projects.permissions). Actions constrained by an active Tailnet
+   * Requirement appear in `conditionalActions`.
+   */
+  myProjectPermissions(org: string, project: string, options: { signal?: AbortSignal } = {}): Promise<ProjectPermissions> {
+    return this.request(
+      "GET",
+      `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}/permissions`,
+      undefined,
+      {},
+      options.signal,
+    );
   }
 
   /**
@@ -1010,9 +1450,22 @@ export class VarlatchClient {
   }
 
   /**
+   * The Organization's configured destinations this installation's outbound
+   * policy refuses: kind, name, host, reason and since when
+   * (organization.manage; capability security.refused-destinations). Never
+   * the host's allow list or a resolved address.
+   */
+  refusedDestinations(org: string): Promise<RefusedDestinations> {
+    return this.request("GET", `/v1/organizations/${encodeURIComponent(org)}/security/refused-destinations`);
+  }
+
+  /**
    * Change one Security Control. Loosening needs a step-up approval: the
    * server answers STEP_UP_REQUIRED, which onStepUp handles (or the error
-   * surfaces). enforce is refused with CONTROL_MODE_UNAVAILABLE for now.
+   * surfaces). enforce is accepted only for a control this server can
+   * enforce (capability security.enforce.<control>, the control's
+   * availableModes); for the others it is refused with
+   * CONTROL_MODE_UNAVAILABLE.
    */
   changeSecurityControl(
     org: string,
@@ -1024,6 +1477,44 @@ export class VarlatchClient {
       `/v1/organizations/${encodeURIComponent(org)}/security/controls/${encodeURIComponent(control)}`,
       input,
     );
+  }
+
+  /**
+   * The Organization's audit export to object storage and its status, and
+   * whether the host operator left audit export on (organization.manage;
+   * capability audit.storage-export, ADR-0056). Never the key.
+   */
+  getAuditExport(org: string): Promise<AuditExportStatus> {
+    return this.request("GET", `/v1/organizations/${encodeURIComponent(org)}/audit-export`);
+  }
+
+  /** Create the Organization's audit export; the destination is probed first. Needs no approval. */
+  createAuditExport(org: string, input: AuditExportCreateInput): Promise<AuditExport> {
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/audit-export`, input);
+  }
+
+  /**
+   * Change the export's destination or retention. A destination change, a
+   * shorter or removed retention, or compliance to governance always needs
+   * a step-up approval (STEP_UP_REQUIRED, handled by onStepUp).
+   */
+  changeAuditExport(org: string, input: AuditExportChangeInput): Promise<AuditExportChange> {
+    return this.request("PATCH", `/v1/organizations/${encodeURIComponent(org)}/audit-export`, input);
+  }
+
+  /** Replace the export's key: always needs a step-up approval. */
+  replaceAuditExportCredential(org: string, input: AuditExportCredentialChange): Promise<AuditExport> {
+    return this.request("PUT", `/v1/organizations/${encodeURIComponent(org)}/audit-export/credential`, input);
+  }
+
+  /** Remove the export: always needs a step-up approval. What was delivered stays at the destination. */
+  removeAuditExport(org: string, expectedVersion: number): Promise<AuditExport> {
+    return this.request("DELETE", `/v1/organizations/${encodeURIComponent(org)}/audit-export?expectedVersion=${encodeURIComponent(String(expectedVersion))}`);
+  }
+
+  /** Probe a destination without saving anything: with the key given, or the live export's own key for its own destination. */
+  checkAuditExport(org: string, input: AuditExportCheckInput): Promise<AuditExportCheck> {
+    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/audit-export/check`, input);
   }
 
   /**
@@ -1084,7 +1575,16 @@ export class VarlatchClient {
   createOidcBinding(
     org: string,
     identityId: string,
-    input: { issuer: string; audience: string; subject: string; claims?: Record<string, string> },
+    input: {
+      issuer: string;
+      audience: string;
+      subject: string;
+      claims?: Record<string, string>;
+      /** Limits (capability auth.oidc.limits; an older server ignores them). */
+      exerciseOnly?: boolean;
+      runIdClaim?: string;
+      singleExchange?: boolean;
+    },
   ): Promise<OidcBinding> {
     return this.request(
       "POST",
@@ -1122,12 +1622,14 @@ export class VarlatchClient {
    * DeviceSignInRedirectError. `signal` bounds the request.
    */
   private async deviceRequest(path: string, body: unknown, signal: AbortSignal | undefined): Promise<Response> {
+    const sent = {
+      ...(this.userAgent ? { "User-Agent": this.userAgent } : {}),
+      "Content-Type": "application/json",
+    };
+    checkRequest(`${this.server}${path}`, sent);
     const res = await this.fetchImpl(`${this.server}${path}`, {
       method: "POST",
-      headers: {
-        ...(this.userAgent ? { "User-Agent": this.userAgent } : {}),
-        "Content-Type": "application/json",
-      },
+      headers: sent,
       body: JSON.stringify(body),
       redirect: "manual",
       ...(signal ? { signal } : {}),
@@ -1311,12 +1813,63 @@ export class VarlatchClient {
     return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/github-app/registrations`, { account });
   }
 
-  /** Complete it with the state and GitHub's code. */
-  completeGitHubAppRegistration(
+  /**
+   * Complete it with the state and GitHub's code. The callback is never
+   * repeated: when the attachment needs a step-up approval (ADR-0054
+   * amendment D), the server answers STEP_UP_REQUIRED naming the
+   * registration, and once onStepUp resolves true, the attachment is
+   * repeated on its own route with the approval. Without a handler, or when
+   * it resolves false, the STEP_UP_REQUIRED error surfaces, its details
+   * naming `registrationId` for attachGitHubAppRegistration.
+   */
+  async completeGitHubAppRegistration(
     org: string,
     input: { state: string; code: string },
   ): Promise<GitHubAppRegistrationRegistered | GitHubAppRegistrationRefused | GitHubAppRegistrationFailed> {
-    return this.request("POST", `/v1/organizations/${encodeURIComponent(org)}/github-app/registrations/complete`, input);
+    const path = `/v1/organizations/${encodeURIComponent(org)}/github-app/registrations/complete`;
+    try {
+      // Never with an approval, and never repeated by the step-up handler.
+      return await this.requestRiding("POST", path, input, {});
+    } catch (err) {
+      const approval = stepUpApproval(err);
+      const registrationId = (err as VarlatchApiError).details?.registrationId;
+      if (!approval || !this.onStepUp || typeof registrationId !== "string") throw err;
+      if (!(await this.onStepUp(approval))) throw err;
+      return this.request("POST", this.attachPath(org, registrationId), undefined, { [APPROVAL_HEADER]: approval.id });
+    }
+  }
+
+  private attachPath(org: string, registrationId: string): string {
+    return `/v1/organizations/${encodeURIComponent(org)}/github-app/registrations/${encodeURIComponent(registrationId)}/attach`;
+  }
+
+  /**
+   * Attach a pending registration (ADR-0054 amendment D): after an
+   * approval was not given at completion, or to try again after a
+   * transient failure. Asks for its own approval when one is needed.
+   */
+  attachGitHubAppRegistration(
+    org: string,
+    registrationId: string,
+  ): Promise<GitHubAppRegistrationRegistered | GitHubAppRegistrationRefused> {
+    return this.request("POST", this.attachPath(org, registrationId));
+  }
+
+  /**
+   * Discard a pending registration: its key is deleted; the App stays on
+   * GitHub. `state` says what the server found under the registration's
+   * lock: `attached` means the App is this organization's (no `deleteUrl`).
+   */
+  discardGitHubAppRegistration(
+    org: string,
+    registrationId: string,
+  ): Promise<{
+    discarded: boolean;
+    state: "discarded" | "attached" | "ended" | "waiting";
+    deleteUrl: string | null;
+    app: { githubAppId: number; slug: string } | null;
+  }> {
+    return this.request("DELETE", `/v1/organizations/${encodeURIComponent(org)}/github-app/registrations/${encodeURIComponent(registrationId)}`);
   }
 
   importGitHubApp(org: string, input: { appId: number; privateKey: string }): Promise<GitHubAppRegistrationRegistered | GitHubAppImportFailed> {
@@ -1349,6 +1902,107 @@ export class VarlatchClient {
       "DELETE",
       `/v1/organizations/${encodeURIComponent(org)}/platform-connections/${encodeURIComponent(connectionId)}`,
     );
+  }
+
+  // ---- Moving an existing app in
+
+  private projectPath(org: string, project: string): string {
+    return `/v1/organizations/${encodeURIComponent(org)}/projects/${encodeURIComponent(project)}`;
+  }
+
+  /**
+   * Plan moving an existing Coolify application into a new root environment
+   * of `project`: read-only on the platform, it stages the move and answers
+   * its projection (names, states and reasons, never a value). An admin
+   * names the Connection, the application and the new environment; a member
+   * holding config.sync.import names an import allowance only.
+   */
+  planMove(
+    org: string,
+    project: string,
+    input:
+      | { connectionId: string; applicationUuid: string; environmentName: string; environmentTier: Tier }
+      | { allowanceId: string },
+  ): Promise<SyncMove> {
+    return this.request("POST", `${this.projectPath(org, project)}/moves`, input);
+  }
+
+  /** A planned move, while its record lives (30 days). */
+  getMove(org: string, project: string, moveId: string, options: { signal?: AbortSignal } = {}): Promise<SyncMove> {
+    return this.request("GET", `${this.projectPath(org, project)}/moves/${encodeURIComponent(moveId)}`, undefined, {}, options.signal);
+  }
+
+  /** The project's moves the caller may see, newest first, in every state, a page at a time. */
+  listMoves(
+    org: string,
+    project: string,
+    opts: { limit?: number; cursor?: string; signal?: AbortSignal } = {},
+  ): Promise<Page<SyncMove>> {
+    const params = new URLSearchParams();
+    if (opts.limit) params.set("limit", String(opts.limit));
+    if (opts.cursor) params.set("cursor", opts.cursor);
+    const query = params.size ? `?${params}` : "";
+    return this.request("GET", `${this.projectPath(org, project)}/moves${query}`, undefined, {}, opts.signal);
+  }
+
+  /**
+   * Hand a staged move over: the environment, its Secrets and the Sync
+   * Target are created when nothing changed since the plan. Only its
+   * planner, from a dashboard session, and always with a step-up approval:
+   * STEP_UP_REQUIRED, which onStepUp handles. MOVE_CHANGED when the move
+   * was invalidated instead.
+   */
+  handoverMove(org: string, project: string, moveId: string): Promise<SyncMove> {
+    return this.request("POST", `${this.projectPath(org, project)}/moves/${encodeURIComponent(moveId)}/handover`);
+  }
+
+  /** Undo a handed-over move, in Varlatch only; answers the undone move and a report per item. */
+  undoMove(org: string, project: string, moveId: string): Promise<SyncMoveUndo> {
+    return this.request("POST", `${this.projectPath(org, project)}/moves/${encodeURIComponent(moveId)}/undo`);
+  }
+
+  /** Remove the environment an undone move created, when it holds nothing but what the move wrote. */
+  removeMoveEnvironment(org: string, project: string, moveId: string): Promise<void> {
+    return this.request("POST", `${this.projectPath(org, project)}/moves/${encodeURIComponent(moveId)}/remove-environment`);
+  }
+
+  /** Discard a move that was not handed over (staged, or invalidated by a handover). */
+  discardMove(org: string, project: string, moveId: string): Promise<SyncMove> {
+    return this.request("POST", `${this.projectPath(org, project)}/moves/${encodeURIComponent(moveId)}/discard`);
+  }
+
+  /** The project's import allowances, newest first, in every state. */
+  listProjectImportAllowances(org: string, project: string, options: { signal?: AbortSignal } = {}): Promise<Page<ImportAllowance>> {
+    return this.request("GET", `${this.projectPath(org, project)}/import-allowances`, undefined, {}, options.signal);
+  }
+
+  /** The import allowances for applications behind one Connection, newest first. */
+  listConnectionImportAllowances(org: string, connectionId: string, options: { signal?: AbortSignal } = {}): Promise<Page<ImportAllowance>> {
+    return this.request(
+      "GET",
+      `/v1/organizations/${encodeURIComponent(org)}/platform-connections/${encodeURIComponent(connectionId)}/import-allowances`,
+      undefined,
+      {},
+      options.signal,
+    );
+  }
+
+  /**
+   * Allow a member to move one application into `project`, once. Only an
+   * Organization admin, from a dashboard session, and always with a
+   * step-up approval: STEP_UP_REQUIRED, which onStepUp handles.
+   */
+  createImportAllowance(
+    org: string,
+    project: string,
+    input: { connectionId: string; applicationUuid: string; environmentName: string; environmentTier: Tier },
+  ): Promise<ImportAllowance> {
+    return this.request("POST", `${this.projectPath(org, project)}/import-allowances`, input);
+  }
+
+  /** Revoke an import allowance nobody used yet. */
+  revokeImportAllowance(org: string, project: string, allowanceId: string): Promise<ImportAllowance> {
+    return this.request("POST", `${this.projectPath(org, project)}/import-allowances/${encodeURIComponent(allowanceId)}/revoke`);
   }
 
   listOrgSyncTargets(org: string): Promise<Page<SyncTarget>> {
@@ -1488,6 +2142,140 @@ export class VarlatchClient {
   }
 
   /**
+   * Installation Admin only: look for a newer release now (a
+   * launcher-managed container, capability installation.release-check);
+   * answers the release as getInstallationRelease does.
+   */
+  checkInstallationRelease(): Promise<InstallationRelease> {
+    return this.request("POST", "/v1/installation/release/check");
+  }
+
+  /**
+   * Installation Admin only: the last upgrade request the web app filed and
+   * how far the host got with it (capability installation.upgrade, ADR-0065
+   * phase 2).
+   */
+  getUpgradeRequest(): Promise<UpgradeRequestState> {
+    return this.request("GET", "/v1/installation/upgrade-request");
+  }
+
+  /**
+   * Installation Admin only, from the dashboard: ask the host to upgrade to
+   * `version`, the release the Release tab offers, as request `requestId`
+   * (a fresh `upr_` id). Always a step-up approval with a trusted passkey
+   * (STEP_UP_REQUIRED, which onStepUp handles), bound to this request.
+   * `withoutOffsiteBackup` (managed container only) carries the admin's
+   * confirmation to upgrade without an off-site copy; the approval is bound
+   * to it, and the server accepts it only when no off-site destination can
+   * be used.
+   */
+  requestUpgrade(version: string, requestId: string, opts: { withoutOffsiteBackup?: boolean } = {}): Promise<UpgradeRequestState> {
+    const body: { version: string; requestId: string; withoutOffsiteBackup?: true } = { version, requestId };
+    if (opts.withoutOffsiteBackup) body.withoutOffsiteBackup = true;
+    return this.request("POST", "/v1/installation/upgrade-request", body);
+  }
+
+  /**
+   * requestUpgrade on a hosted-only installation (the release's
+   * `readCredential` is true; ADR-0040): the upgrade gate checks the
+   * pre-upgrade archive's hosted copy with a read credential pasted for this
+   * one upgrade, a Download Token or an Archive Read Key file's content. It
+   * travels once, with the approved request: the request is first sent
+   * without it (STEP_UP_REQUIRED, which onStepUp handles), and
+   * `readCredential` is called for it only then, so the caller can clear its
+   * copy as soon as it is sent.
+   */
+  async requestUpgradeWithReadCredential(
+    version: string,
+    requestId: string,
+    readCredential: () => { kind: "token" | "key"; value: string },
+  ): Promise<UpgradeRequestState> {
+    const path = "/v1/installation/upgrade-request";
+    try {
+      return await this.requestApproved<UpgradeRequestState>("POST", path, { version, requestId }, {});
+    } catch (err) {
+      const approval = stepUpApproval(err);
+      if (!approval || !this.onStepUp) throw err;
+      if (!(await this.onStepUp(approval))) throw err;
+      // Exactly once: never repeated, not even through a maintenance window,
+      // and SEND_ONCE tells a custom fetch never to send it again either.
+      const res = await this.requestOnce(
+        "POST",
+        path,
+        { version, requestId, readCredential: readCredential() },
+        { [APPROVAL_HEADER]: approval.id },
+        undefined,
+        true,
+      );
+      return this.finish<UpgradeRequestState>(res);
+    }
+  }
+
+  /**
+   * Installation Admin only: cancel the pending request; `cancelled` is false
+   * when the host had taken it already.
+   */
+  cancelUpgradeRequest(requestId: string): Promise<UpgradeRequestState> {
+    return this.request("POST", `/v1/installation/upgrade-request/${encodeURIComponent(requestId)}/cancel`);
+  }
+
+  /**
+   * Installation Admin only (capability installation.upgrade-plan): upgrade through `versions`, the
+   * start of the release's `together`, one after the other, with one step-up
+   * approval that names them all. `planId` is a fresh `upl_` id;
+   * `withoutOffsiteBackup` is as for requestUpgrade, for every step.
+   */
+  requestUpgradePlan(planId: string, versions: string[], opts: { withoutOffsiteBackup?: boolean } = {}): Promise<UpgradeRequestState> {
+    const body: { planId: string; versions: string[]; withoutOffsiteBackup?: true } = { planId, versions };
+    if (opts.withoutOffsiteBackup) body.withoutOffsiteBackup = true;
+    return this.request("POST", "/v1/installation/upgrade-plan", body);
+  }
+
+  /**
+   * Installation Admin only: end the plan, and cancel its step under way
+   * where that is still possible; `cancelled` is false when that step goes on.
+   */
+  cancelUpgradePlan(planId: string): Promise<UpgradeRequestState> {
+    return this.request("POST", `/v1/installation/upgrade-plan/${encodeURIComponent(planId)}/cancel`);
+  }
+
+  /**
+   * Installation Admin only: submit the second passkey step-up approval for an
+   * irreversible container upgrade after its pre-flight backup succeeds
+   * (ADR-0076 Decisions 4 and 6).
+   */
+  confirmUpgradeRequest(requestId: string): Promise<UpgradeRequestState> {
+    return this.request("POST", `/v1/installation/upgrade-request/${encodeURIComponent(requestId)}/confirm`);
+  }
+
+  /**
+   * Installation Admin only: VARLATCH_OUTBOUND_ALLOW as parsed, with
+   * doctor's warnings, and every refused destination by Organization, with
+   * the value that would allow the refused names (capability
+   * installation.outbound). Read-only: the allow list is set on the host.
+   */
+  getInstallationOutbound(): Promise<InstallationOutbound> {
+    return this.request("GET", "/v1/installation/outbound");
+  }
+
+  /**
+   * Installation Admins: the offline watcher's state as the running
+   * varlatchd holds it (capability installation.watcher, ADR-0072 Decision
+   * 7): this host's own facts (ready, held, the last beat sent and
+   * accepted, the last failure) apart from what the watcher service said
+   * (monitoring, reason, a pair-again code), and the coverage. Read-only:
+   * pairing is root's, on the host. Never a credential.
+   */
+  getInstallationWatcher(): Promise<InstallationWatcher> {
+    return this.request("GET", "/v1/installation/watcher");
+  }
+
+  /** Installation Admins: client-side replica health, including the last self-check. */
+  getInstallationReplication(): Promise<InstallationReplication> {
+    return this.request("GET", "/v1/installation/replication");
+  }
+
+  /**
    * Installation Admins: the tailnet listeners as configured and as
    * varlatchd last observed them, with the time of that check. `tailnet` is
    * null when varlatchd serves no tailnet listener. Server-side checks only:
@@ -1524,6 +2312,15 @@ export class VarlatchClient {
 
   revokeMyCredential(credentialId: string): Promise<void> {
     return this.request("DELETE", `/v1/me/credentials/${encodeURIComponent(credentialId)}`);
+  }
+
+  /**
+   * Signs out every other browser of the caller: ends each of its browser
+   * sessions but the one the presenting browser bearer comes from. CLI
+   * credentials and tokens are left alone.
+   */
+  signOutOtherSessions(): Promise<{ endedSessions: number }> {
+    return this.request("POST", "/v1/me/sessions/sign-out-others");
   }
 
   /**
@@ -1568,6 +2365,163 @@ export class VarlatchClient {
   /** Confirm an unconfirmed passkey with an assertion by a trusted one over the started challenge. */
   confirmMyPasskey(passkeyId: string, assertion: unknown): Promise<OwnPasskey> {
     return this.request("POST", `/v1/me/passkeys/${encodeURIComponent(passkeyId)}/confirmation`, { assertion });
+  }
+
+  /** The caller's machines and their CLI sessions without remote renewal (ADR-0082 Decision 1; varlatchd only). */
+  listMyMachines(): Promise<{ machines: MyMachine[]; sessions: MyMachineSession[]; remembering: MyMachineRemembering }> {
+    return this.request("GET", "/v1/me/machines");
+  }
+
+  /** Rename one of the caller's machines; a name another holds is VALIDATION_FAILED, reason name-taken. */
+  renameMyMachine(machineId: string, name: string): Promise<void> {
+    return this.request("PATCH", `/v1/me/machines/${encodeURIComponent(machineId)}`, { name });
+  }
+
+  /** Start remembering one of the caller's machines (ADR-0082 Decision 2): a challenge over the caller's trusted passkeys. */
+  startRememberMyMachine(machineId: string): Promise<ApprovalOptions> {
+    return this.request("POST", `/v1/me/machines/${encodeURIComponent(machineId)}/remember/options`);
+  }
+
+  /** Remember a machine with an assertion over the started challenge: it can then ask long after its session ended. */
+  rememberMyMachine(machineId: string, assertion: unknown): Promise<void> {
+    return this.request("POST", `/v1/me/machines/${encodeURIComponent(machineId)}/remember`, { assertion });
+  }
+
+  /** Stop remembering a machine; no passkey. */
+  forgetMyMachine(machineId: string): Promise<void> {
+    return this.request("DELETE", `/v1/me/machines/${encodeURIComponent(machineId)}/remember`);
+  }
+
+  /** The caller's pending remote renewal requests, newest first (ADR-0074 Decision 3; varlatchd only). */
+  listMyRenewals(): Promise<{ items: PendingRenewal[] }> {
+    return this.request("GET", "/v1/me/renewals");
+  }
+
+  /**
+   * One of the caller's renewal requests, with the quote approving it would
+   * give. Another account's, or none, is RESOURCE_NOT_FOUND, which never says
+   * whether it exists.
+   */
+  getMyRenewal(renewalId: string): Promise<RenewalPage> {
+    return this.request("GET", `/v1/me/renewals/${encodeURIComponent(renewalId)}`);
+  }
+
+  /** Start approving: a challenge over the caller's trusted passkeys, bound to the quote the page showed. */
+  startRenewalApproval(renewalId: string, quote: { quotedExpiresAt: string; settingsVersion: number }): Promise<ApprovalOptions> {
+    return this.request("POST", `/v1/me/renewals/${encodeURIComponent(renewalId)}/options`, quote);
+  }
+
+  /** Approve with an assertion over the started challenge; answers the request's page after the attempt. */
+  approveRenewal(renewalId: string, assertion: unknown): Promise<RenewalPage> {
+    return this.request("POST", `/v1/me/renewals/${encodeURIComponent(renewalId)}/approve`, { assertion });
+  }
+
+  /** One challenge for several requests (ADR-0082 Decision 4): `renewals` names those it is for; the others are no longer pending or show an outdated time. */
+  startSeveralRenewalApprovals(requests: ChosenRenewal[]): Promise<ApprovalOptions & { renewals: string[] }> {
+    return this.request("POST", "/v1/me/renewal-approvals/options", { requests });
+  }
+
+  /** Approve exactly the requests startSeveralRenewalApprovals named; each is answered by itself. */
+  approveSeveralRenewals(requests: ChosenRenewal[], assertion: unknown): Promise<{ results: RenewalResult[] }> {
+    return this.request("POST", "/v1/me/renewal-approvals", { requests, assertion });
+  }
+
+  /** Deny a renewal request; no passkey. */
+  denyRenewal(renewalId: string): Promise<RenewalPage> {
+    return this.request("POST", `/v1/me/renewals/${encodeURIComponent(renewalId)}/deny`);
+  }
+
+  /** One of the caller's machine enrollments, for its confirmation page. */
+  getMyRenewalEnrollment(enrollmentId: string): Promise<RenewalEnrollmentPage> {
+    return this.request("GET", `/v1/me/renewal-enrollments/${encodeURIComponent(enrollmentId)}`);
+  }
+
+  /** Start confirming a machine enrollment: a challenge over the caller's trusted passkeys, user verification required. */
+  startRenewalEnrollmentConfirmation(enrollmentId: string, remember = false): Promise<ApprovalOptions> {
+    return this.request("POST", `/v1/me/renewal-enrollments/${encodeURIComponent(enrollmentId)}/options${remember ? "?remember=true" : ""}`);
+  }
+
+  /** Confirm a machine enrollment with an assertion over the started challenge. */
+  confirmRenewalEnrollment(enrollmentId: string, assertion: unknown, name?: string, remember = false): Promise<RenewalEnrollment> {
+    return this.request("POST", `/v1/me/renewal-enrollments/${encodeURIComponent(enrollmentId)}/confirm`, { assertion, ...(name === undefined ? {} : { name }), ...(remember ? { remember } : {}) });
+  }
+
+  /** Turn remote renewal off for the chain of one of the caller's credentials. */
+  disableMyCredentialRemoteRenewal(credentialId: string): Promise<void> {
+    return this.request("POST", `/v1/me/credentials/${encodeURIComponent(credentialId)}/remote-renewal/disable`);
+  }
+
+  /** The caller's notification URL: whether one is set, and its host only (capability account.notification-url). */
+  getMyNotificationUrl(): Promise<NotificationUrlState> {
+    return this.request("GET", "/v1/me/notification-url");
+  }
+
+  /** Start setting or changing the notification URL: a challenge over the caller's trusted passkeys, bound to this URL. */
+  startNotificationUrlChange(url: string): Promise<ApprovalOptions> {
+    return this.request("POST", "/v1/me/notification-url/options", { url });
+  }
+
+  /** Set or change the notification URL with an assertion over the challenge started for it. */
+  setMyNotificationUrl(url: string, assertion: unknown): Promise<NotificationUrlState> {
+    return this.request("PUT", "/v1/me/notification-url", { url, assertion });
+  }
+
+  /** Clear the notification URL; no passkey. */
+  clearMyNotificationUrl(): Promise<void> {
+    return this.request("DELETE", "/v1/me/notification-url");
+  }
+
+  /** The caller's phone notifications: the browsers they go to, and the key a browser subscribes with (capability account.push). */
+  getMyPush(): Promise<PushState> {
+    return this.request("GET", "/v1/me/push");
+  }
+
+  /** Start notifying this browser: a challenge over the caller's trusted passkeys, bound to this subscription. */
+  startMyPushSubscription(subscription: PushSubscriptionInput): Promise<ApprovalOptions> {
+    return this.request("POST", "/v1/me/push/options", subscription);
+  }
+
+  /** Notify this browser, with an assertion over the challenge started for it. model is the device's ("Pixel 9a"), when known. */
+  addMyPushSubscription(subscription: PushSubscriptionInput, assertion: unknown, model?: string): Promise<PushState> {
+    return this.request("POST", "/v1/me/push", { ...subscription, assertion, model });
+  }
+
+  /** This browser signed in again with its subscription. kept is false when the server has none for it. */
+  keepMyPushSubscription(endpoint: string, model?: string): Promise<{ kept: boolean }> {
+    return this.request("PUT", "/v1/me/push/session", { endpoint, model });
+  }
+
+  /** Rename one of the browsers the caller's messages go to. */
+  renameMyPushSubscription(id: string, name: string): Promise<void> {
+    return this.request("PATCH", `/v1/me/push/${encodeURIComponent(id)}`, { name });
+  }
+
+  /** Stop notifying one of the caller's browsers; no passkey. */
+  removeMyPushSubscription(id: string): Promise<void> {
+    return this.request("DELETE", `/v1/me/push/${encodeURIComponent(id)}`);
+  }
+
+  /** Send one of the caller's browsers a test notification now. */
+  testMyPushSubscription(id: string): Promise<{ result: "delivered" | "failed" | "gone" }> {
+    return this.request("POST", `/v1/me/push/${encodeURIComponent(id)}/test`);
+  }
+
+  /** Installation Admin only: the remote renewal settings (ADR-0074 Decisions 4 and 7). */
+  getRemoteRenewalSettings(): Promise<RemoteRenewalSettings> {
+    return this.request("GET", "/v1/installation/remote-renewal");
+  }
+
+  /** Installation Admin only: change the remote renewal settings; a changed expectedVersion is VERSION_CONFLICT. */
+  changeRemoteRenewalSettings(input: {
+    mode: RemoteRenewalSettings["mode"];
+    lengthSeconds: number;
+    chainMaxAgeSeconds: number;
+    remembered?: RemoteRenewalSettings["remembered"];
+    rememberedPeriodSeconds?: number;
+    rememberedSessionSeconds?: number;
+    expectedVersion?: number;
+  }): Promise<RemoteRenewalSettings> {
+    return this.request("PUT", "/v1/installation/remote-renewal", input);
   }
 
   createGrant(
@@ -1718,15 +2672,12 @@ export class VarlatchClient {
   }
 
   private async ndjson(path: string): Promise<string> {
-    const res = await this.fetchImpl(
-      `${this.server}${path}`,
-      {
-        headers: {
-          ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
-          ...(this.userAgent ? { "User-Agent": this.userAgent } : {}),
-        },
-      },
-    );
+    const sent = {
+      ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+      ...(this.userAgent ? { "User-Agent": this.userAgent } : {}),
+    };
+    checkRequest(`${this.server}${path}`, sent);
+    const res = await this.fetchImpl(`${this.server}${path}`, { headers: sent });
     this.noticeCredentialExpiry(res);
     if (!res.ok) {
       const body = (await res.json().catch(() => undefined)) as ApiError | undefined;

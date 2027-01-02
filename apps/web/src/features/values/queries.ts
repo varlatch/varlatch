@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useEffect, useMemo } from "react";
 import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import type { EffectiveConfiguration, Environment, SyncTarget, TailnetDevice } from "@varlatch/protocol";
-import type { Page, VarlatchClient } from "@varlatch/sdk";
+import type { EffectiveConfiguration, Environment, PlatformConnection, SyncTarget, TailnetDevice } from "@varlatch/protocol";
+import { VarlatchApiError, type Page, type VarlatchClient } from "@varlatch/sdk";
 import { useSession } from "../../lib/session";
 import { isTailnetDenial, isTailnetOnly } from "../../lib/tailnet";
 import { TailnetUnreachableError, tailnetReadKey, useTailnetConnection, type TailnetConnection } from "../../lib/tailnetConnection";
+import { isPermissionDeniedError, useKnownList, useOrganizationPermission, type KnownList } from "../access/shared";
+import { connectionsKey } from "../sync/keys";
 import { keys, useCapability } from "../projects/hooks";
 import { contractItemsOf, type ContractItemMeta, type ServerItem } from "./model";
 
@@ -15,18 +17,58 @@ import { contractItemsOf, type ContractItemMeta, type ServerItem } from "./model
  * disclosure call and stay in component memory (`useDisclosure`).
  */
 
+export type ContractStatus = "loading" | "ready" | "none" | "denied" | "error";
+
+/**
+ * The one reading of the active Contract query every view uses (the values
+ * grid, the environment page and header, and the project list). A refused or
+ * failed refetch wins over an answer cached before it, and a project without
+ * an active revision has none, whatever is cached.
+ */
+export function contractStatusOf(
+  query: { isPending: boolean; isError: boolean; error: unknown },
+  activeContractRevisionId: string | null | undefined,
+  enabled = true,
+): ContractStatus {
+  if (!enabled) return "loading";
+  if (activeContractRevisionId === null) return "none";
+  if (query.isPending) return "loading";
+  if (!query.isError) return "ready";
+  if (isPermissionDeniedError(query.error)) return "denied";
+  // No revision although the project's answer did not say: older servers.
+  if (activeContractRevisionId === undefined && query.error instanceof VarlatchApiError && query.error.status === 404) return "none";
+  return "error";
+}
+
 /** The active contract's items by name; a project without one has none. */
-export function useContractItems(org: string, project: string) {
+export function useContractItems(
+  org: string,
+  project: string,
+  activeContractRevisionId?: string | null,
+  enabled = true,
+) {
   const { api } = useSession();
+  const hasContract = activeContractRevisionId !== null;
   // Same key and query function as the Contract tab, so the caches agree.
   const query = useQuery({
     queryKey: keys.contract(org, project),
     queryFn: () => api.getActiveContract(org, project),
+    enabled: enabled && hasContract,
     retry: false,
   });
-  const items = useMemo(() => contractItemsOf(query.data), [query.data]);
+  const status = contractStatusOf(query, activeContractRevisionId, enabled);
+  const revision = status === "ready" ? query.data : undefined;
+  const items = useMemo(() => contractItemsOf(revision), [revision]);
   const byName = useMemo(() => new Map(items.map((i) => [i.name, i])), [items]);
-  return { items, byName, isLoading: query.isLoading, revision: query.data };
+  const known = status === "ready" || status === "none";
+  return {
+    items,
+    byName,
+    status,
+    known,
+    isLoading: status === "loading",
+    revision,
+  };
 }
 
 export type EnvValues = {
@@ -182,41 +224,50 @@ export function tailnetAccess(env: Environment | undefined, values: EnvValues | 
   return { isProtected, readable, blocked: isProtected && !readable, device: values?.viaTailnet, deviceRefused: values?.deviceRefused === true };
 }
 
-export function usePlatformConnections(org: string) {
+/** The organization's platform connections, as far as they are known. */
+export function usePlatformConnections(org: string): KnownList<PlatformConnection> {
   const { api } = useSession();
-  return useQuery({
-    queryKey: ["platform-connections", org],
+  const query = useQuery({
+    queryKey: connectionsKey(org),
     queryFn: () => api.listPlatformConnections(org),
     retry: false,
   });
+  return useKnownList(query, connectionsKey(org));
 }
 
-/** Sync targets of a project's environments, keyed by environment id. */
-export function useProjectSyncTargets(org: string, projectId: string): Map<string, SyncTarget[]> {
+/**
+ * Sync targets of a project's environments, keyed by environment id, and
+ * whether they are known: while not, an environment without an entry is
+ * not checked, not one without integrations.
+ */
+export function useProjectSyncTargets(org: string, projectId: string): { byEnv: Map<string, SyncTarget[]>; known: boolean } {
   const { api } = useSession();
-  const targets = useQuery({
+  const query = useQuery({
     queryKey: keys.orgSyncTargets(org),
     queryFn: () => api.listOrgSyncTargets(org),
     retry: false,
   });
-  return useMemo(() => {
+  const targets = useKnownList(query, keys.orgSyncTargets(org));
+  const byEnv = useMemo(() => {
     const map = new Map<string, SyncTarget[]>();
-    for (const t of targets.data?.items ?? []) {
+    for (const t of targets.items) {
       if (t.projectId !== projectId) continue;
       map.set(t.environmentId, [...(map.get(t.environmentId) ?? []), t]);
     }
     return map;
-  }, [targets.data, projectId]);
+  }, [targets.items, projectId]);
+  return { byEnv, known: targets.known };
 }
 
-/** One environment's sync targets (shares the layout's query). */
-export function useEnvSyncTargets(org: string, project: string, env: string) {
+/** One environment's sync targets (shares the layout's query), as far as they are known. */
+export function useEnvSyncTargets(org: string, project: string, env: string): KnownList<SyncTarget> {
   const { api } = useSession();
-  return useQuery({
+  const query = useQuery({
     queryKey: keys.syncTargets(org, project, env),
     queryFn: () => api.listSyncTargets(org, project, env),
     retry: false,
   });
+  return useKnownList(query, keys.syncTargets(org, project, env));
 }
 
 /** Event types that change a value here; reads, reveals and denials are not changes. */
@@ -232,9 +283,10 @@ const VALUE_CHANGES = ["value.written", "value.rotation_started"] as const;
 export function useItemChanges(org: string, environmentId: string) {
   const { api } = useSession();
   const supported = useCapability("audit.filters");
+  const auditRead = useOrganizationPermission(org, "audit.read");
   return useQuery({
     queryKey: ["item-changes", org, environmentId],
-    enabled: supported,
+    enabled: supported && auditRead !== "denied",
     retry: false,
     staleTime: 30_000,
     queryFn: async () => {

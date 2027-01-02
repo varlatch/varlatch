@@ -21,6 +21,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/installation/replication": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Installation Admin only, replica health on this host
+         * @description Read-only client-side replication health (ADR-0075). Reports capture, shipping, the last confirmed upload, the local queue, and self-check outcome. Requires capability `installation.replication`.
+         */
+        get: operations["getInstallationReplication"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/installation/watcher": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Installation Admin only, the offline watcher's state on this host
+         * @description What the running varlatchd knows of its heartbeats to the watcher service (ADR-0072 Decision 7), read-only: pair and unpair stay on the host (sudo varlatch admin watcher pair). The daemon's own facts (readiness, the hold, when a beat was last sent and accepted, the last failure) apart from what the watcher service said in its last accepted answer, and the coverage the host derives from both. Never the Watcher Credential or its file's content. Requires capability `installation.watcher` (a Go installation only).
+         */
+        get: operations["getInstallationWatcher"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/installation/listeners": {
         parameters: {
             query?: never;
@@ -53,6 +93,195 @@ export interface paths {
          * @description What `varlatch upgrade --check` on the host last recorded, compared with this server's version at read time. Read-only: upgrading stays on the host. Requires capability `installation.release`.
          */
         get: operations["getInstallationRelease"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/installation/release/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Installation Admin only, look for a newer release now
+         * @description Runs the daily release check now (a launcher-managed container, where varlatchd runs it) and answers the release as GET /installation/release does. A check that found no answer is in lastAttempt.failed. One check runs at a time (STATE_CHANGED with details.reason checking). A person signed in to the dashboard or the CLI only. Requires capability `installation.release-check`.
+         */
+        post: operations["checkInstallationRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/installation/upgrade-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Installation Admin only, the last upgrade request and how far the host got with it
+         * @description The request the web app last filed (ADR-0065), and its state as the host helper's status records and root's upgrade journal say it: waiting for the host, taken, verifying, backing up, restarting, checking, done, refused (with a reason class), failed, undone, interrupted, cancelled or expired. Display state: the host decides. Requires capability `installation.upgrade`. Cache-Control no-store.
+         */
+        get: operations["getInstallationUpgradeRequest"];
+        put?: never;
+        /**
+         * Installation Admin only, ask the host to upgrade to the next release
+         * @description Files an upgrade request for the host helper (ADR-0065 Decision 1): only the version, its id, who asked and when it expires (10 minutes). Offered only on a systemd host, from a dashboard session, for the release GET /v1/installation/release offers when every line of its pre-flight passes, the host helper's among them; otherwise STATE_CHANGED with details.reason (not-offered, pending). One request at a time. Always needs a step-up approval with a trusted passkey and user verification (operation installation.upgrade, STEP_UP_REQUIRED, then the same request with the Varlatch-Approval header), bound to this installation, the running release, the version and the request id, and used once. requestId is the client's, a fresh `upr_` id; one used before is STATE_CHANGED with details.reason request-id-used. Requires capability `installation.upgrade`.
+         *     When the backup destination is the hosted backup service alone (GET /v1/installation/release's readCredential is true), the upgrade gate checks the pre-upgrade archive's hosted copy with a read credential the Installation Admin pastes: readCredential, a Download Token or the content of an Archive Read Key file, sent once, with the approved request only (one sent before the step-up is VALIDATION_FAILED). varlatchd checks it against this host's newest confirmed delivery, holds it in memory only for this request (at most 30 minutes) and never writes, logs or returns it. Without one, STATE_CHANGED read-credential-needed; a check that refuses, STATE_CHANGED read-credential with details.check (refused, another-store, not-available, ambiguous, budget-exhausted, timeout, no-delivery, failed); one sent while an S3 destination is named, STATE_CHANGED read-credential-not-used, before any call is made with it. When whether one is needed cannot be decided (the backup destinations cannot be read), STATE_CHANGED read-credential-unknown. One such request at a time (STATE_CHANGED in-flight) and at most 5 an hour (RATE_LIMITED with details.nextAttemptAt). The Origin header must be this installation's when the request carries a read credential, and on a hosted-only installation (or one that cannot tell); otherwise the dashboard session's bearer is the check, as before. The body is at most 8 KiB.
+         */
+        post: operations["requestInstallationUpgrade"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/installation/upgrade-request/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Installation Admin only, upload release files offline for a container upgrade
+         * @description Stages release files (SHA256SUMS, SHA256SUMS.sigstore.json, release.json, varlatchd and varlatch Linux binaries, and optional TUF metadata under `tuf/`) from a local directory (`varlatch upgrade --remote --from-dir`) into a launcher-managed container without GitHub access (ADR-0076 Decision 9). Same authorization as POST /installation/upgrade-request: human Installation Admin on a dashboard session or CLI credential with a trusted passkey approval bound to `version`, `requestId`, and `sumsSha256`. Call once without `Varlatch-Approval` and with an empty body to receive `STEP_UP_REQUIRED`, then upload the `multipart/form-data` body with `Varlatch-Approval`. Requires capability `installation.upgrade`.
+         */
+        post: operations["uploadInstallationUpgradeRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/installation/upgrade-request/{upgradeRequest}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Installation Admin only, cancel the pending upgrade request
+         * @description Removes the request before the host takes it; exactly one of the cancel and the take succeeds. cancelled is false when the host had taken it already ("too late"), with its state; the host goes on, or refuses, as that says. Any Installation Admin may cancel. Another request than the last is RESOURCE_NOT_FOUND. Requires capability `installation.upgrade`.
+         */
+        post: operations["cancelInstallationUpgradeRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/installation/upgrade-request/{upgradeRequest}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Installation Admin only, submit the second passkey approval for an irreversible container upgrade
+         * @description Confirms an irreversible container upgrade after the pre-flight backup succeeded and while the launcher waits in phase `awaiting-approval` before stopping Varlatch (ADR-0076 Decision 4, L4). Requires a fresh trusted passkey approval with user verification (operation `installation.upgrade`, STEP_UP_REQUIRED, then the same request with `Varlatch-Approval`), bound to the launcher's operation id and the from and to release digests, consumed once. Requires capability `installation.upgrade` in launcher-managed container mode.
+         */
+        post: operations["confirmInstallationUpgradeRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/installation/upgrade-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Installation Admin only, upgrade through several releases with one approval
+         * @description A launcher-managed container, or a systemd host whose helper is installed (there from a dashboard session only). Files a plan of 2 to 10 upgrades, one after the other, for the start of `together` in GET /v1/installation/release, in order. Varlatch files each step itself, as an ordinary upgrade request with its own verification, backup and automatic undo, and serves between the steps. The plan ends, and no step follows, when a step is refused, undone, cancelled or fails, when the person who approved it is no longer an Installation Admin, when a release's SHA256SUMS is not the one approved, when another upgrade or a restore comes between, or two hours after the approval. While it is active, no other upgrade or rollback request is accepted (STATE_CHANGED, details.reason plan-active). Always needs one step-up approval with a trusted passkey and user verification (operation `installation.upgrade`, STEP_UP_REQUIRED, then the same request with `Varlatch-Approval`), bound to this installation, the plan's id, the running release, and each release with the SHA-256 of its signed SHA256SUMS. Follow it with GET /v1/installation/upgrade-request (`plan`). Requires capability `installation.upgrade-plan`.
+         */
+        post: operations["requestInstallationUpgradePlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/installation/upgrade-plan/{upgradePlan}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Installation Admin only, end a plan of several upgrades
+         * @description Ends the plan, so that no step follows, and cancels the step under way where that is still possible. cancelled is false when that step goes on, or when the plan was over already. Any Installation Admin may cancel. Requires capability `installation.upgrade-plan`.
+         */
+        post: operations["cancelInstallationUpgradePlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/installation/remote-renewal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Installation Admin only, the remote renewal settings
+         * @description ADR-0074 Decisions 4 and 7, varlatchd only: whether remote renewal is allowed, the renewal length, the chain's maximum age, the remembered machine settings (ADR-0082 Decision 3) and the settings version each change increments.
+         */
+        get: operations["getRemoteRenewalSettings"];
+        /**
+         * Installation Admin only, change the remote renewal settings
+         * @description Sets the first three, and of the remembered machine settings (ADR-0082 Decision 3) those given, in one write job with an installation.remote_renewal_changed audit event. lengthSeconds is 1800 to 86400, chainMaxAgeSeconds 86400 to 2592000. With expectedVersion, a settings version that changed meanwhile is VERSION_CONFLICT. They constrain future approvals only.
+         */
+        put: operations["changeRemoteRenewalSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/installation/outbound": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Installation Admin only, the host's outbound allow list and the destinations it refuses
+         * @description outbound_allow as varlatchd parsed it at startup, with the warnings `varlatchd admin doctor` gives, and every live destination an Organization configured that the outbound policy refuses (ADR-0057 Decision 8), by Organization, with the allow list value that would allow the refused names. Read-only: the allow list is set on the host, never through the API. The same check as `varlatchd admin outbound check`, run when asked: DNS lookups only, never a request to a destination; shared by concurrent requests and reused for up to 30 seconds. Never a resolved address, a path, a query or a credential. Requires capability `installation.outbound`.
+         */
+        get: operations["getInstallationOutbound"];
         put?: never;
         post?: never;
         delete?: never;
@@ -143,6 +372,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** The Organization, with its open incident freeze (capability organizations.incident-freeze), or null. Readable while frozen. */
         get: operations["getOrganization"];
         put?: never;
         post?: never;
@@ -207,6 +437,161 @@ export interface paths {
         patch: operations["renameProject"];
         trace?: never;
     };
+    "/organizations/{org}/projects/{project}/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's own permissions on this Project and each of its live Environments (capability projects.permissions): the caller's role, which project-scoped actions (project.read, project.manage, contract.read, contract.submit, contract.activate, config.sync.manage, config.sync.import) their role and Grants allow, and for each live Environment which environment-scoped actions are allowed unconditionally (`actions`) or subject to active Tailnet Requirements (`conditionalActions`). Actions constrained by a Tailnet Requirement are reported in `conditionalActions` rather than evaluated as allowed or denied. The authorization outcome only: no Grant ids and no Requirement ids. Clients use it to show only what the caller may do. Needs project.read; existence-hiding. Never cached. */
+        get: operations["myProjectPermissions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/moves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** This Project's moves while their records live (30 days; a handed-over move also while its environment does), newest first by (createdAt, id), in every state, a page at a time (`limit`, `cursor` from the previous page's `nextCursor`). An Organization admin with the permissions a plan needs sees the moves of every tier they hold them on; a member who holds config.sync.import on the Project sees the moves they planned through an import allowance. Each is shown as `getMove` shows it: a machine credential sees only each name adopted or excluded. Inspection while frozen. Never cached. */
+        get: operations["listMoves"];
+        put?: never;
+        /** Plan moving an existing Coolify application into a new root environment of this Project. varlatchd reads the application once with the Connection's stored credential (GET requests only: the version, the application, its variables) and stages every variable it can take over as a Secret without the application ever being written: nothing is created but the move's record, which expires after 30 days. An Organization admin names the Connection, the application and the new environment's name and tier, and needs config.sync.manage on the Organization, project.manage on the Project, and config.value.write, secret.reveal and config.value.read on an environment of the requested tier. A member who holds config.sync.import on the Project names an import allowance of this Project instead (`allowanceId`): the Connection, the application and the environment's name and tier are the allowance's, and any other field of the request is ignored. The allowance must be open (not consumed, revoked or expired: CONSUMED or EXPIRED with `details.reason`), checked before the read and again before the record is staged, and the people and machines that could reveal, use or sync the moved Secrets must be no more than its admin approved (ALLOWANCE_AUDIENCE_CHANGED otherwise). The answer names each variable and whether it can be taken over, with what Coolify gave for it and why not, never a value; a machine credential sees only each name adopted or excluded. When nothing qualifies, or Coolify's answer cannot be read exactly, the answer is VALIDATION_FAILED with `details.reason` (`nothing-to-adopt`, with the projection in `details.move`; `platform-read-failed` or `unsupported-version`, with `details.step` and `details.readReason`). */
+        post: operations["planMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/moves/{move}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One move of this Project while its record lives (not expired, its Project not deleted), with the permissions a plan needs, or, for a move planned through an import allowance, to the member who planned it while they hold config.sync.import on the Project. Never cached. */
+        get: operations["getMove"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/moves/{move}/handover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hand a staged move over: varlatchd reads the application once more (GET requests only: the version and the variables, each retried at most once on a network error or a 5xx) and, when nothing the approval bound has changed, creates the new root environment, writes the adopted values into it as Secrets, and creates a Sync Target for the application already converged, so its first push sends nothing; Coolify is never written. Only the person who planned the move (PERMISSION_DENIED with `details.reason` `planned-by-another` otherwise), from a dashboard session (any other credential is refused before an approval is asked for, with `details.reason` `dashboard-only`, whatever the security controls), with what the move's path needs (as for `planMove`: on a member's path the import allowance is checked again and consumed), and always a step-up approval with a passkey (operation sync.move.handover), whose summary names the Secrets moved in, the Sync Target the move leaves pushing to the application, and who could reveal, use or sync the moved Secrets. The approval also binds the Organization's Security Control modes (not shown in the summary): changing one afterwards invalidates the move. The outcomes are three. Refused before the read (no environment, value or Target created, nothing sent to Coolify, the move still staged, the approval not consumed and usable again until it expires; the refusal itself can be audited as any refused request is): what the checks before the read find no longer holds, with that check's own error, such as EXPIRED or CONSUMED (the allowance revoked, expired or used), ALLOWANCE_AUDIENCE_CHANGED, PERMISSION_DENIED, VALIDATION_FAILED (the environment's name taken), RESOURCE_NOT_FOUND, ORGANIZATION_FROZEN or APPROVAL_INVALID. A read that fails changes nothing either (VALIDATION_FAILED, `details.reason` `platform-read-failed` or `unsupported-version`), nor does an approval that expires before the final write (APPROVAL_INVALID); apart from refusal auditing, the one record such a request can leave is the outbound policy's own `outbound.refused` audit event, when it refused a connection to the platform. Invalidated (committed): when the application, its Connection, a permission, the allowance, the Contract or that audience changed since the plan or the approval and the change is found during or after the read, nothing is created: the move is invalidated at a new version, its approval closed, and the answer is MOVE_CHANGED with `details.reason` (`project-removed`, `permission-lost`, `allowance-ended`, `audience-changed`, `connection-changed`, `environment-name-taken`, `destination-claimed`, `coolify-version-changed`, `contract-changed` or `rows-changed`); plan the move again. Published: 200 with the adopted move. A move another request already handed over or invalidated is STATE_CHANGED with `details.reason` `move-not-staged`. */
+        post: operations["handoverMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/moves/{move}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo a handed-over move, in Varlatch only: nothing is sent to Coolify, and what Coolify holds is never changed. First the move's Sync Target is revoked, which stops a push in progress and never deletes what the push wrote. Then each item the move imported is deleted, one at a time, only while its current version is still the one the move wrote and no other live Sync Target of the environment (or of one derived from it) can consume it, now or later: one whose mapping can, one that has pushed anything (its record keeps destination names only, which a mapping may rename), or one with a run in progress (which acts on the mapping it started with). Any other item is kept, so Undo never causes a delete in Coolify. The move is then undone. The answer reports, per item, whether it was `removed`, `kept` (with `reason` `edited` or `in-use-by-another-target`) or `absent` (deleted since), and what Varlatch recorded since the handover: the number of push attempts that named it and the outcome the Target's ledger records for the last of them by that attempt's own run (`confirmed`, `failed`, or `unknown`: no outcome recorded by that run, so Coolify may or may not have applied it; null with no attempt). It never says what Coolify holds. `environmentRemovable` is true when the environment holds nothing but what the move wrote; `removeMoveEnvironment` then removes it. Needs config.sync.manage on the Organization and config.value.write on the move's environment, or, for the member who made the move through an import allowance and still holds config.sync.import on the Project, while the move's Sync Target is still exactly the one the move created (pausing and resuming aside): PERMISSION_DENIED with `details.reason` `target-changed` otherwise. No approval is asked for. A move that is not handed over is STATE_CHANGED with `details.reason` `move-not-adopted`. */
+        post: operations["undoMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/moves/{move}/remove-environment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove the environment an undone move created, when it holds nothing but what the move wrote: no other value, no value changed since, no Sync Target but the move's (revoked), no live derived environment, and nothing the removal would revoke or forget (an unrevoked capability, an OAuth connection, a pending entry link), and no item of the active Contract whose selector names it. This is checked again in the write that removes it, so anything written in between keeps the environment (STATE_CHANGED with `details.reason` `environment-not-move-owned` and `details.holds`: `values`, `targets`, `derived-environments`, `capabilities`, `oauth-connections`, `entry-links` or `contract`). The removal is an ordinary environment removal otherwise (`environment.deleted`; an active Contract that names the environment blocks it). Needs config.sync.manage on the Organization, project.manage on the Project and config.value.write on the environment, or the same member's Undo as `undoMove`. A move that is not undone is STATE_CHANGED with `details.reason` `move-not-undone`. Nothing is sent to Coolify. */
+        post: operations["removeMoveEnvironment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/moves/{move}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Discard a move that was not handed over (staged, or invalidated by a handover): its staged values are dropped and the move is discarded. Needs the permissions its plan needs on the move's path; a move planned through an import allowance is discarded by the member who planned it, or with an Organization admin's plan permissions. A handed-over move is STATE_CHANGED with `details.reason` `move-not-discardable` (undo it instead). Recovery while frozen. Nothing is sent to Coolify. */
+        post: operations["discardMove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/import-allowances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** This Project's import allowances, newest first, in every state. An Organization admin (config.sync.manage on the Organization) sees each allowance's audience by identity; a member who holds config.sync.import on the Project sees its counts only. Inspection while frozen. Never cached. */
+        get: operations["listProjectImportAllowances"];
+        put?: never;
+        /** Allow a member who holds config.sync.import on this Project to move one Coolify application in, once: the Connection, the application, and the name and tier of the new root environment the move will create are fixed here, and the member's request names only the allowance. Needs a live Organization admin membership (any other role is refused with PERMISSION_DENIED, `details.reason` `admin-only`, whatever its Grants), what an admin's move needs (config.sync.manage on the Organization, project.manage on the Project, and config.value.write, secret.reveal and config.value.read on an environment of the tier), a dashboard session (any other credential is refused, whatever the security controls), and always a step-up approval with a passkey (operation sync.import_allowance.create), whose summary names who could reveal, use or sync the moved Secrets in that environment and that the move leaves a standing Sync Target pushing to the application. The allowance binds that audience: a move through it is refused when it is wider. It expires 30 days after it is created and is never extended. Nothing is asked of Coolify. */
+        post: operations["createImportAllowance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/import-allowances/{allowance}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke an import allowance nobody used yet (config.sync.manage on the Organization; no approval, as it narrows; allowed while frozen). A consumed allowance is CONSUMED; a revoked one STATE_CHANGED. */
+        post: operations["revokeImportAllowance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organizations/{org}/projects/{project}/environments": {
         parameters: {
             query?: never;
@@ -247,7 +632,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Create a new immutable Value version for a Config Item in this environment */
+        /** Create a new immutable Value version for a Config Item in this environment: a value, or the seed of one-time codes (otpauth, capability values.totp, ADR-0061), never both. A seed's use is its code: no retrieval delivers it. A value is refused where a seed is (delete it first), and a seed for an item the Contract marks not sensitive, both with VALIDATION_FAILED. */
         put: operations["setValue"];
         post?: never;
         /** Remove the Config Item's value from this environment (versions retained per audit rules) */
@@ -266,7 +651,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Begin a dual-phase rotation (capability values.rotation, ADR-0027): write a new primary version and keep the prior value retrievable alongside it for a bounded grace window, so running consumers migrate without an outage. Reads resolve the primary; the retiring value is exposed only through explicit disclosure and capability exercise. Rejected with ROTATION_IN_PROGRESS if one is already active. */
+        /** Begin a dual-phase rotation (capability values.rotation, ADR-0027): write a new primary version and keep the prior value retrievable alongside it for a bounded grace window, so running consumers migrate without an outage. Reads resolve the primary; the retiring value is exposed only through explicit disclosure and capability exercise. Rejected with ROTATION_IN_PROGRESS if one is already active. A seed of one-time codes rotates to another seed (otpauth, capability values.totp): until the rotation ends an exercise gives the codes of both. A value never rotates to a seed, nor a seed to a value. */
         post: operations["beginRotation"];
         delete?: never;
         options?: never;
@@ -334,7 +719,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Explicit Secret disclosure (capability secrets.requested-disclosure). The request declares its items or an intentional all-authorized scope; one audit event enumerates exactly what was returned. Responses are never cacheable. ${NAME} references inside disclosed Secrets are expanded server-side (capability values.references) from other Secrets disclosed in the same call and — only when the caller also holds config.value.read — from the environment's non-sensitive values, each such expansion audited; unauthorized or unknown references stay literal. An optional purpose (capability secrets.disclosure-purpose) is recorded in the disclosure's audit events and changes nothing else. */
+        /** Explicit Secret disclosure (capability secrets.requested-disclosure). The request declares its items or an intentional all-authorized scope; one audit event enumerates exactly what was returned. Responses are never cacheable. ${NAME} references inside disclosed Secrets are expanded server-side (capability values.references) from other Secrets disclosed in the same call and — only when the caller also holds config.value.read — from the environment's non-sensitive values, each such expansion audited; unauthorized or unknown references stay literal. An optional purpose (capability secrets.disclosure-purpose) is recorded in the disclosure's audit events and changes nothing else. A seed of one-time codes is disclosed only to a request that names its item and says totpSeeds (capability values.totp): otherwise it is withheld, and the all-authorized scope leaves it out. */
         post: operations["discloseSecrets"];
         delete?: never;
         options?: never;
@@ -349,10 +734,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Capabilities for this environment. Brokers see their own; callers with policy.read see all. */
+        /** List Capabilities for this environment. Brokers see their own (issued for them or by them); callers with policy.read see all; an identity holding capability.issue here sees what it issued. */
         get: operations["listCapabilities"];
         put?: never;
-        /** Issue a Capability (capability capabilities.broker, ADR-0022). Broker identities only. Issuance narrows potential future use and never expands the Agent's Grants; the capability secret is returned exactly once. Responses are never cacheable. */
+        /** Issue a Capability (capability capabilities.broker, ADR-0022). A Broker identity issues one for itself. With capability.issue on the Environment (capability capabilities.delegate, ADR-0060), a service, workload, ci, or broker identity issues one for the Broker it names in brokerIdentityId: only that Broker can exercise it, the issuer cannot. Anyone else gets RESOURCE_NOT_FOUND. Issuance narrows potential future use and never expands the Agent's Grants; the capability secret is returned exactly once. Responses are never cacheable. */
         post: operations["issueCapability"];
         delete?: never;
         options?: never;
@@ -370,7 +755,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Revoke a Capability. The issuing Broker may revoke its own; callers with policy.manage may revoke any. Takes effect on the next exercise. */
+        /** Revoke a Capability. Its Broker and the identity that issued it may revoke it; callers with policy.manage may revoke any. Takes effect on the next exercise. */
         delete: operations["revokeCapability"];
         options?: never;
         head?: never;
@@ -386,8 +771,253 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Exercise a Capability (ADR-0022). Requires the issuing Broker's bearer plus the capability secret; the Agent's secret.use is evaluated against current state (including Tailnet Requirements on this request), current Value versions are resolved, and the exercise is audited before decryption. ${NAME} references inside exercised material are expanded strictly (ADR-0026): referenced Secrets must be named in the Capability, non-sensitive references require the Agent's config.value.read (audited), and any unresolvable reference denies the exercise (reason unresolved-reference) rather than injecting literal ${NAME} upstream — $${NAME} escapes. Responses are never cacheable and go to the Broker only. */
+        /**
+         * Exercise a Capability (ADR-0022). Requires the bearer of the Broker it was issued for (an exercise-only credential too, ADR-0060) plus the capability secret; the Agent's secret.use is evaluated against current state (including Tailnet Requirements on this request), current Value versions are resolved, and the exercise is audited before decryption. ${NAME} references inside exercised material are expanded strictly (ADR-0026): referenced Secrets must be named in the Capability, non-sensitive references require the Agent's config.value.read (audited), and any unresolvable reference denies the exercise (reason unresolved-reference) rather than injecting literal ${NAME} upstream — $${NAME} escapes. Responses are never cacheable and go to the Broker only.
+         *     An OAuth connection (capability oauth.connections, ADR-0062) gives its access token, refreshed first when it has ended, ends within a minute, or ends before minValiditySeconds. When there is none now the exercise is refused with RATE_LIMITED (429, Retry-After), reason connection-unavailable and retryAfterSeconds; when a person has to act, with PERMISSION_DENIED, reason connection-needs-reconnect, connection-not-connected, connection-revoked or connection-paused; when the connection's own hosts do not name the destination, with PERMISSION_DENIED, reason destination-mismatch. Neither uses up anything.
+         */
         post: operations["exerciseCapability"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/environments/{environment}/oauth-connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The environment's own OAuth connections (capability oauth.connections, ADR-0062), without the ones it inherits. Needs config.metadata.read. No secret and no token, nor anything derived from one. */
+        get: operations["listOAuthConnections"];
+        put?: never;
+        /** Make an OAuth connection, not connected yet. Needs config.value.write; one to a person's account (authorization_code) is made by a person (PERMISSION_DENIED, reason person-required). Its endpoints are pinned: the provider's metadata is read now and never again, and nothing but these endpoints is ever sent the client secret or a token. They are all on the host that was given, or on hosts the request names (VALIDATION_FAILED, reason endpoint-hosts, with the others in details.endpointHosts). The item has no value in this environment (VERSION_CONFLICT otherwise) and is sensitive. */
+        post: operations["createOAuthConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/environments/{environment}/oauth-connections/discovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What a connection to this provider would pin, the hosts its endpoints are on (named or not), and the redirect URI to register there, without making one. Needs config.value.write. */
+        post: operations["discoverOAuthProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/environments/{environment}/oauth-connections/{item}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One of the environment's own OAuth connections. Needs config.metadata.read. An item is deleted as any item is (deleteValue), which forgets its tokens without revoking them: disconnect it first for that. One a person has connected is deleted by a person (PERMISSION_DENIED, reason person-required). */
+        get: operations["getOAuthConnection"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change an OAuth connection. Needs config.value.write; its provider, client ID, scopes and hosts are changed by a person (PERMISSION_DENIED, reason person-required). Its provider and client ID can change only while it holds no tokens (VALIDATION_FAILED, reason connected: disconnect it first), and need the client secret again. A new client secret or new hosts leave it connected; new scopes are asked for at the next connection. Paused, it is neither used nor refreshed, and its tokens stay. */
+        patch: operations["updateOAuthConnection"];
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/environments/{environment}/oauth-connections/{item}/authorizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Begin connecting an OAuth connection: the authorization endpoint's URL to send the browser to, with a state, a nonce and a PKCE challenge (S256) bound to this person and this session, good for ten minutes and once. A person in their dashboard session only (PERMISSION_DENIED, reason browser-session-required), with config.value.write. */
+        post: operations["startOAuthAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/environments/{environment}/oauth-connections/{item}/authorizations/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Connect with what the provider sent the browser back with. The state is taken, once, by the person and the session that began it (RESOURCE_NOT_FOUND for anyone else, EXPIRED after ten minutes), and then the redirect URI, the issuer (RFC 9207), the ID token and the account are checked: another account than the one before is refused unless the change was confirmed when it was begun. */
+        post: operations["completeOAuthAuthorization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/environments/{environment}/oauth-connections/{item}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh an OAuth connection's access token now, or get the first one of a client's own connection. Needs config.value.write. The answer says whether there is a new one, never the token. */
+        post: operations["refreshOAuthConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/environments/{environment}/oauth-connections/{item}/disconnect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Disconnect an OAuth connection: its tokens revoked at the provider where it has an endpoint for that (RFC 7009), unless revokeAtProvider is false, and forgotten here whatever it answers. Needs config.value.write; also while the Organization is frozen. Many providers revoke the whole grant of that client for that account, other connections' tokens included. */
+        post: operations["disconnectOAuthConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connect-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The apps that may ask a person to connect them on the dashboard's /connect page (capability apps.connect), as the server's operator named them in connect_apps. For people only. */
+        get: operations["listConnectApps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/connected-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let an app that signs its own OIDC tokens have secrets of up to five environments used (capability apps.connect-tokens), without a credential. Makes together a ci identity for the app, with one Grant of capability.issue and config.metadata.read (and entry-link.create when entryLinks) on these environments, and for each environment a broker identity for the app's machines, exercise-only and tied to the run in runIdClaim, and an agent identity with secret.use there. Each issuer must be at returnTo's own origin. Every binding also requires the claim varlatch_connection with the value answered here, which the app may use only for the person who started the request. Needs what connecting an app to an environment needs, and always a step-up approval (STEP_UP_REQUIRED, operation identity.create). Only the dashboard's session of a person may call it. The answer is never cacheable, and an Idempotency-Key is not read. */
+        post: operations["connectAppWithTokens"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/environments/{environment}/connected-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Let an app read every value of this environment (capability apps.connect): makes a service identity, one Grant of config.metadata.read, config.value.read and secret.reveal on the environment, with entry-link.create too when entryLinks is true, and one credential, together. Needs identity.manage and policy.manage, and always a step-up approval by the person who asks (STEP_UP_REQUIRED, operation identity.create), whatever the Organization's Security Controls. Only the dashboard's session of a person may call it (PERMISSION_DENIED for a machine and for the CLI's sign-in): the approval names the app, and the caller is who gets the answer. An app whose returnTo is not in connect_apps is refused (PERMISSION_DENIED, reason unknown-app). While the Organization enforces credential-lifetime the credential gets its default lifetime, and none ends it otherwise but revocation. The credential is in this answer only, sealed to the app's key; the answer is never cacheable, and an Idempotency-Key is not read. */
+        post: operations["connectApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/environments/{environment}/entry-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The environment's entry links (capability values.entry-links, ADR-0063), newest first, at most 200, kept until a day after they expire. A person holding config.value.write sees all of them; a machine identity, and a person without it, see what they asked for. Never a link's address, and nothing of a value. */
+        get: operations["listEntryLinks"];
+        put?: never;
+        /** Make a link a person enters one Secret's value with, once, on Varlatch's own page. A service, workload, ci or broker identity needs entry-link.create here (entry-link.create-open when restrictedTo is anyone), which no built-in role holds; a person needs config.value.write. Replacing a value needs config.value.write of either, or of whoever enters the new one, with asEnterer. Whoever makes the link gets no value by it, and their right is decided again when the value is entered. The item must have no value here, inherited ones included (VERSION_CONFLICT otherwise), unless replace; it must be sensitive, and no OAuth connection (VALIDATION_FAILED, reason not-sensitive or oauth-connection), and one the active Contract names when the caller has no config.value.write (not-in-contract), unless asEnterer. Under passkey-verification's enforce a link open to anyone is refused (PERMISSION_DENIED, reason passkey-verification). RATE_LIMITED beyond 100 pending links, or 300 an hour, of one identity. The link ends with the credential of this request: when a machine's is revoked or its identity retired, or a service credential expires (the link's expiresAt is never later), or an OIDC binding of the identity is revoked after an exchanged one was issued (its own expiry ends no link); when a person revokes it, or another browser session, from elsewhere, or is no member any more (signing out ends no link). PERMISSION_DENIED, reason credential-ended, for an exchanged credential whose identity's binding was revoked already. The address is in this answer only; it is never cacheable, and an Idempotency-Key is not read. */
+        post: operations["createEntryLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/projects/{project}/environments/{environment}/entry-links/{entryLink}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One entry link, as listEntryLinks shows it: its status says whether the value was entered. */
+        get: operations["getEntryLink"];
+        put?: never;
+        post?: never;
+        /** Cancel a pending entry link: who asked for it, with or without its right still, or a person holding config.value.write. Works while the Organization is frozen. A link that has ended is RESOURCE_NOT_FOUND. */
+        delete: operations["cancelEntryLink"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/entry-links/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What an entry link's page shows before a value is entered. The token in the body is what is asked for; a link made for a member, or for one person, also needs that person's bearer credential, and without one answers signInRequired and no names. Nothing is used up and nothing recorded, however often it is asked. RESOURCE_NOT_FOUND for a token there is no link of; CONSUMED (410) after the value was entered, EXPIRED (410) once expired or cancelled (details.status), with no word on whether it was cancelled or ended with its credential; PERMISSION_DENIED for another person (reason not-for-you), or when whoever made the link may no longer (requester-not-allowed). RATE_LIMITED for an unknown token after 20 of them from one address in ten minutes; a link that there is is answered all the same. Never cacheable. */
+        post: operations["lookupEntryLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/entry-links/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enter the value of an entry link, once. Authenticated as lookupEntryLink, with the same refusals, and the passkey-verification checkpoint of a value write for a signed-in person. One request of several at once enters it. Refused (STATE_CHANGED), and the link cancelled, when the item's value changed since the link was made. The credential that made the link is looked at in the job that writes the value. A refusal does not use the link up otherwise: a value that holds a ${NAME} reference is refused (VALIDATION_FAILED, reason reference). The answer holds nothing of the value. Never cacheable. */
+        post: operations["submitEntryLink"];
         delete?: never;
         options?: never;
         head?: never;
@@ -507,7 +1137,7 @@ export interface paths {
         };
         get: operations["listIdentities"];
         put?: never;
-        /** Create a machine identity (starts with zero Grants) */
+        /** Create a machine identity (starts with zero Grants). A service, workload or broker identity gets its first credential. While the Organization enforces credential-lifetime (capability security.enforce.credential-lifetime, ADR-0054), that credential gets the Organization's defaultTtlSeconds when no credentialTtlSeconds is given, and a credentialTtlSeconds above its maxTtlSeconds is refused with CREDENTIAL_LIFETIME_EXCEEDED before anything is created. A ci or agent identity gets no credential and is never affected. */
         post: operations["createServiceIdentity"];
         delete?: never;
         options?: never;
@@ -525,7 +1155,7 @@ export interface paths {
         /** List a machine identity's credentials — metadata only (capability identity.lifecycle, ADR-0034). Token material is unrecoverable by construction and never returned. Requires identity.manage; existence-hiding. */
         get: operations["listIdentityCredentials"];
         put?: never;
-        /** Issue a credential for a machine identity. Two disjoint paths, chosen by the caller's kind; the token is returned exactly once. An in-org Broker mints a short-lived read-only agent-run credential for an Agent Identity (capability credentials.agent, ADR-0023); requests authenticated with one are refused for every non-read operation at the HTTP layer, and a Broker reaches no other identity. Any other principal with identity.manage issues a service credential for an in-org service, workload, or broker identity that is not retired (capability identity.credentials.issue): another credential for a program sharing the identity, the first one after reactivation, or the new half of a rotation. Human, ci, agent, retired, and other organizations' identities are existence-hidden. */
+        /** Issue a credential for a machine identity. Two disjoint paths, chosen by the caller's kind; the token is returned exactly once. An in-org Broker mints a short-lived read-only agent-run credential for an Agent Identity (capability credentials.agent, ADR-0023); requests authenticated with one are refused for every non-read operation at the HTTP layer, and a Broker reaches no other identity. Any other principal with identity.manage issues a service credential for an in-org service, workload, or broker identity that is not retired (capability identity.credentials.issue): another credential for a program sharing the identity, the first one after reactivation, or the new half of a rotation. Human, ci, agent, retired, and other organizations' identities are existence-hidden. While the Organization enforces credential-lifetime (capability security.enforce.credential-lifetime, ADR-0054), a service credential without ttlSeconds gets the Organization's defaultTtlSeconds, and a ttlSeconds above its maxTtlSeconds is refused with CREDENTIAL_LIFETIME_EXCEEDED; nothing is issued. Agent-run credentials keep their own cap and are not affected. */
         post: operations["issueIdentityCredential"];
         delete?: never;
         options?: never;
@@ -557,7 +1187,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The Organization's Security Controls (capability security.controls, ADR-0054 Decision 1): each of requirement-protection, admin-step-up, passkey-verification and credential-lifetime with its mode, its configuration, its version and who changed it last. A control nobody has changed is off at version 0. availableModes lists the modes this server accepts; enforce is not among them yet. Needs organization.read; existence-hiding. */
+        /** The Organization's Security Controls (capability security.controls, ADR-0054 Decision 1): each of requirement-protection, admin-step-up, passkey-verification and credential-lifetime with its mode, its configuration, its version and who changed it last. A control nobody has changed is off at version 0. availableModes lists the modes this server accepts for every control; each item's availableModes, the modes it accepts for that control (enforce only for a control this release can enforce, also advertised as the capability security.enforce.<control>). Needs organization.read; existence-hiding. */
         get: operations["listSecurityControls"];
         put?: never;
         post?: never;
@@ -591,8 +1221,25 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The caller's own organization-level permissions in this Organization (capability organizations.permissions): the caller's role, and which of the organization-scoped actions (organization.read, organization.manage, project.read, project.manage, identity.read, identity.manage, policy.read, policy.manage, audit.read) their role and organization-wide Grants allow. Grants on a project or an environment are not counted; value and environment actions are not listed. The authorization outcome only: no Grant ids or other data. Clients use it to show only what the caller may read. Needs organization.read; existence-hiding. Never cached. */
+        /** The caller's own organization-level permissions in this Organization (capability organizations.permissions): the caller's role, and which of the organization-scoped actions (organization.read, organization.manage, project.read, project.manage, identity.read, identity.manage, policy.read, policy.manage, audit.read) their role and organization-wide Grants allow, and whether they allow managing integrations. Grants on a project or an environment are not counted; value and environment actions are not listed. The authorization outcome only: no Grant ids or other data. Clients use it to show only what the caller may read. Needs organization.read; existence-hiding. Never cached. */
         get: operations["myOrganizationPermissions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/security/refused-destinations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Organization's configured destinations that this installation's outbound policy refuses (capability security.refused-destinations, ADR-0057 Decision 8): webhooks, Coolify and Convex Connections and OIDC issuers, each with its kind, name, host, port and reason, and since when refusals of it are recorded. Checked when asked, with DNS lookups only. Private destinations are allowed by the host operator (outbound_allow on the host), never through the API. Nothing waiting is lost: deliveries catch up once the host allows the destination. `unresolved` counts destinations whose names did not resolve, which could not be checked. A check is shared by concurrent requests and reused for up to 30 seconds. Never a resolved address, a path, a query or a credential, and never the host's allow list. Needs organization.manage; existence-hiding. Never cached. */
+        get: operations["refusedDestinations"];
         put?: never;
         post?: never;
         delete?: never;
@@ -631,8 +1278,62 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Change one Security Control (capability security.controls, ADR-0054 Decision 2). Needs organization.manage and a person's credential (browser or cli): machine credentials are always refused. The change is compared field by field with the current state: it is loosening when the mode moves towards off, a lifetime grows, or configuration is cleared, even alongside tightening. Loosening needs a step-up approval bound to this exact change: without the Varlatch-Approval header the answer is STEP_UP_REQUIRED with details.approval (its id, approval URL and expiry); the client repeats the identical request with the header once the person approved. Tightening needs none. expectedVersion must be the control's current version (VERSION_CONFLICT otherwise). enforce is refused with CONTROL_MODE_UNAVAILABLE. Refused while the Organization is being deleted. Records security_control.changed with metadata.loosened. */
+        /** Change one Security Control (capability security.controls, ADR-0054 Decision 2). Needs organization.manage and a person's credential (browser or cli): machine credentials are always refused. The change is compared field by field with the current state: it is loosening when the mode moves towards off, a lifetime grows, or configuration is cleared, even alongside tightening. Loosening needs a step-up approval bound to this exact change: without the Varlatch-Approval header the answer is STEP_UP_REQUIRED with details.approval (its id, approval URL and expiry); the client repeats the identical request with the header once the person approved. Tightening needs none. expectedVersion must be the control's current version (VERSION_CONFLICT otherwise). enforce is accepted only for a control this server can enforce (capability security.enforce.<control>; the control's availableModes), and refused with CONTROL_MODE_UNAVAILABLE for the others; setting it is tightening. Setting passkey-verification to enforce from a sign-in it would refuse is refused with PASSKEY_VERIFICATION_REQUIRED (details.change "refused") and changes nothing. Refused while the Organization is being deleted. Records security_control.changed with metadata.loosened. While the Organization enforces passkey-verification (capability security.enforce.passkey-verification, ADR-0054 Decision 7), every /v1/organizations/{org} route answers a person's browser or cli credential whose sign-in was not made with a trusted passkey that verified them with 403 PASSKEY_VERIFICATION_REQUIRED (details: control, reason no-evidence, not-user-verified or untrusted-passkey), in place of an answer that would have allowed the request; every other refusal, not-found included, comes first. Machine credentials are never affected. */
         patch: operations["changeSecurityControl"];
+        trace?: never;
+    };
+    "/organizations/{org}/audit-export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Organization's audit export to object storage (capability audit.storage-export, ADR-0056): the live one, else the most recent, else null, with its status (lag, last write and error, failing since, the destination's checks, Object Lock "verified" or "accepted"), and whether the host operator left audit export on (audit_export; enabled false: nothing is delivered and no export can be created). Never the key. Needs organization.manage. Allowed while the Organization is frozen for an incident. */
+        get: operations["getAuditExport"];
+        put?: never;
+        /** Create the Organization's audit export (ADR-0056 Decisions 1, 6 and 9): every audit event of the Organization, in order, copied to an S3-compatible bucket with conditional writes and optional Object Lock retention. Before saving, a probe writes a test object under the prefix, checks that a second write of its name is refused (If-None-Match), and reads it and its retention back where the key may; a failing probe is VALIDATION_FAILED with fixed wording and saves nothing. The endpoint is checked against the outbound policy first. from "beginning" (the default) backfills the whole log; "now" starts at the creation event. At most one live export per Organization. Needs no approval: creating only adds protection. Needs organization.manage and a person's credential (browser or cli): a machine credential is refused with PERMISSION_DENIED (details.reason machine-credential). Refused while the Organization is frozen for an incident or being deleted; delivery continues meanwhile. Refused with PERMISSION_DENIED (details.reason audit-export-off) when the host operator turned audit export off. Records audit_export.created and audit_export.stream_started. */
+        post: operations["createAuditExport"];
+        /** Remove the live export (ADR-0056 Decision 9): always needs the requester's step-up approval (operation audit_export.remove). In one transaction the export becomes removed, its pending object is dropped and its key is cleared; what was delivered stays at the destination. expectedVersion (query) must be the export's current version. Allowed when the host operator turned audit export off. RESOURCE_NOT_FOUND when there is no live export. Needs organization.manage and a person's credential (browser or cli): a machine credential is refused with PERMISSION_DENIED (details.reason machine-credential). Refused while the Organization is frozen for an incident or being deleted; delivery continues meanwhile. Records audit_export.removed. */
+        delete: operations["removeAuditExport"];
+        options?: never;
+        head?: never;
+        /** Change the live export's destination or retention (ADR-0056 Decision 9). The change is compared field by field: a destination change, a shorter or removed retention, or compliance to governance needs the requester's step-up approval (operation audit_export.change), always, whatever the Security Controls' modes; without the Varlatch-Approval header the answer is STEP_UP_REQUIRED, and the client repeats the identical request with it once the person approved. Setting, lengthening or strengthening retention needs none. A destination change must pass the probe (checked only after the approval is found, so an unapproved request sends nothing) and starts a new stream at the current position. expectedVersion must be the export's current version (VERSION_CONFLICT otherwise). RESOURCE_NOT_FOUND when the Organization has no live export. Needs organization.manage and a person's credential (browser or cli): a machine credential is refused with PERMISSION_DENIED (details.reason machine-credential). Refused while the Organization is frozen for an incident or being deleted; delivery continues meanwhile. Records audit_export.changed (metadata.loosened). */
+        patch: operations["changeAuditExport"];
+        trace?: never;
+    };
+    "/organizations/{org}/audit-export/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace the live export's key (ADR-0056 Decision 8): always needs the requester's step-up approval (operation audit_export.change; the approver's summary never names the key). The stream and any pending object are kept and delivered with the new key. Not probed: run the check with the new key first. The key is never returned. RESOURCE_NOT_FOUND when there is no live export. Needs organization.manage and a person's credential (browser or cli): a machine credential is refused with PERMISSION_DENIED (details.reason machine-credential). Refused while the Organization is frozen for an incident or being deleted; delivery continues meanwhile. Records audit_export.credential_replaced. */
+        put: operations["replaceAuditExportCredential"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/audit-export/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run the destination probe without saving anything (ADR-0056 Decision 6), as connection checks do: with the key given, or without one with the live export's stored key, which is only sent to that export's own destination. A probe that does not pass answers 200 with ok false and fixed wording; an endpoint the outbound policy refuses too. Records nothing (an outbound refusal is recorded by the policy). Needs organization.manage and a person's credential (browser or cli): a machine credential is refused with PERMISSION_DENIED (details.reason machine-credential). Refused while the Organization is frozen for an incident or being deleted; delivery continues meanwhile. */
+        post: operations["checkAuditExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/organizations/{org}/identities/{identity}/credentials/{credential}": {
@@ -730,7 +1431,7 @@ export interface paths {
         /** List a machine identity's active OIDC bindings */
         get: operations["listOidcBindings"];
         put?: never;
-        /** Bind an external OIDC issuer + audience + subject (and optional exact-match claims) to a machine identity (capability auth.oidc). A binding is an Authentication Method: exchanging a matching verified token establishes identity only — authority remains the identity's Grants, evaluated per request. Subject matches exactly, or by prefix when it ends with '*'. */
+        /** Bind an external OIDC issuer + audience + subject (and optional exact-match claims) to a machine identity (capability auth.oidc). A binding is an Authentication Method: exchanging a matching verified token establishes identity only — authority remains the identity's Grants, evaluated per request. Subject matches exactly, or by prefix when it ends with '*'. exerciseOnly, runIdClaim, and singleExchange limit what its exchanges give (capability auth.oidc.limits, ADR-0060); an identity's live bindings for one issuer are either all limited or all unlimited, and a token that matches several limited bindings gets the limits of all of them. */
         post: operations["createOidcBinding"];
         delete?: never;
         options?: never;
@@ -862,6 +1563,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/organizations/{org}/incident-freeze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The Organization's open incident freeze, or null, the Sync Targets that resume pushing when it is lifted, and the last freezes (capability organizations.incident-freeze, ADR-0055). Requires organization.read. Readable while frozen. */
+        get: operations["getIncidentFreeze"];
+        put?: never;
+        /**
+         * Freeze the Organization for an incident (capability organizations.incident-freeze, ADR-0055). Needs organization.manage and a person's credential; no approval. Machine credentials never can.
+         * @description Stops all access to the Organization at once, reads included: every request of its members and machines answers ORGANIZATION_FROZEN (HTTP 409, details: freezeId, frozenAt, Retry-After: 300) except reading the Organization, its members, identities, credentials, Grants, policy, Requirements, Security page and lists of Capabilities, Sync Targets, Connections and webhooks; the audit log; operations that only take authority away (revoking credentials, Capabilities, Grants, OIDC bindings and invitations, retiring identities, removing members or demoting admins, pausing Sync Targets, revoking Connections, a new Tailnet Requirement, Security Control changes, cancelling a pending deletion); and the lift. Sync Targets stop pushing and resume on the lift; webhooks keep delivering. Every open approval of the Organization is closed. The reason (1 to 200 characters) is shown to members and never recorded in audit. Audited as organization.frozen. One open freeze at a time (STATE_CHANGED otherwise).
+         */
+        post: operations["freezeOrganization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/incident-freeze/{freeze}/lift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lift this freeze (capability organizations.incident-freeze, ADR-0055). Needs organization.manage, a person's credential and, always, a step-up approval with a trusted passkey bound to this freeze: without the Varlatch-Approval header it answers STEP_UP_REQUIRED with the approval to give. Any admin may lift.
+         * @description Lifting undoes nothing done during the freeze. Sync Targets that were not paused or revoked meanwhile resume pushing; the approval's summary and the answer list them. A pending deletion stays pending. Audited as organization.unfrozen (metadata.method approval). The host operator can also lift with varlatchd admin unfreeze.
+         */
+        post: operations["liftIncidentFreeze"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/deleted-organizations/{organization}/audit-events": {
         parameters: {
             query?: never;
@@ -947,7 +1689,7 @@ export interface paths {
         delete: operations["removeMember"];
         options?: never;
         head?: never;
-        /** Make a member an admin, or an admin a member (capability members.lifecycle, ADR-0052 Decision 3). Needs a live built-in admin membership; the last admin cannot be demoted, themselves included. Demotion removes the built-in admin bundle only: explicit and group Grants stay. The same role again changes and records nothing; a change is audited as membership.role_changed. */
+        /** Change a member's built-in role to admin, member or viewer (capability members.lifecycle). Needs a live built-in admin membership; the last admin cannot be demoted, themselves included. Roles rank admin above member above viewer: a change to a higher role is a promotion (member.promote, refused while the Organization is frozen), to a lower one a demotion (member.demote, allowed while frozen). A demotion removes the higher built-in bundle only: explicit and group Grants stay. The same role again changes and records nothing, needs no approval and leaves one it carries unused; a change is audited as membership.role_changed. */
         patch: operations["changeMemberRole"];
         trace?: never;
     };
@@ -994,7 +1736,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Record that a version in this member's exposure was revoked or rotated at its provider (capability members.lifecycle, ADR-0052 Decision 7), audited as exposure.revocation_confirmed. Needs config.value.write where the value lives; once the value or its environment is deleted, a live Organization Admin. A version not in the member's exposure is RESOURCE_NOT_FOUND. Once per version: a repeated confirmation returns the first with 200. */
+        /** Record that a version in this member's exposure was revoked or rotated at its provider (capability members.lifecycle), audited as exposure.revocation_confirmed. Authorization comes first, from the version itself, before the member's exposure is looked up: it needs config.value.write where the version's value lives, or a live Organization Admin when the value or its environment is deleted or the version is unknown in this Organization. A caller without that authority gets PERMISSION_DENIED whether or not the member received the version. An authorized caller then gets RESOURCE_NOT_FOUND for a version not in the member's exposure. Once per version: a repeated confirmation returns the first with 200. */
         post: operations["confirmExposureRevocation"];
         delete?: never;
         options?: never;
@@ -1074,6 +1816,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/credentials/{credential}/remote-renewal/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn remote renewal off for one of the caller's machines
+         * @description ADR-0074 Decision 1, varlatchd only. Turns remote renewal off for the credential's whole chain and closes its pending requests as cancelled; approved ones stay installable and every credential stays valid. Any credential of the owner may call it (the dashboard, or the machine itself). STATE_CHANGED with details.reason not-enrolled for a credential without a chain.
+         */
+        post: operations["disableMyCredentialRemoteRenewal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/credentials/cli": {
         parameters: {
             query?: never;
@@ -1085,6 +1847,23 @@ export interface paths {
         put?: never;
         /** Trade the short-lived browser-handoff bearer (ADR-0024) for a longer-lived CLI credential. Restricted to browser session bearers — a leaked CLI credential cannot mint successors — and one-shot: the presenting bearer is revoked by the exchange. The CLI credential keeps a link to the browser session the bearer came from, and so to that sign-in's record of which passkey was used. */
         post: operations["exchangeCliCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/sessions/sign-out-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sign out every other browser of the caller: end each of the caller's browser sessions but the one the presenting browser bearer comes from. A session's browser bearers are revoked with it, each a credential.revoked event (reason session-ended), so a signed-out browser cannot mint another; one whose bearers all expired is signed out too. CLI credentials, including those from the browser hand-off, and other tokens are left alone: DELETE /me/credentials/{credential} revokes them. Restricted to browser session bearers. */
+        post: operations["signOutOtherSessions"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1118,7 +1897,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Remove one of the caller's own passkeys (capability account.passkeys). Replaces Better Auth's /auth/passkey/delete-passkey, which is turned off. Requires a human's dashboard session bearer. Another person's passkey, or an unknown id, is RESOURCE_NOT_FOUND. Removing a trusted passkey needs a step-up approval (operation passkey.remove, STEP_UP_REQUIRED, then the same request with the Varlatch-Approval header) while the person holds a live membership in an Organization with any Security Control at enforce (ADR-0054 Decision 4). No server offers enforce yet, so today nothing restricts it. Removing an unconfirmed passkey never needs an approval. */
+        /** Remove one of the caller's own passkeys (capability account.passkeys). Replaces Better Auth's /auth/passkey/delete-passkey, which is turned off. Requires a human's dashboard session bearer. Another person's passkey, or an unknown id, is RESOURCE_NOT_FOUND. Removing a trusted passkey needs a step-up approval (operation passkey.remove, STEP_UP_REQUIRED, then the same request with the Varlatch-Approval header) while the person holds a live membership in an Organization with any Security Control at enforce (ADR-0054 Decision 4); a control can be enforced from servers that offer security.enforce.<control> (requirement-protection, credential-lifetime). Removing an unconfirmed passkey never needs an approval. */
         delete: operations["removeMyPasskey"];
         options?: never;
         head?: never;
@@ -1153,6 +1932,129 @@ export interface paths {
         put?: never;
         /** Confirm one of the caller's unconfirmed passkeys (capability account.passkeys): an assertion over the challenge startPasskeyConfirmation issued for this passkey and session, made with another, trusted passkey of the caller with user verification. The passkey becomes trusted (confirmed) and authentication.passkey_confirmed is recorded. A refused assertion (another person's or an unconfirmed passkey, no user verification, a used, expired or foreign challenge) is PERMISSION_DENIED with details.reason, uses up the challenge, and is recorded as authentication.failed. Requires a human's dashboard session bearer. Cache-Control no-store. */
         post: operations["confirmMyPasskey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/notification-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's notification URL (capability account.notification-url), where their machines' remote renewal requests are announced: whether one is set and its host only, never the URL, whose path can itself be a publishing secret. readable is false when the URL was sealed under a Root KEK this server no longer has; set it again. Requires a human identity; machine identities receive RESOURCE_NOT_FOUND. */
+        get: operations["getMyNotificationUrl"];
+        /** Set or change the caller's notification URL (capability account.notification-url): an assertion over the challenge startNotificationUrlChange issued for this URL and session, made with a trusted passkey of the caller with user verification. The URL must be an absolute https URL without a user name or password whose host resolves to public addresses only (VALIDATION_FAILED with details.reason: invalid, too-long, scheme, credentials, unresolved, private_address, host_only_address, never_address or mixed_answers); the host operator's outbound exceptions do not apply. Delivery checks the addresses again as it connects, follows no redirect and uses no proxy. The URL is stored sealed under the Root KEK, never in plaintext; the answer, like every read, shows its host only. identity.notification_url_set or identity.notification_url_changed is recorded with the host. A refused assertion (another person's or an unconfirmed passkey, no user verification, a used, expired or foreign challenge, or one issued for another URL, details.reason url-mismatch) is PERMISSION_DENIED with details.reason, uses up the challenge, and is recorded as authentication.failed. Alerts queued for the URL it replaces are dropped. Requires a human's dashboard session bearer. Cache-Control no-store. */
+        put: operations["setMyNotificationUrl"];
+        post?: never;
+        /** Clear the caller's notification URL (capability account.notification-url); no passkey is needed. Alerts queued for it are dropped. identity.notification_url_cleared is recorded with the previous host when there was a URL; clearing none is not an error. Requires a human's dashboard session bearer. */
+        delete: operations["clearMyNotificationUrl"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/notification-url/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start setting or changing the caller's notification URL (capability account.notification-url): the URL is checked as setMyNotificationUrl checks it, then WebAuthn request options listing the caller's trusted passkeys, user verification required, with a challenge bound to the person, their dashboard session and this URL (single use; 5 minutes; an earlier unused one of the same session is superseded). PERMISSION_DENIED with details.reason no-trusted-passkey when the caller has no trusted passkey; RATE_LIMITED with details.retryAt after 10 starts in 10 minutes. Requires a human's dashboard session bearer. Cache-Control no-store. */
+        post: operations["startNotificationUrlChange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's phone notifications (capability account.push): the browsers their machines' remote renewal requests are announced to by web push, never a browser's push address, and the key a browser subscribes with (applicationServerKey). The installation makes that key the first time anybody reads this. Requires a human's dashboard session bearer. Cache-Control no-store. */
+        get: operations["getMyPush"];
+        put?: never;
+        /** Announce the caller's renewal requests to this browser too (capability account.push): an assertion over the challenge startMyPushSubscription issued for this subscription and session, made with a trusted passkey of the caller with user verification. Stored sealed under the Root KEK. A browser belongs to one person: one that another account had chosen is theirs no longer. It goes with the dashboard session it was chosen in when that is signed out, not when it only expires. At most 10 per person (CONFLICT). identity.push_subscribed is recorded. A refused assertion is PERMISSION_DENIED with details.reason (subscription-mismatch for a challenge issued for another subscription) and is recorded as authentication.failed. Requires a human's dashboard session bearer. Cache-Control no-store. */
+        post: operations["addMyPushSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/push/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start announcing the caller's renewal requests to this browser (capability account.push): the subscription is checked (a public https address, VALIDATION_FAILED with details.reason otherwise; the host operator's outbound exceptions do not apply), then WebAuthn request options as startNotificationUrlChange answers them, with a challenge bound to the person, their dashboard session and this subscription. Both share one limit of 10 starts in 10 minutes. Requires a human's dashboard session bearer. Cache-Control no-store. */
+        post: operations["startMyPushSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/push/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** This browser still has its subscription after signing in again (capability account.push): it goes with the present session from now on, so that signing out ends it. kept is false when the server has none for this browser and person; the browser may drop its own. Requires a human's dashboard session bearer. Cache-Control no-store. */
+        put: operations["keepMyPushSubscription"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/push/{subscription}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Stop announcing the caller's renewal requests to one of their browsers (capability account.push); no passkey is needed. identity.push_unsubscribed is recorded; one that is already gone is not an error. Requires a human's dashboard session bearer. */
+        delete: operations["removeMyPushSubscription"];
+        options?: never;
+        head?: never;
+        /** Rename one of the browsers the caller's renewal requests are announced to (capability account.push). White space is collapsed and invisible characters are dropped; two may have the same name. One that is gone, or another person's, is RESOURCE_NOT_FOUND. identity.push_renamed is recorded. Requires a human's dashboard session bearer. */
+        patch: operations["renameMyPushSubscription"];
+        trace?: never;
+    };
+    "/me/push/{subscription}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send one of the caller's browsers a test notification now (capability account.push). delivered means that the push service took it, gone that the browser had taken its permission back and was removed. At most 10 in 10 minutes (RATE_LIMITED with details.retryAt). Requires a human's dashboard session bearer. */
+        post: operations["testMyPushSubscription"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1221,6 +2123,398 @@ export interface paths {
         put?: never;
         /** Cancel one of the caller's approvals that is pending or approved and not used yet (the dashboard's Deny, the CLI on Ctrl-C). Any credential of the person who asked may cancel; for anyone else it is RESOURCE_NOT_FOUND. Cancelling a used, expired or closed approval is APPROVAL_INVALID with details.reason. */
         post: operations["cancelApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/machines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's machines, and their CLI sessions without remote renewal
+         * @description ADR-0082 Decision 1, varlatchd only. A machine is a remote renewal chain, with its name, its state and its waiting request; those waiting come first. A machine that needs a sign-in is left out once another has its name, or 30 days after its session ended; one that was revoked or signed out is not listed. sessions are the caller's valid CLI sessions that are not enrolled. remembering is what remembering a machine gives on this installation. Requires the dashboard's session bearer. Cache-Control no-store.
+         */
+        get: operations["listMyMachines"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/machines/{machine}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename one of the caller's machines
+         * @description ADR-0082 Decision 1, varlatchd only. White space is collapsed and invisible characters are dropped. A name another machine of the caller holds, one that is signed in or can still ask, is VALIDATION_FAILED with details.reason name-taken; names that differ only in case are the same. Another person's machine, or none, is RESOURCE_NOT_FOUND. Requires the dashboard's session bearer.
+         */
+        patch: operations["renameMyMachine"];
+        trace?: never;
+    };
+    "/me/machines/{machine}/remember/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start remembering one of the caller's machines with a trusted passkey
+         * @description ADR-0082 Decision 2, varlatchd only. WebAuthn request options over the caller's trusted passkeys, user verification required, with a one-use challenge valid 5 minutes, bound to remembering this machine, the person and the dashboard session. A machine that cannot be remembered now is PERMISSION_DENIED with details.reason remember-refused and details.rule, as MyMachine's rememberRule. Another person's machine, or none, is RESOURCE_NOT_FOUND. Requires the dashboard's session bearer. Cache-Control no-store.
+         */
+        post: operations["startRememberMyMachine"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/machines/{machine}/remember": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remember one of the caller's machines
+         * @description ADR-0082 Decision 2, varlatchd only. The machine can then ask for a new session until the remembered period after its last one ended, without the chain's maximum age; each session still takes the caller's approval. The assertion must answer the challenge of startRememberMyMachine. Refused as that is. Requires the dashboard's session bearer. Cache-Control no-store.
+         */
+        post: operations["rememberMyMachine"];
+        /**
+         * Stop remembering one of the caller's machines
+         * @description ADR-0082 Decision 2, varlatchd only. The machine is back under the ordinary limits at its next request or approval; sessions already issued stay valid. No passkey. Requires the dashboard's session bearer.
+         */
+        delete: operations["forgetMyMachine"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/renewals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's pending remote renewal requests
+         * @description Pending, unexpired renewal requests of the caller's machines (ADR-0074 Decision 3), newest first, for the dashboard's list and banner. varlatchd only. Cache-Control no-store.
+         */
+        get: operations["listMyRenewals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/renewals/{renewal}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One of the caller's renewal requests, with the expiry approving it would give
+         * @description What the request's page shows: the machine, the account's email, the dashboard address, the source's expiry, the request's address and user agent (untrusted text), and a quote, min(now + renewal length, chain cap) rounded down to the minute, with the settings version it came from. Only the source's own person may read it; anyone else gets RESOURCE_NOT_FOUND ("This request belongs to another account"), which never says whether it exists. Requires the dashboard's session bearer. Cache-Control no-store.
+         */
+        get: operations["getMyRenewal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/renewals/{renewal}/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start approving a renewal request with a trusted passkey
+         * @description WebAuthn request options over the caller's trusted passkeys, user verification required, with a one-use challenge valid 5 minutes, bound to the request, its candidate hash, the quote the page showed and its settings version, the person and the dashboard session. A quote that can no longer be approved is STATE_CHANGED with details.reason quote-stale and the fresh details.quotedExpiresAt and details.settingsVersion; a request no longer pending is STATE_CHANGED with details.status. PERMISSION_DENIED with details.reason no-trusted-passkey when the caller has none. Requires the dashboard's session bearer. Cache-Control no-store.
+         */
+        post: operations["startRenewalApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/renewals/{renewal}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a renewal request
+         * @description In one write job, in order: a request no longer pending answers in its state; a revoked source closes it as chain-ended, a disabled chain as cancelled, a source past its grace window, a blocked installation or a disabled identity as refused, a quote under 10 minutes because of the chain cap as capped (each answered as the page in that state); a quote gone stale is STATE_CHANGED quote-stale; then the assertion must answer the challenge startRenewalApproval issued, with a trusted passkey and user verification (otherwise PERMISSION_DENIED with details.reason, recorded as authentication.failed). The new credential expires at the quote, and the source's expiry is lowered to it when later (credential.expiry_capped). Requires the dashboard's session bearer. Cache-Control no-store.
+         */
+        post: operations["approveRenewal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/renewal-approvals/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start approving several renewal requests with one trusted passkey
+         * @description As startRenewalApproval, for 1 to 20 of the caller's requests at once: the one-use challenge is bound to the exact set, each request with its candidate hash, the quote shown for it and its settings version. Requests no longer pending, or whose quote went stale, are left out; one that the rules now refuse stays in, and approveSeveralRenewals closes it with the reason. `renewals` names the ones the challenge is for, and approveSeveralRenewals takes exactly those. STATE_CHANGED with details.reason none-approvable when none is left. A request of another account refuses the whole call with RESOURCE_NOT_FOUND. Requires the dashboard's session bearer. Cache-Control no-store.
+         */
+        post: operations["startSeveralRenewalApprovals"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/renewal-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve several renewal requests with one passkey check
+         * @description In one write job. The assertion must answer the challenge startSeveralRenewalApprovals issued for exactly these requests and quotes, with a trusted passkey and user verification; otherwise PERMISSION_DENIED with details.reason, recorded as authentication.failed, and nothing changes. Then each request takes approveRenewal's checks by itself: approved, closed, or, when its quote went stale, left pending with quoteStale true and the new quote in its page. One never stops another. Each approval has its own audit events, which share metadata.approvalId. Requires the dashboard's session bearer. Cache-Control no-store.
+         */
+        post: operations["approveSeveralRenewals"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/renewals/{renewal}/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deny a renewal request
+         * @description No passkey. The machine's credential cannot ask again for an hour. A request no longer pending is STATE_CHANGED with details.status. Requires the dashboard's session bearer. Cache-Control no-store.
+         */
+        post: operations["denyRenewal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/renewal-enrollments/{enrollment}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One of the caller's machine enrollments, for its confirmation page
+         * @description The enrollment, its machine, the account's email, the chain's maximum age and whether the installation blocks remote renewal. Another account's, or none, is RESOURCE_NOT_FOUND. Requires the dashboard's session bearer. Cache-Control no-store.
+         */
+        get: operations["getMyRenewalEnrollment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/renewal-enrollments/{enrollment}/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start confirming a machine enrollment with a trusted passkey
+         * @description WebAuthn request options over the caller's trusted passkeys, user verification required, with a one-use challenge valid 5 minutes, bound to the enrollment, the choice to remember the machine, the person and the dashboard session. Requires the dashboard's session bearer. Cache-Control no-store.
+         */
+        post: operations["startRenewalEnrollmentConfirmation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/renewal-enrollments/{enrollment}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm a machine enrollment, starting its remote renewal chain
+         * @description Re-checks that the enrollment is pending, the credential valid, unrevoked and not enrolled, and remote renewal not blocked; then the assertion must answer the challenge issued for this enrollment and session, with a trusted passkey and user verification. Sets the key, a new chain and its start on the credential. Requires the dashboard's session bearer. Cache-Control no-store.
+         */
+        post: operations["confirmRenewalEnrollment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/renewal-enrollments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A machine reads its enrollment's outcome
+         * @description The enrollment of the presented credential under operation_id, signed with the proposed key (operation enrollment.status, the proof's operation id the query's). Status unknown when there is none. Readable until the credential's expiry plus the grace window, whatever the credential's state. Cache-Control no-store.
+         */
+        get: operations["getRenewalEnrollmentStatus"];
+        put?: never;
+        /**
+         * A machine asks to enroll its CLI session for remote renewal
+         * @description Remote renewal (ADR-0074 Decision 1), varlatchd only. Presents the session's own cli credential as the bearer and a machine proof in the Varlatch-Renewal-Proof header, signed with the Ed25519 key the body proposes (operation enrollment.create). The enrollment waits 10 minutes for its person to confirm it with a trusted passkey on confirmUrl. A resend with the same operation_id and body returns the same enrollment (200); the same operation_id with another body is IDEMPOTENCY_CONFLICT. An unknown bearer gets the generic INVALID_CREDENTIAL; a proof that does not verify is PERMISSION_DENIED with details.reason bad-proof and details.proof (signature or timestamp); a credential that cannot enroll is PERMISSION_DENIED with details.reason enrollment-refused and details.rule. This route does not authenticate the bearer as other routes do: it never counts a use and never updates last-used. Cache-Control no-store.
+         */
+        post: operations["createRenewalEnrollment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/renewal-enrollments/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A machine cancels its pending enrollment
+         * @description Cancels the presented credential's pending enrollment under operation_id, signed with the proposed key (operation enrollment.cancel). Confirmation and cancellation exclude each other: the answer is the enrollment's state after the call, confirmed when the confirmation came first. Cache-Control no-store.
+         */
+        post: operations["cancelRenewalEnrollment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/renewals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A machine reads its renewal request's state
+         * @description The request under operation_id of the presented credential, which may be the request's source or its new credential, in any state (operation renewal.status, signed with the chain's key). The status answers chain-ended first (the new credential, or before approval the source, was revoked), then the request's own state; approved carries the new credential, and an approved credential that expired unused reads lapsed. unknown carries canAsk. Changes nothing but recording a lapse the first time it is seen. Cache-Control no-store.
+         */
+        get: operations["getRenewalStatus"];
+        put?: never;
+        /**
+         * A machine asks its person to renew its CLI session from their phone
+         * @description Remote renewal (ADR-0074 Decision 2), varlatchd only. Presents the source credential as the bearer, in any state, with a machine proof signed with the chain's key (operation renewal.create, the proof's operation id the body's). A request with this source and operation_id is returned whatever its state (200), and refused as IDEMPOTENCY_CONFLICT when the body differs; only a new operation_id goes through admission. A refused admission is PERMISSION_DENIED with details.reason renewal-refused and details.rule (not-renewable, not-enrolled, disabled, not-activated, sign-in-again, superseded, identity-disabled, blocked, chain-cap with details.chainEndsAt, pending, already-renewed), or RATE_LIMITED with details.retryAfter for the rules cooldown, pending-quota and daily-quota. A request waits 10 minutes for approval. Unknown bearers get the generic INVALID_CREDENTIAL; a proof that does not verify is PERMISSION_DENIED with details.reason bad-proof. Cache-Control no-store.
+         */
+        post: operations["createRenewal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/renewals/{renewal}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * A machine cancels its pending renewal request
+         * @description Cancels a pending request of the presented credential (its source or its new credential), signed with the chain's key (operation renewal.cancel; the proof covers this path). A closed request answers its state: approved when the approval came first. Another account's request, or none, is RESOURCE_NOT_FOUND. Cache-Control no-store.
+         */
+        delete: operations["cancelRenewal"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/renewal-chains/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A machine ends its remote renewal chain (logout, a replacing sign-in)
+         * @description ADR-0074 Decision 10, varlatchd only. Presents the bearers the machine holds, the Authorization bearer and any in tokens, in any state (valid, expired, superseded or revoked); no machine proof. In one write job each matched credential is revoked and its pending enrollment cancelled; the chain's tip (its newest credential, or a credential without a chain) ends the whole chain; an older member revokes only itself (credential.revoked with reason self_ended). status is unknown when no bearer matched a credential, not-tip when a matched chain still has an unrevoked credential or a pending enrollment, ended otherwise. Repeating it is harmless. Cache-Control no-store.
+         */
+        post: operations["endRenewalChains"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1570,10 +2864,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
+        /** Revoke a Requirement. While the Organization enforces requirement-protection (capability security.enforce.requirement-protection, ADR-0054), it needs the requester's step-up approval (operation requirement.revoke, bound to the Requirement and the version the server read): without the Varlatch-Approval header the answer is STEP_UP_REQUIRED, and a machine credential is refused with PERMISSION_DENIED. STATE_CHANGED when the Requirement was edited while the revocation ran; nothing is revoked. */
         delete: operations["deleteRequirement"];
         options?: never;
         head?: never;
-        /** Update a Requirement's target or selector in place (capability access.update, ADR-0029). Kind is immutable. Loosening and tightening are equally audited with the old/new diff. */
+        /** Update a Requirement's target or selector in place (capability access.update, ADR-0029). Kind is immutable. Loosening and tightening are equally audited with the old/new diff. While the Organization enforces requirement-protection (capability security.enforce.requirement-protection, ADR-0054), an edit that changes anything needs the requester's step-up approval (operation requirement.update, bound to the Requirement, its resulting target and selector and expectedVersion): without the Varlatch-Approval header the answer is STEP_UP_REQUIRED, and a machine credential is refused with PERMISSION_DENIED. An edit that changes nothing needs none. */
         patch: operations["updateRequirement"];
         trace?: never;
     };
@@ -1674,7 +2969,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read-only access check (ADR-0031, amendment 2026-10-09): does a credential reach the base identity, and the destination when one is named? Either a new credential (platform, baseIdentity, credential) or a Connection's stored one (connectionId), optionally replaced by a candidate credential. Nothing is stored or pushed; the outcome is audited. A completed check answers 200 whatever the platform said. */
+        /** Read-only access check (ADR-0031, amendment 2026-10-09): does a credential reach the base identity, and the destination when one is named? Either a new credential (platform, baseIdentity, credential) or a Connection's stored one (connectionId), optionally replaced by a candidate credential. Nothing is pushed, and nothing is stored but, through a Connection, an expiry the platform reports and the name Coolify gives the destination; the outcome is audited. A completed check answers 200 whatever the platform said. */
         post: operations["checkPlatformAccess"];
         delete?: never;
         options?: never;
@@ -1693,6 +2988,23 @@ export interface paths {
         put?: never;
         /** The destinations a credential can see on its base identity, for the dashboard's pickers (ADR-0031, amendment 2026-10-09): GitHub repositories in the owner, or the applications and services of a Coolify token's team. Read-only, under the access check's rules: a new credential (platform, baseIdentity, credential) or a Connection's stored one (connectionId), optionally replaced by a candidate. Seeing a destination is not permission to write it. Convex, whose base identity is the destination, has nothing to list (422). A listing that could not run still answers 200, with the reason in check. */
         post: operations["listPlatformDestinations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/platform-connections/{connection}/import-allowances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The import allowances for applications behind this Connection, newest first, in every state, each audience by identity (config.sync.manage on the Organization). Inspection while frozen. Never cached. */
+        get: operations["listConnectionImportAllowances"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1778,9 +3090,46 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Complete a registration with the state and GitHub's code. The state is consumed once, by the caller who started it (CONSUMED and EXPIRED answer 410). The App is stored only when GitHub created it on the intended account: GitHub creates it on the person's own account when they may not register Apps on the intended one, and then the App is refused, nothing is kept, and the answer says where to delete it (ADR-0047, amendment 2026-10-09). If GitHub cannot be reached, the state is released for another attempt. */
+        /**
+         * Complete a registration with the state and GitHub's code. The state is consumed once, by the caller who started it (CONSUMED and EXPIRED answer 410). The App is stored only when GitHub created it on the intended account: GitHub creates it on the person's own account when they may not register Apps on the intended one, and then the App is refused, nothing is kept, and the answer says where to delete it (ADR-0047, amendment 2026-10-09). If GitHub cannot be reached, the state is released for another attempt.
+         *     Registration is staged (ADR-0054 amendment D): GitHub's answer is stored as a pending conversion on the registration, then attached in the same request when no approval is needed. When the Organization's admin-step-up control asks for one, the answer is STEP_UP_REQUIRED for the registration (github_app.register), its details naming `registrationId`; the client repeats the attachment (`…/registrations/{registration}/attach`) with the approval, never this callback. A repeat of the callback answers CONSUMED with `registrationId` and `pending` in its details.
+         */
         post: operations["completeGitHubAppRegistration"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/github-app/registrations/{registration}/attach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attach a pending registration (ADR-0054 amendment D): the App GitHub handed over is stored for the Organization and the pending key is deleted. A protected operation, github_app.register: under admin-step-up's enforce it needs the caller's approval, bound to the registration and the App's id, slug, client id and owner. Only the person who started the registration may attach it; for anyone else it is not found. A pending conversion that expired, was discarded or already ended, an Organization that got another App, or an App another Organization uses end the registration: its key is deleted and the answer is the refusal. Calls nothing outside Varlatch. */
+        post: operations["attachGitHubAppRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{org}/github-app/registrations/{registration}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Discard a pending registration: its key is deleted and sync.github_app_registration_abandoned recorded. The App stays on GitHub; `deleteUrl` is where its owner deletes it. One that is no longer pending changes nothing (`discarded: false`), and `state` says why, decided under the registration's lock: `attached` (the App is this Organization's, so there is no `deleteUrl`), `ended` (discarded, expired or refused before) or `waiting` (GitHub has not handed it over yet). Only the person who started it may discard it. */
+        delete: operations["discardGitHubAppRegistration"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1864,7 +3213,7 @@ export interface paths {
         /** List the Environment's Sync Targets */
         get: operations["listSyncTargets"];
         put?: never;
-        /** Create a Sync Target (capability sync.targets): standing disclosure authority binding this Environment to one destination on a Platform Connection. Requires config.sync.manage plus the write-time disclosure gate — secret.reveal for mapped Secrets and config.value.read for mapped non-sensitive items; a wildcard mapping (every current and future item) requires both on the Environment's scope. Decision-time provenance is recorded. A destination has exactly one writer per Installation. */
+        /** Create a Sync Target (capability sync.targets): standing disclosure authority binding this Environment to one destination on a Platform Connection. Requires config.sync.manage plus the write-time disclosure gate — secret.reveal for mapped Secrets and config.value.read for mapped non-sensitive items; a wildcard mapping (every current and future item) requires both on the Environment's scope. Decision-time provenance is recorded. A destination has exactly one writer per Installation. Under admin-step-up's enforce it needs the caller's approval (sync.target.create), bound to the Environment, the Connection, the destination with its options, the mapping, removeOrphans and redeploy. */
         post: operations["createSyncTarget"];
         delete?: never;
         options?: never;
@@ -1887,7 +3236,7 @@ export interface paths {
         delete: operations["revokeSyncTarget"];
         options?: never;
         head?: never;
-        /** Mutate a Sync Target. Widening the mapping, changing the destination, or re-pointing to a different Connection is a NEW disclosure grant: it re-runs the full write-time gate and is audited as such. A destination-identity change atomically swaps the exclusivity claim and resets the ledger; the old destination's copy is deliberately abandoned. Re-pointing across platform types is rejected. */
+        /** Mutate a Sync Target. Widening the mapping, changing the destination, or re-pointing to a different Connection is a NEW disclosure grant: it re-runs the full write-time gate and is audited as such. A destination-identity change atomically swaps the exclusivity claim and resets the ledger; the old destination's copy is deliberately abandoned. Re-pointing across platform types is rejected. Under admin-step-up's enforce, an update that changes the destination's identity or the Connection needs the caller's approval (sync.target.repoint), bound to the Target as the update leaves it and to expectedVersion. Any other update (the mapping, removeOrphans, redeploy, the destination's options) needs none. */
         patch: operations["updateSyncTarget"];
         trace?: never;
     };
@@ -1945,10 +3294,187 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The browser's session, if any, and its CSRF token (set as the varlatch_csrf cookie when the browser has none). Cache-Control no-store. */
+        get: operations["getBrowserSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/passkey/sign-in/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a passkey sign-in with a discoverable credential: WebAuthn request options naming no credential, user verification preferred. The challenge is bound to this browser's CSRF cookie and lasts 5 minutes. */
+        post: operations["startPasskeySignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/passkey/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify the sign-in assertion and start a session (the varlatch_session cookie), recording the sign-in's evidence (ADR-0054 Decision 6): which passkey asserted and whether it verified the user. The passkey's signature counter only moves forward. A passkey this server does not hold answers 400 PASSKEY_NOT_FOUND, so the browser may forget it. */
+        post: operations["finishPasskeySignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/passkey/registration/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start registering a passkey. With a setup token (an enrollment link's bootstrap, recovery, invitation or re-enrollment grant) the grant is checked, not consumed: a cancelled prompt leaves it usable until it expires. Without one the browser's session adds a passkey to its person. The person's passkeys are excluded. */
+        post: operations["startPasskeyRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/passkey/registration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify the registration and store the passkey. An enrollment consumes its setup grant, records the passkey as trusted (ADR-0054 Decision 4) and starts a session; a passkey a signed-in person adds is unconfirmed. A credential id already registered, for anyone, answers 400 PASSKEY_ALREADY_REGISTERED, before the grant is consumed. */
+        post: operations["finishPasskeyRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/sign-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End the browser's session: its browser bearers are revoked with it, and the CLI credentials of a browser hand-off are not. The cookie is cleared. */
+        post: operations["signOut"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/varlatch-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Exchange the browser's session for a short-lived opaque /v1 bearer (ADR-0018 §6; never a JWT): 15 minutes, never past the session's end, revoked when the session ends. 401 AUTHENTICATION_REQUIRED without a live session. Cache-Control no-store. */
+        post: operations["mintBrowserBearer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The dashboard's live updates (ADR-0059 Decision 4): server-sent events, served only when /v1/meta lists the capability realtime.sse. The browser's session (its varlatch_session cookie) authenticates the stream; a stream receives the changeSignal of each Organization its identity is a member of when the signal is sent, and its own identity's identitySignal, never another's. An Organization frozen for an incident signals nobody, and one that enforces passkey-verification nobody whose sign-in it would refuse. Signals carry the domains an audit event touched and the last event's id, never data. Events: "ready" once, data {"identityId"}; "change", data {"organizationId", "lastEventId", "occurredAt", "domains"}; "identity", data {"lastEventId", "occurredAt", "domains"}; "installation", data {"notice": "upgrade-restarting", "version"} to every stream while the host restarts varlatchd for an upgrade asked for in the web app (ADR-0065; sent too to a stream that opens meanwhile), then {"notice": null} if the request ended with this release still serving; a comment line about every 15 s to keep the connection alive; and "close", data {"reason"}, as the server ends the stream: "session-ended" (signed out, expired, or the identity disabled), "credential-revoked" (a credential of the session revoked), "membership-removed" (after the identity event that says so), "scope-changed" (an Organization of the stream began to hold its signals back, as above), "slow-client" (16 publications waiting for it; a publication is the events one round of publishing sends it), "replaced" (more than 8 streams for one session; the oldest closes) or "shutdown". Once the server ends a stream, nothing it had queued is sent: only the identity event of a removal or a scope change, and the close event, within 2 s. Nothing is replayed and no event carries an id: a dashboard that reconnects refreshes from /v1. 401 AUTHENTICATION_REQUIRED without a live session; 400 VALIDATION_FAILED, the connection closed, for a request that declares a body. Cache-Control no-store. */
+        get: operations["streamBrowserEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        BrowserSession: {
+            /** @description The value every POST under /auth sends as Varlatch-CSRF. */
+            csrfToken: string;
+            /** @description The signed-in identity; null without a live session. */
+            identityId: string | null;
+            /** Format: date-time */
+            expiresAt: string | null;
+        };
+        BrowserSignedIn: {
+            identityId: string;
+            /**
+             * Format: date-time
+             * @description When the session ends unless it is used again.
+             */
+            expiresAt: string;
+        };
+        PasskeyRequestOptions: {
+            /** @description WebAuthn request options (PublicKeyCredentialRequestOptionsJSON). */
+            publicKey: {
+                [key: string]: unknown;
+            };
+        };
+        PasskeyCreationOptions: {
+            /** @description WebAuthn creation options (PublicKeyCredentialCreationOptionsJSON). */
+            publicKey: {
+                [key: string]: unknown;
+            };
+        };
+        PasskeyRegistered: {
+            passkeyId: string;
+            identityId: string;
+            /** @description An enrollment started a session (the varlatch_session cookie). */
+            signedIn: boolean;
+        };
+        BrowserBearer: {
+            /** @description An opaque browser credential (vlt_web_...), shown once. */
+            token: string;
+            identityId: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
         BackupVerification: {
             integrity: boolean;
             compatibility: boolean;
@@ -1972,16 +3498,279 @@ export interface components {
                 uploadedAt: string;
                 remoteVerification?: components["schemas"]["BackupVerification"];
             };
+            /**
+             * Format: date-time
+             * @description When a TypeScript-format archive's retention ends, when it is known (an Object Lock retain-until date, or the operator's). Without it, the bucket's lifecycle rule decides.
+             */
+            retainUntil?: string;
+            /** @description The archive's delivery to each selected hosted backup destination (ADR-0040), as its progress record has it. Absent when no hosted destination is selected; the TypeScript server never sends it. */
+            hosted?: components["schemas"]["BackupArchiveHosted"][];
+        };
+        BackupArchiveHosted: {
+            destination: string;
+            /** @description The delivery's state (queued, accepted, uploaded, pending, delivered, or a final one such as abandoned, refused, skipped or evicted). */
+            state: string;
+            /** @description The stored version the service confirmed. */
+            versionId?: string;
+            /** Format: date-time */
+            retainUntil?: string;
+            /** Format: date-time */
+            deliveredAt?: string;
+            /**
+             * Format: date-time
+             * @description The host's clock when the confirmation arrived.
+             */
+            confirmedAt?: string;
+            /** @description The last failure's code or reason, never the service's own text. */
+            lastError?: string;
+            warning?: string;
+            /**
+             * Format: date-time
+             * @description The last retrieval and restore check of exactly this version.
+             */
+            remoteCheckedAt?: string;
+            remoteCheckPassed?: boolean;
+        };
+        BackupDestinationStatus: {
+            name: string;
+            /** @enum {string} */
+            kind: "s3" | "hosted";
+            /** @enum {string} */
+            role: "named" | "additional";
+            hosted?: components["schemas"]["BackupHostedSummary"];
+        };
+        /** @description A hosted backup destination's summary, without credentials (ADR-0040). */
+        BackupHostedSummary: {
+            name: string;
+            named: boolean;
+            endpoint: string;
+            installationRef: string;
+            /** @description Whether an archive store is pinned, so an Archive Read Key can be used. */
+            archiveStore: boolean;
+            /** @description The code that stopped the destination until it is paired again. */
+            pairAgain?: string;
+            /** @description The service's entitlement cutoff when it stopped the destination ("-" when it gave none). */
+            notEntitled?: string;
+            /** Format: date-time */
+            credentialAcceptedAt?: string;
+            /** Format: uuid */
+            lastConfirmedArchive?: string;
+            /** Format: date-time */
+            lastConfirmedAt?: string;
+            /** Format: uuid */
+            lastRemoteCheckArchive?: string;
+            /** Format: date-time */
+            lastRemoteCheckAt?: string;
+            lastRemoteCheckPassed?: boolean;
+            /** @description The progress records counted by state. */
+            states: {
+                [key: string]: number;
+            };
+            unreconciled?: number;
+            held: number;
+            /** Format: int64 */
+            heldBytes: number;
+            pendingOverWindow?: number;
+            unreadable?: number;
+            /** Format: date-time */
+            oldestCreatedAt?: string;
         };
         InstallationBackups: {
             archives: components["schemas"]["BackupArchiveStatus"][];
+            /** @description A Go installation's TypeScript-format archives (format 1 or 2), newest first, apart from its own. They are restorable through the converter (varlatch migrate --from-archive) and never removed by its retention. None of the warnings about Go's own archives counts them; the Root KEK's does, since converting one needs its key. Absent when there are none; the TypeScript server never sends it. */
+            typescriptArchives?: components["schemas"]["BackupArchiveStatus"][];
             warnings: string[];
+            /** @description The selected backup destinations, the named one first, when a hosted backup destination is selected (ADR-0040). Absent otherwise; the TypeScript server never sends it. */
+            destinations?: components["schemas"]["BackupDestinationStatus"][];
+        };
+        InstallationReplication: {
+            enabled: boolean;
+            /** @enum {string} */
+            capture: "on" | "off";
+            /** @enum {string} */
+            shipping: "active" | "paused" | "stopped";
+            /** @description Machine-readable reason for the current state */
+            reason?: string;
+            /** Format: int64 */
+            chainAgeSec: number;
+            /**
+             * Format: date-time
+             * @description Time of the last confirmed replica upload
+             */
+            lastRecordedAt?: string;
+            /** Format: int64 */
+            lagSec: number;
+            broken: boolean;
+            spoolObjects: number;
+            /** Format: int64 */
+            spoolBytes: number;
+            /** Format: int64 */
+            spoolOldestAgeSec: number;
+            forkWarning: boolean;
+            billingWarning?: string;
+            /**
+             * Format: date-time
+             * @description Cutoff reported by the cloud
+             */
+            cutoffAt?: string;
+            credentialNeedsPersistence: boolean;
+            degraded: string[];
+            selfCheck?: components["schemas"]["InstallationReplicaSelfCheck"];
+        };
+        InstallationReplicaSelfCheck: {
+            /**
+             * Format: date-time
+             * @description Time of the last self-check outcome
+             */
+            lastAt?: string;
+            /** @enum {string} */
+            status: "ok" | "failed" | "skipped_low_space";
+        };
+        /** @description The offline watcher on this host (ADR-0072 Decision 7). The daemon's facts (ready, held, lastSent, lastAccepted, lastError, credentialProblem, credentialMode) are the host's own; monitoring, reason, warning and pairAgain are what the watcher service said; coverage is the host's conclusion. Times are RFC 3339, "" for never since varlatchd started. */
+        InstallationWatcher: {
+            /** @description watcher = on in varlatchd.conf */
+            enabled: boolean;
+            /** @description The watcher service's https origin, absent when off */
+            endpoint?: string;
+            /** @description The installation was ready at the last beat's turn */
+            ready: boolean;
+            /** @description The installation was held (restored, not resumed) */
+            held: boolean;
+            lastSent: string;
+            lastAccepted: string;
+            /** @description The last failure, "" after an accepted beat */
+            lastError: string;
+            /** @description Why the credential file cannot be used, "" when it can */
+            credentialProblem: string;
+            /** @description A warning about the credential file's mode, "" when none */
+            credentialMode: string;
+            /**
+             * @description The last accepted answer's monitoring
+             * @enum {string}
+             */
+            monitoring: "" | "watching" | "suspended" | "stopped";
+            reason: string;
+            warning: string;
+            /** @description The code that ended the credential (REPAIR_NEEDED, INVALID_CREDENTIAL, CREDENTIAL_REVOKED), "" for none */
+            pairAgain: string;
+            /** @enum {string} */
+            coverage: "unknown" | "watched" | "suspended" | "not watched";
+            /** @description coverage is watched */
+            watched: boolean;
+            /** @description Why it is not watched, "" when it is */
+            why: string;
         };
         /**
          * @description Why the host's last check found no answer; never GitHub's own text.
          * @enum {string}
          */
         ReleaseCheckFailure: "unreachable" | "rate-limited" | "not-found" | "invalid-answer";
+        /** @description An upgrade request from the web app and what the host did with it (ADR-0065). Display state, written by varlatchd and by the host helper through it; root's upgrade journal says whether an upgrade it ran is done or undone. A record that cannot be read is named in unreadable, never an error. */
+        UpgradeRequestState: {
+            request: null | {
+                id: string;
+                /** @description The release that served when it was asked for */
+                from: string;
+                version: string;
+                /** @enum {string} */
+                kind?: "upgrade" | "rollback";
+                /** @description Present and true when the admin confirmed upgrading without an off-site copy */
+                withoutOffsiteBackup?: boolean;
+                /** @description The Installation Admin's identity id */
+                requestedBy: string | null;
+                /** Format: date-time */
+                requestedAt: string;
+                /** Format: date-time */
+                expiresAt: string;
+            };
+            /**
+             * @description waiting: the host has not taken it yet. taken to checking: the host's steps. done, refused, failed (nothing changed unless reason is undo), undone (a health check failed: the previous release serves). interrupted: the host stopped mid-way and finishes or undoes it at its next start or sudo varlatch upgrade. cancelled by an admin, or expired before the host took it.
+             * @enum {string}
+             */
+            state: "none" | "waiting" | "taken" | "verifying" | "backing-up" | "awaiting-approval" | "restarting" | "checking" | "done" | "refused" | "failed" | "undone" | "interrupted" | "cancelled" | "expired";
+            /** @description The class of a refusal (disabled, expired, not-newer, prerelease, superseded, not-latest, not-rollback-safe, ends-rollback-window, undone, held, pending, maintenance, schema, no-backup-destination, unreachable), of a failure (verification, backup, error, undo) or of an undo (health); never free text. */
+            reason: string | null;
+            /** @description The id of root's upgrade journal the host ran */
+            journalId: string | null;
+            /** Format: date-time */
+            updatedAt: string | null;
+            /** @description The host has not answered for 2 minutes since the request (or since it took it) */
+            noAnswer: boolean;
+            /** @description The records in the data directory's upgrade-request directory that are there but cannot be read. The state is what the others say: with last.json among them, which request it was is not known (request is null), and a new request may replace it once nothing is waiting or running. */
+            unreadable: ("last.json" | "status.json" | "request.json")[];
+            /** @description Only in a cancel's answer, whether it removed the request (false when the host had taken it) */
+            cancelled?: boolean;
+            /** @description Raw container launcher operation phase (managed container mode only) */
+            launcherPhase?: string | null;
+            /** @description Detailed refusal, failure or undo message from the container launcher or release fetch */
+            reasonDetail?: string | null;
+            /** @description Pre-upgrade snapshot archive id associated with a launcher operation or rollback refusal */
+            snapshotArchiveId?: string | null;
+            /** @description Pre-upgrade snapshot archive SHA-256 digest associated with a launcher operation or rollback refusal */
+            snapshotSha256?: string | null;
+            /** @description Relative path under snapshots/ in the runtime volume for the pre-upgrade snapshot archive */
+            snapshotPath?: string | null;
+            /** @description Container launcher operation id (managed container mode only) */
+            operationId?: string | null;
+            /**
+             * @description Operation classification (bounded or irreversible)
+             * @enum {string|null}
+             */
+            class?: "bounded" | "irreversible" | null;
+            /** @description Reasons why the container launcher classified this operation as irreversible */
+            irreversibleReasons?: string[];
+            /** @description SHA-256 digest of the installed release binary bound to the second approval */
+            fromDigest?: string | null;
+            /** @description SHA-256 digest of the target release binary bound to the second approval */
+            toDigest?: string | null;
+            /**
+             * Format: date-time
+             * @description Deadline for the second approval before the launcher aborts cleanly with no downtime
+             */
+            approvalDeadline?: string | null;
+            /** @description Non-fatal operational warning (such as Root KEK rotation warning past schema 10) */
+            warning?: string | null;
+            plan?: components["schemas"]["UpgradePlan"];
+        };
+        /** @description Several upgrades that one approval covers: the last plan, until an upgrade of its own is asked for. The state around it is that of the last step filed. */
+        UpgradePlan: {
+            id: string;
+            /** @description The release that served when it was approved */
+            from: string;
+            steps: {
+                version: string;
+                /** @description The upgrade request of this step */
+                requestId: string;
+            }[];
+            /** @description How many steps are done */
+            reached: number;
+            /** @description The Installation Admin's identity id */
+            requestedBy: string;
+            /** Format: date-time */
+            requestedAt: string;
+            /**
+             * Format: date-time
+             * @description No step is filed from then on
+             */
+            expiresAt: string;
+            withoutOffsiteBackup: boolean;
+            /**
+             * @description How it ended; null while it is active
+             * @enum {string|null}
+             */
+            ended: "done" | "cancelled" | "expired" | "stopped" | null;
+            /** @description Why it stopped: a step's refusal class, undone, interrupted, failed, no-answer, changed (another upgrade, release or rollback came between), approver, not-as-approved, offsite-usable, not-offered (a pre-flight line did not pass), or a download's failure. */
+            reason: string | null;
+            /** @description The same in words */
+            detail: string | null;
+            /** Format: date-time */
+            endedAt: string | null;
+        };
+        /**
+         * @description Container launcher release mode (ADR-0076): managed when running under the launcher in managed mode with a usable record over the private channel, pinned otherwise.
+         * @enum {string}
+         */
+        LauncherMode: "managed" | "pinned";
         InstallationRelease: {
             /** @description This server's version. */
             running: string;
@@ -2010,6 +3799,124 @@ export interface components {
             };
             /** @description True when a record exists on the host but cannot be read. */
             unreadable: boolean;
+            /**
+             * @description How varlatchd runs: from the systemd unit `install.sh --server` installs, or as the single-container image. Known, not chosen. The Go server only, as the members below.
+             * @enum {string}
+             */
+            deployment?: "systemd" | "image";
+            launcherMode?: components["schemas"]["LauncherMode"];
+            /** @description Container launcher summary for the Release tab (ADR-0076 Decision 11). Present for container images when the launcher reported status. */
+            launcher?: null | {
+                mode: components["schemas"]["LauncherMode"];
+                version: string;
+                arch?: string | null;
+                signed: boolean;
+                current: string | null;
+                previous: string | null;
+                floor: string | null;
+                undone: string[];
+                trust: string | null;
+                /** @description Structured Sigstore trust state (built-in root or TUF root version and expiry) reported by the launcher (ADR-0076 Decisions 10 & 11). */
+                trustState?: null | {
+                    source: string;
+                    version?: number | null;
+                    /** Format: date-time */
+                    expiresAt?: string | null;
+                    detail?: string | null;
+                };
+                warnings: string[];
+                /** @description Whether VARLATCH_RELEASES_ACCEPT is configured in the launcher environment and whether it was already consumed (ADR-0076 Decision 4 Option A). */
+                accept?: null | {
+                    version: string;
+                    valid: boolean;
+                    used: boolean;
+                    operationId?: string | null;
+                    /** Format: date-time */
+                    usedAt?: string | null;
+                };
+                /** @description Pre-upgrade snapshot recorded for the active current/previous release pair, named on rollback refusal. */
+                previousSnapshot?: null | {
+                    operationId: string;
+                    archiveId: string;
+                    sha256: string;
+                    path: string;
+                    /** @enum {string|null} */
+                    class?: "bounded" | "irreversible" | null;
+                };
+            };
+            /** @description This server's database schema version. */
+            schemaVersion?: number;
+            /** @description True when varlatchd's outbound policy refused a GitHub release check or download; offline `--from-dir` upload or deploying a newer image is the guided path. */
+            outboundGitHubDenied?: boolean;
+            /** @description What the host's check verified of the newer release (its signed SHA256SUMS, release.json and varlatchd-image.txt), or why it could not; null when no newer release is known or the check recorded no verification of it. Display state: an upgrade verifies the release again. */
+            target?: null | components["schemas"]["ReleaseTarget"];
+            /** @description Whether the target is rollback-safe for this release, as `varlatch upgrade` judges it: it declares itself rollback-safe, checked against exactly this release, and its compatibleFrom is at or below this server's schema. Null until the target is verified. */
+            rollbackSafe?: boolean | null;
+            /** @description Whether a one-click upgrade asks for a read credential (a Download Token or the Archive Read Key): the backup destination is the hosted backup service alone, whose Delivery Credential cannot read the copy the upgrade gate checks. False when that cannot be decided (readCredentialError). The Go server only. */
+            readCredential?: boolean;
+            /** @description Why whether a one-click upgrade needs a read credential cannot be decided (the backup destinations cannot be read), null when it can. A request is then refused (STATE_CHANGED read-credential-unknown): the dashboard shows this instead of the one-click upgrade. The Go server only. */
+            readCredentialError?: null | string;
+            /** @description The upgrade's pre-flight checklist, in order; null when no newer release is known. It is for the release to upgrade to next: the first of `path`, or the newer release when `path` is null. */
+            preflight?: null | components["schemas"]["UpgradePreflightLine"][];
+            /** @description The releases to go through to the newer release, oldest first and that release last, when it does not follow `running`: the first one is the release to upgrade to next. Null when the newer release is the next one, when the check could not read the releases in between, when the launcher undid the next one before, or when the operator accepted the jump (VARLATCH_RELEASES_ACCEPT). The Go server only. */
+            path?: null | components["schemas"]["ReleasePathStep"][];
+            /** @description The releases that one approval can cover (POST /v1/installation/upgrade-plan): the start of `path`, up to the first that needs a restore to go back from, a newer container launcher, or its own confirmation. Null when there are fewer than two, in a container that is not launcher-managed, and on a systemd host without the host helper or whose upgrades each need a read credential. The Go server only. */
+            together?: null | string[];
+        };
+        ReleasePathStep: {
+            version: string;
+            /** @description Whether going back from the release to the one before it needs no restore: the first one as this installation judges it, a later one as it declares itself. */
+            rollbackSafe: boolean;
+            /** @description The release's container image, by its tag and index digest. */
+            image: string;
+            /** @description The oldest container launcher that can upgrade to it, when declared. */
+            minimumLauncher?: string;
+        };
+        /**
+         * @description Why the host could not verify the newer release.
+         * @enum {string}
+         */
+        ReleaseTargetFailure: "unreachable" | "rate-limited" | "not-found" | "not-verified" | "invalid-release";
+        ReleaseTarget: {
+            version: string;
+            /** Format: date-time */
+            checkedAt: string;
+            failed: null | components["schemas"]["ReleaseTargetFailure"];
+            /** @description What the verified release declares; null when it failed. */
+            verified: null | {
+                schemaVersion: number;
+                compatibleFrom: number;
+                /** @description The release's own declaration, checked against `previous` only. */
+                rollbackSafe: boolean;
+                /** @description The release the declaration was checked against. */
+                previous: null | {
+                    version: string;
+                    schemaVersion: number;
+                };
+                endsRollbackWindow: boolean;
+                /** @description Format-3 manifest security floor version, when declared. */
+                securityFloor?: string | null;
+                /** @description Format-3 manifest minimum container launcher version, when declared. */
+                minimumLauncher?: string | null;
+                /** @description The release's container image, by its tag and index digest. */
+                image: string;
+            };
+        };
+        UpgradePreflightLine: {
+            /**
+             * @description The line, in the order the tab shows them. helper (the host helper, ADR-0065 phase 2) is only on a systemd host; launcher (ADR-0076) is only in a managed container.
+             * @enum {string}
+             */
+            id: "release-check" | "backup" | "custody" | "disk" | "in-the-way" | "rollback-safe" | "helper" | "launcher";
+            /**
+             * @description warn is only the backup line of a managed container without a usable off-site destination: the upgrade can go ahead without an off-site copy once the admin confirms it (withoutOffsiteBackup).
+             * @enum {string}
+             */
+            status: "pass" | "fail" | "unknown" | "warn";
+            title: string;
+            detail: string;
+            /** @description What to do; null when the line passes. */
+            remedy: string | null;
         };
         ApiError: {
             error: {
@@ -2020,7 +3927,7 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ErrorCode: "AUTHENTICATION_REQUIRED" | "INVALID_CREDENTIAL" | "PERMISSION_DENIED" | "RESOURCE_NOT_FOUND" | "VALIDATION_FAILED" | "VERSION_CONFLICT" | "ROTATION_IN_PROGRESS" | "IDEMPOTENCY_CONFLICT" | "CONTRACT_INVALID" | "CONTRACT_DRIFT" | "CONTRACT_MAPPING_UNRESOLVED" | "ENVIRONMENT_EXPIRED" | "TAILNET_CONTEXT_REQUIRED" | "TAILNET_CONTEXT_UNAVAILABLE" | "RATE_LIMITED" | "MAINTENANCE" | "INTERNAL" | "STATE_CHANGED" | "AUTHORIZATION_PENDING" | "SLOW_DOWN" | "ACCESS_DENIED" | "EXPIRED" | "CONSUMED" | "ORGANIZATION_DELETING" | "ORGANIZATION_DELETED" | "STEP_UP_REQUIRED" | "APPROVAL_INVALID" | "CONTROL_MODE_UNAVAILABLE";
+        ErrorCode: "AUTHENTICATION_REQUIRED" | "INVALID_CREDENTIAL" | "PERMISSION_DENIED" | "RESOURCE_NOT_FOUND" | "VALIDATION_FAILED" | "VERSION_CONFLICT" | "ROTATION_IN_PROGRESS" | "IDEMPOTENCY_CONFLICT" | "CONTRACT_INVALID" | "CONTRACT_DRIFT" | "CONTRACT_MAPPING_UNRESOLVED" | "ENVIRONMENT_EXPIRED" | "TAILNET_CONTEXT_REQUIRED" | "TAILNET_CONTEXT_UNAVAILABLE" | "RATE_LIMITED" | "MAINTENANCE" | "INTERNAL" | "STATE_CHANGED" | "AUTHORIZATION_PENDING" | "SLOW_DOWN" | "ACCESS_DENIED" | "EXPIRED" | "CONSUMED" | "ORGANIZATION_DELETING" | "ORGANIZATION_DELETED" | "STEP_UP_REQUIRED" | "APPROVAL_INVALID" | "CONTROL_MODE_UNAVAILABLE" | "CREDENTIAL_LIFETIME_EXCEEDED" | "ORGANIZATION_FROZEN" | "PASSKEY_VERIFICATION_REQUIRED" | "ALLOWANCE_AUDIENCE_CHANGED" | "MOVE_CHANGED";
         /** @description Opaque; null when no further pages exist. */
         NextCursor: string | null;
         Slug: string;
@@ -2045,6 +3952,47 @@ export interface components {
         };
         InstallationListeners: {
             tailnet: null | components["schemas"]["TailnetListenerReport"];
+            public?: components["schemas"]["PublicListenerReport"];
+        };
+        /** @description A Go installation's own public HTTPS (listen_https), present only when it is on: the certificate for the public URL's host that varlatchd obtains and renews over ACME. Its dates and issuer, never its key. An installation behind its own proxy has no such member. */
+        PublicListenerReport: {
+            configured: {
+                host: string;
+                httpsPort: number;
+                /** @description The plain HTTP listener's port (HTTP-01 and the redirect); null when it is off. */
+                httpPort: number | null;
+                /** @description The ACME directory URL. */
+                ca: string;
+                challenges: ("http-01" | "tls-alpn-01")[];
+            };
+            /**
+             * @description pending: no certificate yet (nothing is served over HTTPS until there is one); renewal-due: in the last third of its lifetime, renewal attempts are under way.
+             * @enum {string}
+             */
+            status: "pending" | "valid" | "renewal-due" | "expired";
+            certificate: null | {
+                /** Format: date-time */
+                notBefore: string;
+                /** Format: date-time */
+                notAfter: string;
+                /** Format: date-time */
+                renewAfter: string;
+                issuer: string;
+            };
+            attempting: boolean;
+            /** Format: date-time */
+            lastAttempt: string | null;
+            /** Format: date-time */
+            lastSuccess: string | null;
+            /** @description The last attempt's error, one line; null after a success. */
+            lastError: string | null;
+            /** @description Failed attempts in a row. */
+            failures: number;
+            /**
+             * Format: date-time
+             * @description When a failed attempt is retried; null when none failed.
+             */
+            nextAttempt: string | null;
         };
         TailnetListenerReport: {
             /** @description From configuration only. */
@@ -2052,6 +4000,8 @@ export interface components {
                 tailnet: string;
                 listenerPort: number;
                 browserEndpoint: string | null;
+                /** @description The self-hosted control server the node joins (Headscale), https on an IP address. Absent for Tailscale's coordination server, and from older servers. */
+                controlUrl?: string;
             };
             observed: {
                 /**
@@ -2068,6 +4018,8 @@ export interface components {
                 };
                 /** @description The node as varlatchd last read it, at checkedAt. Absent before the first successful LocalAPI read and after a failed one, and from older servers. */
                 node?: components["schemas"]["ObservedNode"];
+                /** @description What the last check found that does not close access, each a sentence for the operator: a node on a self-hosted control server that joined with no tags (its tags are its pre-auth key's). Absent when there is none, and from older servers. */
+                warnings?: string[];
             };
         };
         /** @description The node's own details from its LocalAPI status. Each field is validated: one that is absent or malformed is omitted. Nothing here says who can reach the node. */
@@ -2088,8 +4040,11 @@ export interface components {
         ObservedCheck: {
             /** @enum {string} */
             status: "pass" | "fail" | "unknown";
-            /** @enum {string} */
-            reason?: "NOT_CHECKED" | "NOT_LISTENING" | "NO_CERTIFICATE" | "LOCALAPI_UNAVAILABLE" | "NOT_RUNNING" | "OTHER_TAILNET" | "NAME_CHANGED";
+            /**
+             * @description Why the check fails. TAGS_DIFFER (node only): on a self-hosted control server, the node's tags (its pre-auth key's) are not tailnet_tags, so tailnet access is closed until they match; observed.warnings names both sets.
+             * @enum {string}
+             */
+            reason?: "NOT_CHECKED" | "NOT_LISTENING" | "NO_CERTIFICATE" | "LOCALAPI_UNAVAILABLE" | "NOT_RUNNING" | "OTHER_TAILNET" | "NAME_CHANGED" | "TAGS_DIFFER";
             /**
              * Format: date-time
              * @description browserTls only, when the certificate in use expires.
@@ -2159,6 +4114,7 @@ export interface components {
             previousVersionId?: string | null;
             /** Format: date-time */
             createdAt: string;
+            totp?: components["schemas"]["OneTimeCode"];
         };
         EffectiveConfigurationItem: {
             name: string;
@@ -2172,6 +4128,223 @@ export interface components {
             rawValue?: string;
             /** @description True while a dual-phase rotation (ADR-0027) is active for this item. Metadata only — the retiring plaintext is exposed solely through explicit disclosure and capability exercise. */
             rotating?: boolean;
+            totp?: components["schemas"]["OneTimeCode"];
+            oauth?: components["schemas"]["OAuthItem"];
+        };
+        /** @description Present when the item is an OAuth connection (capability oauth.connections, ADR-0062). Such an item is always sensitive and has no value that is delivered: exercising a Capability that names it gives its access token. */
+        OAuthItem: {
+            preset: string;
+            grant: components["schemas"]["OAuthGrant"];
+            status: components["schemas"]["OAuthStatus"];
+            paused: boolean;
+            /** @description Whose account it is */
+            account?: string;
+        };
+        /**
+         * @description authorization_code: a person consents, in the browser. client_credentials: the client's own access, nobody's account.
+         * @enum {string}
+         */
+        OAuthGrant: "authorization_code" | "client_credentials";
+        /**
+         * @description not_connected: nobody connected it yet. connected: it has tokens. refreshing: a refresh is in progress. failing: the last refresh failed for now, and is tried again; an access token that still lasts is used. needs_reconnect: the provider refuses its refresh token (or there is none), and a person has to connect it again. revoked: it was disconnected here.
+         * @enum {string}
+         */
+        OAuthStatus: "not_connected" | "connected" | "refreshing" | "failing" | "needs_reconnect" | "revoked";
+        /** @description A provider: a preset (google; microsoft with the tenant's ID), or generic with an issuer, whose metadata is read (OpenID Connect Discovery, RFC 8414), or with its endpoints. Every URL is https. */
+        OAuthProviderInput: {
+            /** @enum {string} */
+            preset: "google" | "microsoft" | "generic";
+            /** @description microsoft only: the tenant's ID (a UUID). common, organizations and consumers are refused. */
+            tenant?: string;
+            issuer?: string;
+            authorizationEndpoint?: string;
+            tokenEndpoint?: string;
+            revocationEndpoint?: string;
+            /** @description Asked once at each connection, with the access token, for whose account it is (sub or id). */
+            userinfoEndpoint?: string;
+            /** @description generic, authorization_code only: the hosts the provider's addresses may be on beside the issuer's (or, with its endpoints given, the token endpoint's), each with its port when that is not 443. The ones they are on are in the redirect URI. */
+            endpointHosts?: string[];
+            tokenEndpointAuthMethod?: components["schemas"]["OAuthAuthMethod"];
+            /** @description More parameters of the authorization request, at most 10; none of the request's own. */
+            authorizationParams?: {
+                [key: string]: string;
+            };
+            /** @description How long an access token lasts where the provider does not say. */
+            accessTokenLifetimeSeconds?: number;
+            /** @description After how many days without use the provider drops a refresh token: Varlatch then refreshes after two thirds of them, used or not. */
+            refreshTokenIdleDays?: number;
+        };
+        /** @enum {string} */
+        OAuthAuthMethod: "client_secret_basic" | "client_secret_post" | "none";
+        /** @description A provider as a connection pinned it. */
+        OAuthProvider: {
+            preset: string;
+            /** @description The hosts of every address of the provider's here, the token endpoint's first: the client secret, codes and tokens are sent to no other, and neither is the browser. */
+            endpointHosts: string[];
+            tenant?: string;
+            issuer?: string;
+            authorizationEndpoint?: string;
+            tokenEndpoint: string;
+            revocationEndpoint?: string;
+            userinfoEndpoint?: string;
+            jwksUri?: string;
+            tokenEndpointAuthMethod: components["schemas"]["OAuthAuthMethod"];
+            authorizationParams?: {
+                [key: string]: string;
+            };
+            accessTokenLifetimeSeconds?: number;
+            refreshTokenIdleDays?: number;
+        };
+        OAuthConnectionInput: {
+            item: string;
+            provider: components["schemas"]["OAuthProviderInput"];
+            grant?: components["schemas"]["OAuthGrant"];
+            clientId: string;
+            /** @description Stored sealed. No operation answers it, to anyone. */
+            clientSecret?: string;
+            /** @description What to ask for; a preset adds what it needs to know the account and to get a refresh token. */
+            scopes?: string[];
+            /** @description The destinations its access token may go to, as a Capability's: a Capability that names the connection may name only these, and an exercise for another is refused. None, whatever the Capability names. */
+            hosts?: string[];
+        };
+        OAuthConnectionChange: {
+            provider?: components["schemas"]["OAuthProviderInput"];
+            clientId?: string;
+            clientSecret?: string;
+            scopes?: string[];
+            hosts?: string[];
+            paused?: boolean;
+            /** @description Rejects a stale change with VERSION_CONFLICT. */
+            expectedVersionId?: string;
+        };
+        OAuthDiscoveryInput: {
+            provider: components["schemas"]["OAuthProviderInput"];
+            grant?: components["schemas"]["OAuthGrant"];
+        };
+        OAuthDiscovery: {
+            provider: components["schemas"]["OAuthProvider"];
+            /** @description Of an authorization_code connection, when this installation has a public URL. */
+            redirectUri?: string;
+        };
+        OAuthAccount: {
+            /** @description The provider's own ID of it. */
+            id: string;
+            /** @description What the provider calls it: an email address, a name. */
+            label: string;
+        };
+        /** @description An OAuth connection. No secret and no token, nor anything derived from one. */
+        OAuthConnection: {
+            item: string;
+            environmentId: string;
+            /** @description Changes with its parameters and its client secret */
+            versionId: string;
+            provider: components["schemas"]["OAuthProvider"];
+            grant: components["schemas"]["OAuthGrant"];
+            clientId: string;
+            hasClientSecret: boolean;
+            scopes: string[];
+            hosts: string[];
+            status: components["schemas"]["OAuthStatus"];
+            /** @description Why it is failing or needs to be connected again: a word of Varlatch's (unreachable, timeout, refresh-answer-lost, no-refresh-token, refused-by-provider) or the provider's error code (invalid_client). Never text of the provider's. */
+            reason: string | null;
+            paused: boolean;
+            /** @description Whose account it is or, disconnected or after a change of its provider or client, was. Null when the provider does not say. */
+            account: components["schemas"]["OAuthAccount"] | null;
+            /** @description As the provider named them; null when it did not. */
+            grantedScopes: string[] | null;
+            /** @description The scopes asked for that the provider did not grant, as far as it says. */
+            missingScopes: string[];
+            hasRefreshToken: boolean;
+            /** Format: date-time */
+            accessTokenExpiresAt: string | null;
+            /** Format: date-time */
+            refreshTokenExpiresAt: string | null;
+            /** @description The person who connected it. */
+            connectedBy: string | null;
+            /** Format: date-time */
+            connectedAt: string | null;
+            /** Format: date-time */
+            refreshedAt: string | null;
+            /**
+             * Format: date-time
+             * @description When a failed refresh is tried again
+             */
+            retryAt: string | null;
+            /** @description Who wrote its parameters as they are now. */
+            createdBy: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description To register at the provider. Present for authorization_code when this installation has a public URL. */
+            redirectUri?: string;
+        };
+        OAuthAuthorizationInput: {
+            /** @description Another account than the one it was connected to may connect it. */
+            confirmAccountChange?: boolean;
+            /** @description The version the person was shown. Another one is refused with VERSION_CONFLICT. */
+            expectedVersionId?: string;
+        };
+        OAuthAuthorization: {
+            authorizationUrl: string;
+            state: string;
+            redirectUri: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        OAuthAuthorizationAnswer: {
+            state: string;
+            /** @description The address the browser came back to, without its query. */
+            redirectUri: string;
+            code?: string;
+            error?: string;
+            iss?: string;
+        };
+        OAuthAuthorizationOutcome: {
+            /**
+             * @description refused: the answer does not fit what was asked for, and nothing was kept. failed: the provider refused, or did not answer.
+             * @enum {string}
+             */
+            outcome: "connected" | "refused" | "failed";
+            reason?: string;
+            message?: string;
+            account?: components["schemas"]["OAuthAccount"];
+            previousAccount?: components["schemas"]["OAuthAccount"];
+            connection?: components["schemas"]["OAuthConnection"];
+        };
+        OAuthRefresh: {
+            refreshed: boolean;
+            /** @description Why not. */
+            reason?: string;
+            retryAfterSeconds?: number;
+            connection: components["schemas"]["OAuthConnection"];
+        };
+        OAuthDisconnectInput: {
+            /** @default true */
+            revokeAtProvider: boolean;
+        };
+        OAuthDisconnection: {
+            /**
+             * @description What became of the tokens at the provider; here they are forgotten in every case. left: not asked.
+             * @enum {string}
+             */
+            atProvider: "revoked" | "not-supported" | "failed" | "nothing-to-revoke" | "left";
+            /** @description Of failed. */
+            reason?: string;
+            connection: components["schemas"]["OAuthConnection"];
+        };
+        /** @description The seed of one-time codes (RFC 6238) as an otpauth://totp/ URI, what an authenticator's QR code holds: a base32 secret of 80 bits or more, SHA1 (the default), SHA256, or SHA512, 6 (the default) or 8 digits, a period of 30 (the default) or 60 seconds. It goes where a value would (capability values.totp): a server without the capability refuses the request for want of a value. Refused with VALIDATION_FAILED, which never repeats any of it. */
+        OtpauthURI: string;
+        /** @description Present when the item holds the seed of one-time codes (capability values.totp, ADR-0061): what may be read of it. Such an item is always sensitive and its value is never delivered: exercising a Capability that names it gives the code. */
+        OneTimeCode: {
+            /** @description Who the code is for; may be empty. */
+            issuer: string;
+            /** @description The account there; may be empty. */
+            account: string;
+            /** @enum {string} */
+            algorithm: "SHA1" | "SHA256" | "SHA512";
+            /** @enum {integer} */
+            digits: 6 | 8;
+            /** @enum {integer} */
+            periodSeconds: 30 | 60;
         };
         /** @description Rotation state after a begin/complete operation (no plaintext). */
         ValueRotation: {
@@ -2231,10 +4404,13 @@ export interface components {
         CallerView: {
             withheld: {
                 name: string;
+                /**
+                 * @description one-time-code (strict retrieval): the item holds the seed of one-time codes, which is delivered to nobody; its code is used through a Capability (requires secret.use).
+                 * @enum {string}
+                 */
+                reason: "permission" | "requirement" | "one-time-code" | "oauth-connection";
                 /** @enum {string} */
-                reason: "permission" | "requirement";
-                /** @enum {string} */
-                requires: "config.value.read" | "secret.reveal";
+                requires: "config.value.read" | "secret.reveal" | "secret.use";
             }[];
             unexpanded: {
                 name: string;
@@ -2278,6 +4454,8 @@ export interface components {
                     value: string;
                 };
                 rotating?: boolean;
+                totp?: components["schemas"]["OneTimeCode"];
+                oauth?: components["schemas"]["OAuthItem"];
             }[];
             callerView: components["schemas"]["CallerView"];
             validation: components["schemas"]["ValidationReport"];
@@ -2322,33 +4500,32 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        /** @description An identity in an Organization's identity listing. */
         Identity: {
             id: string;
             name: string;
             /** @enum {string} */
             kind: "human" | "service" | "workload" | "ci" | "broker" | "agent";
-            disabled?: boolean;
-            /** Format: date-time */
-            createdAt: string;
+            disabled: boolean;
             /**
              * Format: date-time
              * @description Most recent successful authentication by any of the identity's credentials, throttled to ~60s granularity (ADR-0034 §5). An operational signal, not an audit record. Null when never seen.
              */
-            lastSeenAt?: string | null;
+            lastSeenAt: string | null;
             /** @description Better Auth account email for human identities; null for machines. */
-            email?: string | null;
+            email: string | null;
             /** @description Avatar image (data or https URL) for human identities; null for machines. */
-            image?: string | null;
+            image: string | null;
             /**
              * @description In an Organization's identity listing, a live member's built-in role; null for machines and former members.
              * @enum {string|null}
              */
-            orgRole?: "admin" | "member" | null;
+            orgRole: "admin" | "member" | "viewer" | null;
             /**
              * Format: date-time
              * @description In an Organization's identity listing, when a former member was removed or left (capability members.lifecycle); null otherwise.
              */
-            removedAt?: string | null;
+            removedAt: string | null;
         };
         /** @description What a person created or changed in the Organization that may keep working without them (ADR-0052 Decision 4). Names, IDs and states only. Removal changes none of it. It ends this identity's authority, not a credential, token or platform account held outside Varlatch. */
         MemberReview: {
@@ -2410,7 +4587,7 @@ export interface components {
                 identityId: string;
                 name: string;
                 /** @enum {string|null} */
-                role: "admin" | "member" | null;
+                role: "admin" | "member" | "viewer" | null;
                 /** Format: date-time */
                 removedAt: string | null;
             };
@@ -2459,7 +4636,7 @@ export interface components {
                 /** Format: date-time */
                 removedAt: string;
                 /** @enum {string} */
-                role: "admin" | "member";
+                role: "admin" | "member" | "viewer";
                 left: boolean;
                 environments: {
                     environmentId: string;
@@ -2504,6 +4681,34 @@ export interface components {
             /** Format: date-time */
             completedAt: string | null;
         };
+        /** @description An incident freeze of the Organization (ADR-0055). */
+        IncidentFreeze: {
+            id: string;
+            /** Format: date-time */
+            frozenAt: string;
+            frozenBy: {
+                id: string;
+                name: string | null;
+            };
+            /** @description Shown to members; never recorded in audit. */
+            reason: string;
+            /** Format: date-time */
+            liftedAt: string | null;
+            liftedBy: {
+                id: string;
+                name: string | null;
+            } | null;
+            /** @enum {string|null} */
+            liftMethod: "approval" | "operator" | null;
+        };
+        /** @description A Sync Target that resumes pushing when the freeze is lifted. */
+        ResumingTarget: {
+            id: string;
+            projectSlug: string;
+            environmentName: string;
+            platform: string;
+            destination: string;
+        };
         MemberRemoval: {
             removalId: string;
             identityId: string;
@@ -2511,7 +4716,7 @@ export interface components {
              * @description Their role when removed
              * @enum {string}
              */
-            role: "admin" | "member";
+            role: "admin" | "member" | "viewer";
             /** @description True when the person removed themselves */
             left: boolean;
             /** Format: date-time */
@@ -2614,14 +4819,21 @@ export interface components {
             /** @description Only on the tailnet listeners: the device this request's own connection resolved to through Tailscale WhoIs, or why there is none, as GET /v1/tailnet/context reports it (nodeName included when Tailscale gives one). No Requirement is evaluated: a recognized device is no promise that a constrained read will be allowed. */
             tailnet?: components["schemas"]["TailnetDevice"];
         };
-        CreatedIdentity: components["schemas"]["Identity"] & {
+        /** @description The new machine identity and its first credential. Not an Identity: it carries no createdAt, lastSeenAt or member fields. */
+        CreatedIdentity: {
+            id: string;
+            name: string;
+            /** @enum {string} */
+            kind: "service" | "workload" | "ci" | "broker" | "agent";
+            /** @constant */
+            disabled: false;
             /** @description Shown exactly once at creation; stored hashed; never retrievable. */
-            credential?: string | null;
+            credential: string | null;
             /**
              * Format: date-time
-             * @description Expiry of the issued credential when credentialTtlSeconds was given.
+             * @description Expiry of the issued credential: from credentialTtlSeconds, or from the Organization's default lifetime while it enforces credential-lifetime; null for no expiry.
              */
-            credentialExpiresAt?: string | null;
+            credentialExpiresAt: string | null;
         };
         /**
          * @description pending: can still be accepted. consumed: accepted, the invitee enrolled. expired: not accepted before expiresAt. revoked: revoked while pending. Every state but pending is final.
@@ -2637,7 +4849,7 @@ export interface components {
              * @description The Organization Role the invitee receives on enrolling.
              * @enum {string}
              */
-            orgRole: "admin" | "member";
+            orgRole: "admin" | "member" | "viewer";
             status: components["schemas"]["InvitationStatus"];
             /** Format: date-time */
             createdAt: string;
@@ -2649,6 +4861,21 @@ export interface components {
             consumedAt: string | null;
             /** Format: date-time */
             revokedAt: string | null;
+            /** @description The groups and teams the invitee joins on accepting, by name (capability invitations.groups); absent when the invitation names none. */
+            groups?: components["schemas"]["InvitationGroup"][];
+        };
+        /** @description A group or team an invitation names, with its name as it is now. outcome is null until the invitation is accepted, then joined or skipped; skipReason says why a group was skipped: group-deleted (it was deleted before acceptance), inviter-not-authorized (the inviter could no longer add members to it), approval-required (admin-step-up was at enforce, so the join needed an approval an acceptance cannot give). An invitation accepted while a server without invitation groups served the database (after a rollback to 0.55.0, say) is consumed with its groups not joined: once a server with them serves it again, its status is consumed and each group's outcome and skipReason stay null. */
+        InvitationGroup: {
+            id: string;
+            name: string;
+            /** @enum {string} */
+            kind: "group" | "team";
+            /** @description The group or team has been deleted since the invitation named it. */
+            deleted: boolean;
+            /** @enum {string|null} */
+            outcome: "joined" | "skipped" | null;
+            /** @enum {string|null} */
+            skipReason: "group-deleted" | "inviter-not-authorized" | "approval-required" | null;
         };
         Capability: {
             id: string;
@@ -2664,6 +4891,12 @@ export interface components {
             revokedAt: string | null;
             /** Format: date-time */
             createdAt: string;
+            /** @description Who issued it, when that is not its Broker (ADR-0060). */
+            issuedByIdentityId?: string;
+            /** @description Present (true) for one that may be exercised once. */
+            singleUse?: boolean;
+            /** @description With singleUse, whether it was. */
+            used?: boolean;
         };
         /** @description Credential metadata (ADR-0034 §2). Never includes token material — tokens are stored hashed and unrecoverable (ADR-0007). */
         CredentialMetadata: {
@@ -2684,6 +4917,10 @@ export interface components {
             lastUsedAt: string | null;
             /** @description A short, readable summary of the client that requested a browser session or CLI login credential, such as "Firefox on Linux" or "varlatch CLI 0.14.0 on Linux". Only this summary is stored, never the User-Agent itself. Null when the client was not recognized, for every other kind, and for credentials issued before 0.14.0; absent from older servers. */
             client?: string | null;
+            /** @description Present (true) for an exercise-only credential (ADR-0060). */
+            exerciseOnly?: boolean;
+            /** @description The run whose Capabilities it exercises. Present when it is tied to one. */
+            runId?: string;
         };
         /**
          * @description never-used: no successful authentication yet. idle: last used more than idleDays days ago. no-expiry: it never expires.
@@ -2792,7 +5029,7 @@ export interface components {
         MachineCredentialRequest: {
             /** @description Shown in the credential listing, such as the program that uses it. */
             name: string;
-            /** @description Optional wall-clock lifetime. Absent means no expiry (revocation only). */
+            /** @description Optional wall-clock lifetime. Absent means no expiry (revocation only), or the Organization's default lifetime while it enforces credential-lifetime; above its maximum the request is refused with CREDENTIAL_LIFETIME_EXCEEDED. */
             ttlSeconds?: number;
             /** @description Optional use budget; each authenticated request consumes one use. 1 yields a one-shot token. Absent means unlimited. */
             maxUses?: number;
@@ -2806,7 +5043,7 @@ export interface components {
             token: string;
             /**
              * Format: date-time
-             * @description Null when no ttlSeconds was given.
+             * @description Null when no ttlSeconds was given and the Organization does not enforce credential-lifetime.
              */
             expiresAt: string | null;
             /** @description Null when no use budget was given. */
@@ -2832,6 +5069,10 @@ export interface components {
              * @enum {string}
              */
             preflight: "ok" | "agent-lacks-secret-use";
+            /** @description The Broker it was issued for. Present when the request named one. */
+            brokerIdentityId?: string;
+            /** @description Present (true) for one that may be exercised once. */
+            singleUse?: boolean;
             /** @description Present when the request carried a precondition that matched. Per item: whether it is a stored Secret, and whether the Agent holds secret.use here with the Requirements evaluable at issuance. It makes no claim that exercise can resolve the item's references for the Agent: every exercise evaluates authorization again and resolves every reference or denies. */
             preflightItems?: {
                 name: string;
@@ -2845,11 +5086,45 @@ export interface components {
             items: {
                 name: string;
                 versionId: string;
+                /** @description The value or, with kind totp, the one-time code or, with kind oauth, the access token (to send as a Bearer token). */
                 value: string;
-                /** @description The previous value during a dual-phase rotation (ADR-0027), injected as-is so the consumer accepts either during the window. Absent when the item is stable. */
+                /**
+                 * @description Present for a one-time code (capability values.totp) and for an OAuth connection's access token (capability oauth.connections).
+                 * @enum {string}
+                 */
+                kind?: "totp" | "oauth";
+                /**
+                 * Format: date-time
+                 * @description Present while the code's period has not started, as the server's clock has it.
+                 */
+                notBefore?: string;
+                /** @description Present with notBefore. How long to wait from this answer. */
+                startsInSeconds?: number;
+                /**
+                 * Format: date-time
+                 * @description Of a code: when its period ends. Of an access token: when it expires, absent when the provider does not say. As the server's clock has it.
+                 */
+                expiresAt?: string;
+                /** @description Present with expiresAt: whole seconds from this answer until then. */
+                expiresInSeconds?: number;
+                /** @description The previous value during a dual-phase rotation (ADR-0027), injected as-is so the consumer accepts either during the window; of a one-time code, the previous seed's code for the same conditions. Absent when the item is stable. */
                 retiring?: {
                     versionId: string;
                     value: string;
+                    /**
+                     * Format: date-time
+                     * @description Present while the code's period has not started, as the server's clock has it.
+                     */
+                    notBefore?: string;
+                    /** @description Present with notBefore. How long to wait from this answer. */
+                    startsInSeconds?: number;
+                    /**
+                     * Format: date-time
+                     * @description Of a code. When its period ends
+                     */
+                    expiresAt?: string;
+                    /** @description Of a code: whole seconds from this answer until its period ends. */
+                    expiresInSeconds?: number;
                 };
             }[];
             withheld: string[];
@@ -2858,8 +5133,169 @@ export interface components {
                 [key: string]: string[];
             };
         };
+        /**
+         * @description pending until the value is entered, the link expires, or it is cancelled (reason says by what).
+         * @enum {string}
+         */
+        EntryLinkStatus: "pending" | "entered" | "expired" | "cancelled";
+        EntryLink: {
+            id: string;
+            environmentId: string;
+            item: string;
+            /**
+             * @description A value, or the seed of a one-time code (capability values.totp).
+             * @enum {string}
+             */
+            accepts: "value" | "otpauth";
+            /** @description It replaces the value there was when it was made. */
+            replace: boolean;
+            /**
+             * @description Who may enter the value: whoever holds the link, anyone signed in with a live membership of the Organization (viewers included), or the one person in identityId.
+             * @enum {string}
+             */
+            restrictedTo: "anyone" | "member" | "identity";
+            /** @description Present when restrictedTo is identity. */
+            identityId?: string;
+            description: string | null;
+            requestedByIdentityId: string;
+            status: components["schemas"]["EntryLinkStatus"];
+            /**
+             * @description Present when the status is cancelled: somebody cancelled it, the item's value changed before a value was entered, or the link ended with the credential that made it (createEntryLink).
+             * @enum {string}
+             */
+            reason?: "cancelled" | "value-changed" | "credential-ended";
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /**
+             * Format: date-time
+             * @description When the value was entered, or the link cancelled. Null also for a link that ended with its credential at a time not known.
+             */
+            endedAt: string | null;
+        };
+        ConnectAppInput: {
+            /** @description One of GET /connect-apps' addresses, exactly. */
+            returnTo: string;
+            /** @description The app's own words for what it needs the values for. */
+            label: string;
+            /** @description The app's HPKE public key for MLKEM768-X25519, base64url without padding. Best made anew for each request. */
+            publicKey: string;
+            /** @description Also let the app make entry links for members there (entry-link.create). Capability values.entry-links-for-apps. */
+            entryLinks?: boolean;
+        };
+        /** @description Whose OIDC tokens sign in as an identity. */
+        ConnectSignIn: {
+            /** @description An https URL at returnTo's origin. */
+            issuer: string;
+            /** @description Exact; for machines also the beginning of one, with * at the end. */
+            subject: string;
+            /** @description What a token must carry besides, exactly. */
+            claims?: {
+                [key: string]: string;
+            };
+        };
+        ConnectAppWithTokensInput: {
+            /** @description One of GET /connect-apps' addresses, exactly. */
+            returnTo: string;
+            /** @description The app's own words for what it needs the secrets for. */
+            label: string;
+            app: components["schemas"]["ConnectSignIn"];
+            /** @description Also let the app make entry links for members. */
+            entryLinks?: boolean;
+            uses: {
+                /** @description The environment's name, each once. */
+                environment: string;
+                machines: components["schemas"]["ConnectSignIn"];
+                /** @description The claim with the runId of the Capabilities a token may exercise. */
+                runIdClaim: string;
+            }[];
+        };
+        ConnectedAppWithTokens: {
+            /** @description The Organization's slug. */
+            organization: string;
+            /** @description The Project's slug. */
+            project: string;
+            /** @description What the tokens' aud must be. */
+            audience: string;
+            /** @description The app's own identity. */
+            identityId: string;
+            /** @description What the tokens' claim varlatch_connection must be. */
+            connection: string;
+            uses: {
+                environment: string;
+                brokerIdentityId: string;
+                agentIdentityId: string;
+            }[];
+        };
+        ConnectedApp: {
+            identityId: string;
+            credentialId: string;
+            /** Format: date-time */
+            credentialExpiresAt: string | null;
+            /** @description The Organization's slug. */
+            organization: string;
+            /** @description The Project's slug. */
+            project: string;
+            /** @description The environment's name. */
+            environment: string;
+            /** @description The credential's token, sealed with HPKE (RFC 9180) in base mode: MLKEM768-X25519, HKDF-SHA256, AES-256-GCM, empty aad, the encapsulated key followed by the ciphertext, in base64url without padding. info is five lines joined by a line feed: varlatch-connect-v1, returnTo, organization, project and environment. */
+            sealed: string;
+        };
+        EntryLinkInput: {
+            item: string;
+            /**
+             * @description value when absent.
+             * @enum {string}
+             */
+            accepts?: "value" | "otpauth";
+            /** @description Replace the value there is now. Entering is refused when it is another one by then. */
+            replace?: boolean;
+            /** @description Let the link do what whoever enters the value may do there themselves: replace a value, or set an item that the active Contract does not name. They then need config.value.write (PERMISSION_DENIED, reason enterer-may-not-write), and the caller does not. Only for an app that was connected with entryLinks and is in connect_apps (reason not-a-connected-app). Not with restrictedTo anyone. Capability values.entry-links-for-apps. */
+            asEnterer?: boolean;
+            /**
+             * @description member when absent.
+             * @enum {string}
+             */
+            restrictedTo?: "anyone" | "member" | "identity";
+            /** @description With restrictedTo identity, the person, a member of the Organization. */
+            identityId?: string;
+            /** @description A few words for the person, shown on the page as the caller's own: plain text in one line, with no link, address or markup (VALIDATION_FAILED otherwise). In the audit log. */
+            description?: string;
+            /** @description 900 when absent. */
+            ttlSeconds?: number;
+        };
+        CreatedEntryLink: {
+            link: components["schemas"]["EntryLink"];
+            /** @description The page's address, on this installation's public URL. What follows the # is the link's secret, which a browser sends to no server and to no proxy; Varlatch keeps its hash only. */
+            url: string;
+        };
+        EntryLinkView: {
+            /** @enum {string} */
+            restrictedTo: "anyone" | "member" | "identity";
+            /** @description Whether a person has to sign in first; then nothing below is there. */
+            signInRequired: boolean;
+            organization?: string;
+            project?: string;
+            environment?: string;
+            item?: string;
+            /** @enum {string} */
+            accepts?: "value" | "otpauth";
+            replace?: boolean;
+            description?: string | null;
+            requestedBy?: {
+                name: string;
+                /** @enum {string} */
+                kind: "human" | "service" | "workload" | "ci" | "broker" | "agent";
+                /** @description The address in connect_apps of the app this identity was made for on /connect with entryLinks, which the page may lead back to; absent for any other identity */
+                connectedApp?: string;
+            };
+            /** Format: date-time */
+            expiresAt?: string;
+            expiresInSeconds?: number;
+        };
         /** @enum {string} */
-        Action: "organization.read" | "organization.manage" | "project.read" | "project.manage" | "environment.read" | "environment.manage" | "config.metadata.read" | "config.value.read" | "config.value.write" | "secret.reveal" | "secret.use" | "contract.read" | "contract.submit" | "contract.activate" | "identity.read" | "identity.manage" | "policy.read" | "policy.manage" | "audit.read" | "config.sync.manage";
+        Action: "organization.read" | "organization.manage" | "project.read" | "project.manage" | "environment.read" | "environment.manage" | "config.metadata.read" | "config.value.read" | "config.value.write" | "secret.reveal" | "secret.use" | "capability.issue" | "entry-link.create" | "entry-link.create-open" | "contract.read" | "contract.submit" | "contract.activate" | "identity.read" | "identity.manage" | "policy.read" | "policy.manage" | "audit.read" | "config.sync.manage" | "config.sync.import";
         GrantScope: {
             /** @enum {string} */
             kind: "organization";
@@ -2985,6 +5421,27 @@ export interface components {
             current: boolean;
             /** @description A short, readable summary of the client that requested a browser session or CLI login credential, such as "Firefox on Linux" or "varlatch CLI 0.14.0 on Linux". Only this summary is stored, never the User-Agent itself. Null when the client was not recognized, for every other kind, and for credentials issued before 0.14.0; absent from older servers. */
             client?: string | null;
+            /** @description varlatchd only, present for a credential of a remote renewal chain (ADR-0074): its chain, the credential it renewed, when it was first used and when its own renewal superseded it, when remote renewal was turned off for the chain, and when the chain reaches its maximum age. */
+            remoteRenewal?: {
+                chainId: string;
+                renewedFrom: string | null;
+                /** Format: date-time */
+                activatedAt: string | null;
+                /** Format: date-time */
+                supersededAt: string | null;
+                /** Format: date-time */
+                disabledAt: string | null;
+                /**
+                 * Format: date-time
+                 * @description The chain's start plus the installation's current chain maximum age: no renewal of this chain lasts past it. It moves when an Installation Admin changes the maximum age. Null for a chain without a recorded start and for a remembered machine (ADR-0082), which has none.
+                 */
+                chainEndsAt: string | null;
+                /**
+                 * Format: date-time
+                 * @description Until when this credential can ask for its renewal, unless revoked, renewed or turned off.
+                 */
+                openUntil: string | null;
+            };
         };
         /** @description One of the caller's passkeys and its provenance (ADR-0054 Decision 4). Only a trusted passkey will be able to approve operations once Security Controls exist; sign-in works with any passkey. */
         OwnPasskey: {
@@ -3019,15 +5476,195 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        NotificationUrlState: {
+            /** @description Whether the caller has a notification URL. */
+            configured: boolean;
+            /** @description The URL's host (with its port when not 443), null when none is set or it cannot be read. The URL itself is never shown. */
+            host: string | null;
+            /** @description False when a URL is set but sealed under a Root KEK this server no longer has: nothing is delivered to it; set it again. */
+            readable: boolean;
+            /**
+             * Format: date-time
+             * @description When the URL was last set or changed; null when none is set.
+             */
+            updatedAt: string | null;
+        };
+        PushState: {
+            /** @description The installation's applicationServerKey, base64url. */
+            publicKey: string;
+            subscriptions: components["schemas"]["PushBrowser"][];
+        };
+        PushBrowser: {
+            id: string;
+            /** @description The name the caller gave it, else what the browser says it is, such as "Pixel 9a" or "Chrome on Android". */
+            name: string | null;
+            /** @description Chosen in, or kept by, the session that asks. */
+            current: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastSentAt: string | null;
+            /** @enum {string|null} */
+            lastResult: "delivered" | "failed" | null;
+        };
         OrganizationPermissions: {
             organizationId: string;
             /**
              * @description The caller's role; null for a machine identity.
              * @enum {string|null}
              */
-            role: "admin" | "member" | null;
+            role: "admin" | "member" | "viewer" | null;
             /** @description The organization-scoped actions the caller is allowed here. */
             actions: ("organization.read" | "organization.manage" | "project.read" | "project.manage" | "identity.read" | "identity.manage" | "policy.read" | "policy.manage" | "audit.read")[];
+            /** @description Whether the role and organization-wide Grants allow managing integrations (config.sync.manage). Absent from older servers. */
+            manageIntegrations?: boolean;
+        };
+        EnvironmentPermissions: {
+            id: string;
+            /** @description The environment-scoped actions unconditionally allowed for the caller here. */
+            actions: ("environment.read" | "environment.manage" | "config.metadata.read" | "config.value.read" | "config.value.write" | "secret.reveal" | "secret.use" | "capability.issue" | "entry-link.create" | "entry-link.create-open" | "config.sync.manage")[];
+            /** @description Environment-scoped actions allowed by the caller's role or Grants but constrained by one or more active Tailnet Requirements on this Environment. Only value reads (config.value.read, secret.reveal, secret.use) are constrained. */
+            conditionalActions: ("config.value.read" | "secret.reveal" | "secret.use")[];
+        };
+        /** @description A move of an existing app into Varlatch: names, counts, states and reasons, never a value. observed, previewRows, options and each row's observed, reason, form and exposure are absent for a machine credential. */
+        SyncMove: {
+            id?: string;
+            /** @enum {string} */
+            state?: "staged" | "adopted" | "invalidated" | "undone" | "discarded" | "expired";
+            version?: number;
+            projectId?: string;
+            environmentName?: string;
+            environmentTier?: components["schemas"]["Tier"];
+            connectionId?: string;
+            applicationUuid?: string;
+            /** @description What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known. */
+            applicationName?: string;
+            coolifyVersion?: string;
+            /** @description The import allowance a member planned the move through; null on an admin's move */
+            allowanceId?: string | null;
+            createdBy?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            expiresAt?: string;
+            /** @description The environment the handover created; null before it */
+            environmentId?: string | null;
+            /** @description The Sync Target the handover created; null before it */
+            targetId?: string | null;
+            /**
+             * @description Why a handover invalidated the move; null unless it is invalidated
+             * @enum {string|null}
+             */
+            invalidReason?: "project-removed" | "permission-lost" | "allowance-ended" | "audience-changed" | "connection-changed" | "environment-name-taken" | "destination-claimed" | "coolify-version-changed" | "contract-changed" | "rows-changed" | null;
+            rows: {
+                name: string;
+                /** @enum {string} */
+                outcome: "adoptable" | "excluded";
+                /** @enum {string} */
+                observed?: "value" | "empty" | "null" | "withheld" | "locked";
+                /** @enum {string} */
+                reason?: "invalid-name" | "coolify-owned" | "empty" | "null" | "withheld" | "locked" | "contract-plain" | "other-form" | "value-rule" | "invalid-value" | "render-mismatch" | "expands-limit" | "mapping-limit";
+                /** @enum {string} */
+                form?: "literal" | "default";
+                /** @enum {string} */
+                exposure?: "both" | "runtime-only" | "build-only";
+            }[];
+            adoptable: number;
+            excluded: number;
+            /** @description Excluded rows whose key is not shown */
+            unnamedRows: number;
+            observed?: {
+                value: number;
+                empty: number;
+                null: number;
+                withheld: number;
+                locked: number;
+            };
+            previewRows?: number;
+            options?: {
+                platformExpands: string[];
+                runtimeOnly: string[];
+                buildOnly: string[];
+            };
+        };
+        /** @description An Undo's answer: the undone move, and per item the move imported what Undo did with it and what Varlatch recorded since the handover. Never a value, and never what Coolify holds. */
+        SyncMoveUndo: {
+            move: components["schemas"]["SyncMove"];
+            items: {
+                name: string;
+                /** @enum {string} */
+                value: "removed" | "kept" | "absent";
+                /**
+                 * @description Why a kept item was kept: edited (its current version is not the one the move wrote), or in-use-by-another-target (another live Sync Target of the environment, or of one derived from it, maps it, has pushed anything, or has a run in progress, so deleting it could delete it in Coolify); null for an item not kept
+                 * @enum {string|null}
+                 */
+                reason: "edited" | "in-use-by-another-target" | null;
+                /** @description Push attempts that named it since the handover */
+                attempts: number;
+                /**
+                 * @description The outcome the Target's ledger records for its last attempt, by that attempt's own run; unknown when that run recorded none (a later run's record, such as a read-back after the Target was pointed elsewhere, confirms nothing about the attempt); null with no attempt
+                 * @enum {string|null}
+                 */
+                lastOutcome: "confirmed" | "failed" | "unknown" | null;
+            }[];
+            environmentRemovable: boolean;
+        };
+        /** @description An admin's allowance for a member to move one Coolify application into a new root environment of one Project, once, within 30 days. Never a value, a digest or a Requirement. */
+        ImportAllowance: {
+            id: string;
+            /** @enum {string} */
+            state: "open" | "consumed" | "revoked" | "expired";
+            connectionId: string;
+            applicationUuid: string;
+            /** @description What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known. */
+            applicationName?: string;
+            projectId: string;
+            environmentName: string;
+            environmentTier: components["schemas"]["Tier"];
+            createdBy: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            consumedByMove: string | null;
+            /** Format: date-time */
+            consumedAt: string | null;
+            /** Format: date-time */
+            revokedAt: string | null;
+            revokedBy: string | null;
+            /** @description Who could reveal, use (in runs or through a broker) or sync (manage a Sync Target of) the moved Secrets, as the admin approved it. identities is absent for a reader who is not an Organization admin. */
+            audience: {
+                reveal: number;
+                use: number;
+                sync: number;
+                /** @description Identities with an access mode a Tailnet Requirement conditions */
+                tailnetConditioned: number;
+                identities?: {
+                    id: string;
+                    /** @enum {string} */
+                    kind: "human" | "service" | "workload" | "ci" | "broker" | "agent";
+                    name: string;
+                    /** @enum {string|null} */
+                    reveal: "always" | "tailnet" | null;
+                    /** @enum {string|null} */
+                    use: "always" | "tailnet" | null;
+                    /** @enum {string|null} */
+                    sync: "always" | "tailnet" | null;
+                }[];
+            };
+        };
+        ProjectPermissions: {
+            organizationId: string;
+            projectId: string;
+            /**
+             * @description The caller's role; null for a machine identity.
+             * @enum {string|null}
+             */
+            role: "admin" | "member" | "viewer" | null;
+            /** @description The project-scoped actions the caller is allowed on this Project. */
+            actions: ("project.read" | "project.manage" | "contract.read" | "contract.submit" | "contract.activate" | "config.sync.manage" | "config.sync.import")[];
+            /** @description Each live Environment of the Project with the caller's allowed and conditional actions. */
+            environments: components["schemas"]["EnvironmentPermissions"][];
         };
         /** @description One passkey of an admin, as metadata only. */
         ApprovalKey: {
@@ -3071,6 +5708,81 @@ export interface components {
             /** @description The live admins, by name. */
             items: components["schemas"]["AdminApprovalKeys"][];
         };
+        /**
+         * @description Why the outbound policy refuses a destination (ADR-0057): a private network address; a loopback, link-local or metadata address; an unspecified, multicast or reserved address; a name with several addresses of which one is refused; plain http without an allow list entry; or an allowed destination on another port.
+         * @enum {string}
+         */
+        OutboundRefusalReason: "private_address" | "host_only_address" | "never_address" | "mixed_answers" | "scheme" | "port";
+        /** @enum {string} */
+        OutboundDestinationKind: "webhook" | "coolify" | "convex" | "oidc-issuer";
+        RefusedDestination: {
+            kind: components["schemas"]["OutboundDestinationKind"];
+            /** @description The webhook's, Connection's or OIDC binding's id. */
+            id: string;
+            /** @description The Connection's name; null for a webhook or an OIDC issuer. */
+            name: string | null;
+            /** @enum {string} */
+            scheme: "https" | "http";
+            /** @description The configured host name or literal address; never a resolved address. */
+            host: string;
+            port: number;
+            reason: components["schemas"]["OutboundRefusalReason"];
+            /**
+             * Format: date-time
+             * @description The earliest refusal of this destination recorded in the audit log (outbound.refused) within the last `sinceDays` days; not necessarily the start of one continuous refusal. Null when none is recorded there, for example a Connection no Target has used yet.
+             */
+            since: string | null;
+        };
+        RefusedDestinations: {
+            /**
+             * Format: date-time
+             * @description When the check ran. A check is reused for up to 30 seconds.
+             */
+            generatedAt: string;
+            /** @description How many destinations the Organization configured and the check looked at. */
+            checked: number;
+            /** @description How many of them could not be checked because their names did not resolve. They are not refusals; the policy decides when they connect. Zero refused with some unresolved is not "all allowed". */
+            unresolved: number;
+            /** @description How far back `since` looks in the audit log. */
+            sinceDays: number;
+            items: components["schemas"]["RefusedDestination"][];
+        };
+        InstallationRefusedDestination: {
+            organization: {
+                id: string;
+                slug: string;
+                name: string;
+            };
+            kind: components["schemas"]["OutboundDestinationKind"];
+            id: string;
+            name: string | null;
+            /** @enum {string} */
+            scheme: "https" | "http";
+            host: string;
+            port: number;
+            reason: components["schemas"]["OutboundRefusalReason"];
+            /** @description Why the suggested allow list value leaves it out (a literal address, or a name that resolves to a loopback, link-local, metadata or reserved address); null when the suggestion covers it. */
+            notSuggested?: string | null;
+        };
+        InstallationOutbound: {
+            /**
+             * Format: date-time
+             * @description When the check ran. A check is reused for up to 30 seconds.
+             */
+            generatedAt: string;
+            /** @description How many configured destinations the check looked at, in every Organization. */
+            checked: number;
+            /** @description outbound_allow as parsed at startup, one entry each; empty when it is not set. */
+            allow: string[];
+            /** @description Entries that add nothing or open host-only ranges, as `varlatchd admin doctor` words them. */
+            warnings: string[];
+            /** @description Every refused destination, by Organization. */
+            refused: components["schemas"]["InstallationRefusedDestination"][];
+            /** @description The outbound_allow value that would allow the refused names (the current entries plus new ones); null when none would help. */
+            suggested: string | null;
+            /** @description Destinations whose names did not resolve; not refusals, checked again when they connect. */
+            unresolved: number;
+        };
         /** @enum {string} */
         SecurityControlName: "requirement-protection" | "admin-step-up" | "passkey-verification" | "credential-lifetime";
         /**
@@ -3097,10 +5809,12 @@ export interface components {
                 id: string;
                 name: string | null;
             } | null;
+            /** @description In a list of the controls: the modes this server accepts for this control, enforce included only where this release can enforce it. Absent from older servers, which accept off and report for every control, and from a change's result. */
+            availableModes?: components["schemas"]["SecurityControlMode"][];
         };
         SecurityControlList: {
             items: components["schemas"]["SecurityControl"][];
-            /** @description The modes this server accepts in a change. */
+            /** @description The modes this server accepts for every control; each item's availableModes may add enforce. */
             availableModes: components["schemas"]["SecurityControlMode"][];
         };
         /**
@@ -3166,6 +5880,153 @@ export interface components {
             /** @description The change weakened the control and used an approval. */
             loosened: boolean;
         };
+        /** @description Where an audit export writes (ADR-0056 Decision 1). The endpoint is a scheme, host and optional port. */
+        AuditExportDestination: {
+            /** @example https://s3.eu-central-1.amazonaws.com */
+            endpoint: string;
+            region: string;
+            bucket: string;
+            /** @description Empty, or ending with /. Objects go under <prefix>varlatch-audit/<organization>/<stream>/. */
+            prefix: string;
+            pathStyle: boolean;
+        };
+        AuditExportDestinationInput: {
+            /** @description https; plain http only to a destination the host operator's outbound allow list names. */
+            endpoint: string;
+            region: string;
+            bucket: string;
+            /** @default  */
+            prefix: string;
+            /** @default false */
+            pathStyle: boolean;
+        };
+        /** @description An S3 access key. Write-only; never returned, logged or audited. */
+        AuditExportCredentialInput: {
+            accessKeyId: string;
+            secretAccessKey: string;
+        };
+        /** @description Object Lock retention for every object written, from when it was planned (ADR-0056 Decision 7). */
+        AuditExportRetention: {
+            /** @enum {string} */
+            mode: "compliance" | "governance";
+            days: number;
+        };
+        AuditExportCreateInput: {
+            destination: components["schemas"]["AuditExportDestinationInput"];
+            credential: components["schemas"]["AuditExportCredentialInput"];
+            retention?: components["schemas"]["AuditExportRetention"] | null;
+            /**
+             * @default beginning
+             * @enum {string}
+             */
+            from: "beginning" | "now";
+        };
+        AuditExportChangeInput: {
+            expectedVersion: number;
+            /** @description Only the fields given change. */
+            destination?: {
+                endpoint?: string;
+                region?: string;
+                bucket?: string;
+                prefix?: string;
+                pathStyle?: boolean;
+            };
+            /** @description Absent keeps the retention; null removes it. */
+            retention?: components["schemas"]["AuditExportRetention"] | null;
+        };
+        AuditExportCredentialChange: {
+            expectedVersion: number;
+            credential: components["schemas"]["AuditExportCredentialInput"];
+        };
+        AuditExportCheckInput: {
+            destination: components["schemas"]["AuditExportDestinationInput"];
+            credential?: components["schemas"]["AuditExportCredentialInput"];
+            retention?: components["schemas"]["AuditExportRetention"] | null;
+        };
+        /** @description What the destination probe found (ADR-0056 Decision 6). message is fixed wording, never the store's own text. */
+        AuditExportCheck: {
+            ok: boolean;
+            message: string | null;
+            /** @description A second write of the same name was refused (If-None-Match). */
+            conditionalCreation: boolean | null;
+            /**
+             * @description verified (a verified provider, or the retention read back at least as strong as asked); accepted (headers accepted, not verified for this provider); not-set (no retention asked).
+             * @enum {string|null}
+             */
+            objectLock: "verified" | "accepted" | "not-set" | null;
+            /** @description The key read the test object (HEAD); null when undetermined. */
+            keyCanRead: boolean | null;
+            /** @description The key read the test object's retention; null when undetermined or no retention was asked. */
+            retentionReadable: boolean | null;
+        };
+        /** @description An Organization's audit export and its status (ADR-0056 Decisions 1 and 11). Never the key. */
+        AuditExport: {
+            id: string;
+            organizationId: string;
+            destination: components["schemas"]["AuditExportDestination"];
+            retention: components["schemas"]["AuditExportRetention"] | null;
+            /**
+             * @description draining after the Organization's deletion, until the final events are delivered (completed) or the 30-day deadline passes (abandoned).
+             * @enum {string}
+             */
+            state: "active" | "draining" | "removed" | "completed" | "abandoned";
+            streamId: string;
+            /** @description The audit position delivered up to (installation-wide positions, as a decimal string). */
+            cursor: string;
+            version: number;
+            /** Format: date-time */
+            lastAttemptAt: string | null;
+            /** Format: date-time */
+            lastSuccessAt: string | null;
+            /**
+             * Format: date-time
+             * @description The hour of the last heartbeat object delivered. No newer heartbeat in the bucket for two hours means the copy stopped.
+             */
+            lastHeartbeatAt: string | null;
+            /** @description Fixed wording only (the storage error table or the outbound policy). */
+            lastError: string | null;
+            /** Format: date-time */
+            failingSince: string | null;
+            keyCanRead: boolean | null;
+            retentionReadable: boolean | null;
+            /**
+             * @description The export stopped until a person acts.
+             * @enum {string|null}
+             */
+            stoppedReason: "object_conflict" | "unsupported_format" | null;
+            /** Format: date-time */
+            conditionalCheckedAt: string | null;
+            lockVerified: boolean | null;
+            /** Format: date-time */
+            drainDeadline: string | null;
+            createdBy: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            removedAt: string | null;
+            /** @description Events of the Organization not yet exported and the oldest's time; null once the export ended. */
+            lag: {
+                pending: number;
+                /** Format: date-time */
+                oldestPendingAt: string | null;
+            } | null;
+            /** @enum {string} */
+            objectLock: "verified" | "accepted" | "not-set";
+            /** @description A pending object's format this release cannot upload (varlatchd admin audit-export discard-plan). */
+            unsupportedPlanFormat: number | null;
+        };
+        AuditExportStatus: {
+            /** @description False when the host operator turned audit export off (audit_export = off). */
+            enabled: boolean;
+            export: components["schemas"]["AuditExport"] | null;
+        };
+        AuditExportChange: {
+            export: components["schemas"]["AuditExport"];
+            /** @description False when the request matched the current state; nothing was recorded. */
+            changed: boolean;
+            /** @description The change needed and used an approval. */
+            loosened: boolean;
+        };
         ApprovalChange: {
             /** @description What changes, such as mode or maxTtlSeconds. */
             field: string;
@@ -3180,7 +6041,7 @@ export interface components {
              * @description The semantic operation, not the HTTP route.
              * @enum {string}
              */
-            operation: "security_control.change" | "passkey.remove";
+            operation: "security_control.change" | "passkey.remove" | "organization.unfreeze" | "requirement.update" | "requirement.revoke" | "identity.create" | "credential.issue" | "identity.reactivate" | "oidc_binding.create" | "oidc_binding.delete" | "grant.create" | "grant.replace" | "grant.revoke" | "role.create" | "role.update" | "role.delete" | "group.create" | "group.update" | "group.delete" | "group.member_add" | "group.member_remove" | "team.create" | "team.update" | "team.delete" | "team.member_add" | "team.member_remove" | "team.project_add" | "team.project_remove" | "member.invite_admin" | "member.promote" | "member.demote" | "member.remove" | "webhook.create" | "webhook.update" | "webhook.delete" | "connection.create" | "connection.replace_credential" | "connection.delete" | "github_app.register" | "github_app.import" | "github_app.replace_key" | "github_app.remove" | "project.delete" | "organization.delete" | "secret.export" | "audit_export.change" | "audit_export.remove" | "sync.import_allowance.create" | "sync.move.handover" | "sync.target.create" | "sync.target.repoint";
             /** @description The Organization it acts in; null for an account operation such as passkey.remove. */
             organization: {
                 id: string;
@@ -3195,7 +6056,7 @@ export interface components {
             /** @enum {string} */
             state: "pending" | "approved" | "consumed" | "expired" | "closed";
             /** @enum {string|null} */
-            closeReason: "cancelled" | "reset" | "organization-deleted" | null;
+            closeReason: "cancelled" | "reset" | "organization-deleted" | "frozen" | "invalidated" | null;
             requestedBy: {
                 /** @enum {string} */
                 credentialKind: "browser" | "cli";
@@ -3219,6 +6080,215 @@ export interface components {
             consumedAt: string | null;
             /** Format: date-time */
             closedAt: string | null;
+        };
+        /** @description A random id the machine made and saved before sending; a retry resends it. */
+        RenewalOperationId: string;
+        /** @description A machine's enrollment for remote renewal (ADR-0074 Decision 1). status unknown (only from getRenewalEnrollmentStatus) has no other member but status. */
+        RenewalEnrollment: {
+            id: string;
+            credentialId: string;
+            /** @enum {string} */
+            status: "pending" | "confirmed" | "cancelled" | "expired" | "unknown";
+            /** @description Hex SHA-256 of the public key. */
+            keyFingerprint: string;
+            /** Format: date-time */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description Until when it can be confirmed.
+             */
+            expiresAt: string;
+            /** @description The chain confirmation started. */
+            chainId: string | null;
+            /** @description The dashboard page where its person confirms it; null without a public URL. */
+            confirmUrl?: string | null;
+        };
+        RenewalEnrollmentPage: {
+            enrollment: components["schemas"]["RenewalEnrollment"];
+            /** @description The name the machine proposed, or has once confirmed; untrusted text. */
+            machine: string;
+            /** @description Another machine of the caller holds that name. */
+            nameTaken: boolean;
+            /** @description machine, with a number when another machine holds it. */
+            suggestedName: string;
+            client: string | null;
+            email: string | null;
+            chainMaxAgeSeconds: number;
+            /** @description The installation blocks remote renewal. */
+            blocked: boolean;
+            /** @description Confirming can also remember the machine (ADR-0082 Decision 2). */
+            canRemember: boolean;
+            /** @description The machine is remembered. */
+            remembered: boolean;
+            /** @description How long after its session ended a remembered machine can ask. */
+            rememberedPeriodSeconds: number;
+        };
+        /** @description A renewal request's state as the machine reads it (ADR-0074 Decision 2). Tokens, proofs and candidate hashes never appear. */
+        RenewalState: {
+            /** @enum {string} */
+            status: "unknown" | "pending" | "approved" | "denied" | "expired" | "cancelled" | "capped" | "refused" | "chain-ended" | "lapsed";
+            id?: string;
+            /** Format: date-time */
+            requestedAt?: string;
+            /**
+             * Format: date-time
+             * @description When a pending request expires.
+             */
+            expiresAt?: string;
+            /**
+             * Format: date-time
+             * @description The renewed session's expiry as estimated when the request was made; only the page's quote is approved.
+             */
+            estimateExpiresAt?: string;
+            /** @description Why a refused or cancelled request closed. */
+            rule?: string | null;
+            /** @description For approved, the new credential. */
+            credential?: {
+                id: string;
+                /** Format: date-time */
+                issuedAt: string;
+                /** Format: date-time */
+                expiresAt: string;
+                /** @description Used once. */
+                activated: boolean;
+                /** @description Activated and expired since. */
+                expired: boolean;
+            };
+            /** @description For unknown, whether the presented credential can still ask (so the machine may recreate the request). */
+            canAsk?: boolean;
+        };
+        /** @description One of the caller's machines (ADR-0082 Decision 1), a remote renewal chain. */
+        MyMachine: {
+            /** @description The chain's id. */
+            id: string;
+            /** @description The chain's newest credential */
+            credentialId: string;
+            /** @description Untrusted text. */
+            name: string;
+            /** @description False for a machine enrolled before machines had names: name is then its session's. */
+            named: boolean;
+            /** @description Such as Linux or macOS, as its client said. */
+            system: string | null;
+            /**
+             * @description waiting: a request waits for the caller. signed-in: its session is valid. can-ask: its session ended and it may ask for a new one. sign-in: only a sign-in at the machine helps.
+             * @enum {string}
+             */
+            state: "waiting" | "signed-in" | "can-ask" | "sign-in";
+            /** Format: date-time */
+            enrolledAt: string;
+            /** Format: date-time */
+            lastUsedAt: string | null;
+            /**
+             * Format: date-time
+             * @description When its newest session ends or ended.
+             */
+            sessionExpiresAt: string;
+            /** @description False for an approved session the machine has not used yet. */
+            pickedUp: boolean;
+            /** @description Why it cannot ask, one of createRenewal's rules; null when it can. */
+            rule: string | null;
+            /**
+             * Format: date-time
+             * @description Until when it can ask; null when it cannot.
+             */
+            askUntil: string | null;
+            /** @description Its person remembered it (ADR-0082 Decision 2); it counts while the installation allows it. */
+            remembered: boolean;
+            /** @description Why it cannot be remembered now: remember-blocked, one-key (its older enrollment has one machine key; sign in there and enroll again) or one of createRenewal's rules; null when it can. */
+            rememberRule: string | null;
+            request: components["schemas"]["PendingRenewal"] | null;
+        };
+        /** @description What remembering a machine gives on this installation (ADR-0082 Decision 3). */
+        MyMachineRemembering: {
+            allowed: boolean;
+            /** @description How long after its session ended a remembered machine can ask. */
+            periodSeconds: number;
+            /** @description How long a remembered machine's renewed session lasts. */
+            sessionSeconds: number;
+        };
+        /** @description A valid CLI session of the caller without remote renewal. */
+        MyMachineSession: {
+            credentialId: string;
+            /** @description Untrusted text. */
+            name: string;
+            system: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastUsedAt: string | null;
+            /** Format: date-time */
+            expiresAt: string | null;
+        };
+        PendingRenewal: {
+            id: string;
+            credentialId: string;
+            machine: string;
+            /** Format: date-time */
+            requestedAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: date-time */
+            estimateExpiresAt: string;
+            requesterIp: string | null;
+            /** @description Untrusted text. */
+            requesterUserAgent: string | null;
+        };
+        /** @description What a renewal request's page shows (ADR-0074 Decision 3). */
+        RenewalPage: {
+            request: components["schemas"]["RenewalState"];
+            machine: string;
+            client: string | null;
+            email: string | null;
+            dashboardUrl: string | null;
+            /** Format: date-time */
+            sourceExpiresAt: string;
+            requesterIp: string | null;
+            /** @description Untrusted text. */
+            requesterUserAgent: string | null;
+            /**
+             * Format: date-time
+             * @description now + the session length, at most the chain cap, rounded down to the minute; what approving gives.
+             */
+            quotedExpiresAt: string;
+            settingsVersion: number;
+            /**
+             * Format: date-time
+             * @description The chain's maximum age; null for a remembered machine.
+             */
+            chainEndsAt: string | null;
+            /** @description Approving lowers the current session's expiry to the quote. */
+            shortensSource: boolean;
+            /** @description A pending request came from another address than the machine's last approved one. A note only. */
+            addressChanged: boolean;
+            /** @description The quote is under 10 minutes away because of the chain cap; approving closes it as capped. */
+            capped: boolean;
+        };
+        /** @description A renewal request with the quote shown for it. */
+        ChosenRenewal: {
+            renewal: string;
+            /** Format: date-time */
+            quotedExpiresAt: string;
+            settingsVersion: number;
+        };
+        RenewalResult: {
+            renewal: string;
+            /** @description Not approved; still pending with a new quote. */
+            quoteStale: boolean;
+            page: components["schemas"]["RenewalPage"];
+        };
+        RemoteRenewalSettings: {
+            /** @enum {string} */
+            mode: "allowed" | "blocked";
+            lengthSeconds: number;
+            chainMaxAgeSeconds: number;
+            /**
+             * @description Whether people may remember their machines (ADR-0082 Decision 3).
+             * @enum {string}
+             */
+            remembered: "allowed" | "blocked";
+            rememberedPeriodSeconds: number;
+            rememberedSessionSeconds: number;
+            version: number;
         };
         ApprovalOptions: {
             /** @description WebAuthn request options (PublicKeyCredentialRequestOptionsJSON), userVerification required, allowing only the caller's trusted passkeys. */
@@ -3278,6 +6348,12 @@ export interface components {
             } | null;
             /** Format: date-time */
             createdAt: string;
+            /** @description Present (true) when the binding has this limit (ADR-0060). */
+            exerciseOnly?: boolean;
+            /** @description Present when the binding has this limit. */
+            runIdClaim?: string;
+            /** @description Present (true) when the binding has this limit. */
+            singleExchange?: boolean;
         };
         IssuedOidcCredential: {
             id: string;
@@ -3286,6 +6362,10 @@ export interface components {
             /** Format: date-time */
             expiresAt: string;
             identityId: string;
+            /** @description Present (true) for an exercise-only credential (ADR-0060). */
+            exerciseOnly?: boolean;
+            /** @description The run whose Capabilities it exercises. Present when its binding names a claim. */
+            runId?: string;
         };
         Webhook: {
             id: string;
@@ -3371,6 +6451,8 @@ export interface components {
             updatedAt: string | null;
         };
         GitHubAppRegistrationStart: {
+            /** @description The registration's stable id: what an attachment's approval is bound to (ADR-0054 amendment D) */
+            id: string;
             /** @description Single-use; only its hash is stored */
             state: string;
             /**
@@ -3395,10 +6477,10 @@ export interface components {
             /** @enum {string} */
             outcome: "refused";
             /**
-             * @description owner-mismatch: GitHub created the App on another account (the person's own, when they may not register Apps on the intended one). organization-has-app: the Organization got an App meanwhile. app-in-use: another Organization has this App.
+             * @description owner-mismatch: GitHub created the App on another account (the person's own, when they may not register Apps on the intended one). organization-has-app: the Organization got an App meanwhile. app-in-use: another Organization has this App. expired: a pending conversion was not attached within its hour (ADR-0054 amendment D). registration-ended: the registration was already attached, discarded or refused.
              * @enum {string}
              */
-            reason: "owner-mismatch" | "organization-has-app" | "app-in-use";
+            reason: "owner-mismatch" | "organization-has-app" | "app-in-use" | "expired" | "registration-ended";
             app: {
                 githubAppId: number;
                 slug: string;
@@ -3407,9 +6489,9 @@ export interface components {
             account: components["schemas"]["GitHubAccount"];
             /**
              * Format: uri
-             * @description Where the App's owner deletes it on GitHub
+             * @description Where the App's owner deletes it on GitHub. Null for registration-ended: its App may be the one this Organization attached (an attachment repeated after a lost answer).
              */
-            deleteUrl: string;
+            deleteUrl: string | null;
             message: string;
         };
         GitHubAppRegistrationFailed: {
@@ -3514,9 +6596,12 @@ export interface components {
             projectId: string;
             environmentId: string;
             connectionId: string;
+            /** @description The canonical destination. A Coolify application Target may hold runtimeOnly and buildOnly (comma-separated env keys, as createSyncTarget describes them): a variable Varlatch creates, or creates again, is sent as runtime-only (is_buildtime false, is_runtime true) or build-only (the reverse); a name in neither gets Coolify's default for a new variable. An update of an existing variable sends no build-time or runtime flag unless buildTime is set, so the variable keeps its own. A Coolify instance that has only the older is_build_time flag is sent that flag alone (on an update, the one the variable has), and still makes a build-time variable available at runtime. */
             destination: {
                 [key: string]: string;
             };
+            /** @description What Coolify calls it, as Varlatch last saw it (platform text, for display only: the id is what identifies it). Absent when not known. */
+            destinationName?: string;
             mapping: components["schemas"]["SyncMapping"];
             removeOrphans: boolean;
             redeploy: boolean;
@@ -3600,18 +6685,38 @@ export interface components {
             client?: string | null;
             organizationId?: string | null;
             action?: string | null;
-            resource?: Record<string, never>;
+            resource?: Record<string, never> | null;
             /** @enum {string} */
             decision: "allow" | "deny" | "info";
-            authorization?: Record<string, never>;
-            tailnetContext?: Record<string, never>;
+            authorization?: Record<string, never> | null;
+            tailnetContext?: Record<string, never> | null;
             /** @enum {string|null} */
             listener?: "ordinary" | "tailnet" | null;
             requestId?: string | null;
-            metadata?: Record<string, never>;
+            metadata?: Record<string, never> | null;
         };
     };
     responses: {
+        /** @description The request window refused the request: more than 600 requests from this client address in its current 60-second window (the address behind the proxies the server trusts). The error envelope with code PERMISSION_DENIED and message "Request rate exceeded", whatever the operation; Retry-After says how many seconds remain in the window. It is answered before authentication. An operation with a limit of its own may also answer 429 with that limit's code (RATE_LIMITED, SLOW_DOWN), as its description says. */
+        RequestWindow: {
+            headers: {
+                /** @description Seconds until the client's window ends (at least 1). */
+                "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
+        /** @description STEP_UP_REQUIRED (ADR-0054 Decision 3): a Security Control of the Organization at enforce (admin-step-up, capability security.enforce.admin-step-up; requirement-protection), a loosening Security Control change, or the removal of a trusted passkey needs the requester's step-up approval of exactly this request, and the request carried none. Nothing was changed, and no Idempotency-Key claim was kept. details.approval is the Approval Intent (schema Approval: its id, operation, summary, url and expiresAt). The person who asked approves it with a trusted passkey that verifies them (the dashboard's approval dialog, or its url; the CLI prints the url and polls GET /v1/me/approvals/{approval}), then repeats the identical request with the Varlatch-Approval header set to its id (parameter approvalHeader). Only that person can approve it, within its lifetime: 2 minutes for a dashboard request, 10 for a CLI one. A machine credential can never give an approval: under enforce it is refused with PERMISSION_DENIED (details.reason machine-credential), and no intent is created. Refusals that do not depend on the approval (validation, not-found, conflicts, a frozen or deleting Organization, passkey-verification) come first. The error envelope is the same as every other error's. */
+        StepUpRequired: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
         /** @description Error envelope */
         Error: {
             headers: {
@@ -3623,9 +6728,15 @@ export interface components {
         };
     };
     parameters: {
+        /** @description The browser's CSRF token, equal to its varlatch_csrf cookie (GET /auth/session gives it). Browser-session paths only. */
+        csrfHeader: string;
         /** @description Approval (Approval Intent) ID */
         approval: string;
-        /** @description The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+        /** @description A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify. */
+        renewalProof: string;
+        /** @description The ML-DSA-65 signature of the machine proof, base64url without padding: over the same lines as the Varlatch-Renewal-Proof header's signature, with the context string varlatch-renewal-proof. Needed when the machine enrolled an ML-DSA-65 key (missing or malformed, the proof does not verify); ignored otherwise. */
+        renewalProofMLDSA65: string;
+        /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
         approvalHeader: string;
         /** @description Organization slug or ID */
         org: string;
@@ -3635,16 +6746,18 @@ export interface components {
         environment: string;
         /** @description Config Item name */
         item: string;
+        /** @description Entry link ID */
+        entryLink: string;
         limit: number;
         /** @description Opaque cursor from a previous response; never parse. */
         cursor: string;
         /** @description Only events with this decision (capability audit.filters). */
         auditDecision: "allow" | "deny" | "info";
-        /** @description Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters). */
+        /** @description Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters). With capability audit.filters.types, up to 50 of these separated by commas; an event matching any of them is included. */
         auditEventType: string;
         /** @description Only events whose actor is this identity ID (capability audit.filters). */
         auditActorIdentityId: string;
-        /** @description varlatch: only Varlatch's own events, those with no actor identity (sync delivery, webhooks, operator commands), except authentication.* events, whose missing actor is an unknown caller (capability audit.attribution). Given with actorIdentityId it is refused with VALIDATION_FAILED. */
+        /** @description varlatch: only Varlatch's own events, those with no actor identity (sync delivery, webhooks, operator commands), except authentication.* events, whose missing actor is an unknown caller, and what somebody did with an entry link open to anyone (capability audit.attribution). Given with actorIdentityId it is refused with VALIDATION_FAILED. */
         auditActor: "varlatch";
         /** @description Only events whose resource names this project ID (capability audit.filters). */
         auditProjectId: string;
@@ -3691,8 +6804,74 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getInstallationReplication: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Replica health without credentials or cloud URLs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstallationReplication"];
+                };
+            };
+            /** @description Installation Admin authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getInstallationWatcher: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The watcher's state; enabled false when it is off */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstallationWatcher"];
+                };
+            };
+            /** @description Installation Admin authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
         };
     };
     getInstallationListeners: {
@@ -3718,8 +6897,12 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
         };
     };
     getInstallationRelease: {
@@ -3745,8 +6928,365 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    checkInstallationRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The running version and the check just recorded */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstallationRelease"];
+                };
+            };
+            /** @description Installation Admin authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getInstallationUpgradeRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The last request and its state; state none when there was none */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequestState"];
+                };
+            };
+            /** @description Installation Admin authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    requestInstallationUpgrade: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description upgrade (default) or rollback (CLI-only fast-path step back in container managed mode)
+                     * @enum {string}
+                     */
+                    kind?: "upgrade" | "rollback";
+                    /** @description The release to upgrade to (required for upgrade; optional for rollback) */
+                    version?: string;
+                    requestId: string;
+                    /** @description The read credential for this one upgrade, on a hosted-only installation only. Never stored. */
+                    readCredential?: {
+                        /**
+                         * @description token: a Download Token; key: an Archive Read Key file's content
+                         * @enum {string}
+                         */
+                        kind: "token" | "key";
+                        value: string;
+                    };
+                    /** @description Container managed mode, upgrade only: the admin confirmed upgrading without an off-site copy. Accepted only when the pre-flight's backup line warns (no usable off-site destination: none, hosted-only or upload-only), and refused (STATE_CHANGED, details.reason offsite-usable) when the destination is usable; without it, such an upgrade is STATE_CHANGED with details.reason offsite-confirmation-required. The passkey approval is bound to the flag. The launcher still takes and checks its local offline snapshot and still undoes the upgrade on its own when the new release does not come up. */
+                    withoutOffsiteBackup?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Filed; the host takes it */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequestState"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    uploadInstallationUpgradeRequest: {
+        parameters: {
+            query: {
+                version: string;
+                requestId: string;
+                sumsSha256: string;
+            };
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "multipart/form-data": {
+                    [key: string]: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Uploaded and filed; the launcher verifies offline */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequestState"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelInstallationUpgradeRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                upgradeRequest: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled, or too late */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequestState"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    confirmInstallationUpgradeRequest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path: {
+                upgradeRequest: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Second approval recorded; the launcher proceeds to stopping */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequestState"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    requestInstallationUpgradePlan: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description A fresh id; one used before is STATE_CHANGED with details.reason plan-id-used */
+                    planId: string;
+                    /** @description The releases to go through, oldest first */
+                    versions: string[];
+                    /** @description The admin confirmed upgrading without an off-site copy, for every step. As in POST /v1/installation/upgrade-request; the plan ends when an off-site destination becomes usable. Refused on a systemd host. */
+                    withoutOffsiteBackup?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Filed; the first step follows */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequestState"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelInstallationUpgradePlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                upgradePlan: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeRequestState"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getRemoteRenewalSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteRenewalSettings"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    changeRemoteRenewalSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    mode: "allowed" | "blocked";
+                    lengthSeconds: number;
+                    chainMaxAgeSeconds: number;
+                    /**
+                     * @description Whether people may remember their machines. Left as it is when absent, like the next two.
+                     * @enum {string}
+                     */
+                    remembered?: "allowed" | "blocked";
+                    rememberedPeriodSeconds?: number;
+                    rememberedSessionSeconds?: number;
+                    expectedVersion?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The settings after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteRenewalSettings"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getInstallationOutbound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The allow list and the refused destinations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstallationOutbound"];
+                };
+            };
+            /** @description Installation Admin authority required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
         };
     };
     getMeta: {
@@ -3767,6 +7307,8 @@ export interface operations {
                     "application/json": components["schemas"]["Meta"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
         };
     };
     getTailnetEndpoint: {
@@ -3792,8 +7334,12 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
         };
     };
     getTailnetContext: {
@@ -3819,15 +7365,21 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
             };
-            /** @description Not the tailnet browser endpoint */
+            /** @description Not the tailnet browser endpoint: the route does not exist on this listener, so the answer is the router's plain-text "404 Not Found", not the error envelope. */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
         };
     };
     listOrganizations: {
@@ -3855,6 +7407,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -3883,6 +7436,7 @@ export interface operations {
                     "application/json": components["schemas"]["Organization"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -3904,9 +7458,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Organization"];
+                    "application/json": components["schemas"]["Organization"] & {
+                        incidentFreeze: components["schemas"]["IncidentFreeze"] | null;
+                    };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -3923,7 +7480,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description 1 to 200 characters once surrounding whitespace is trimmed. */
+                    /** @description 1 to 200 characters once surrounding whitespace is trimmed; the limits apply to the trimmed name, so they are not schema bounds. */
                     name: string;
                 };
             };
@@ -3938,6 +7495,7 @@ export interface operations {
                     "application/json": components["schemas"]["Organization"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -3972,6 +7530,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4003,6 +7562,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4035,6 +7595,7 @@ export interface operations {
                     "application/json": components["schemas"]["Project"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4061,13 +7622,17 @@ export interface operations {
                     "application/json": components["schemas"]["Project"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     deleteProject: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -4097,6 +7662,8 @@ export interface operations {
                     };
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4129,6 +7696,346 @@ export interface operations {
                     "application/json": components["schemas"]["Project"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    myProjectPermissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's project and environment permissions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectPermissions"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listMoves: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["limit"];
+                /** @description Opaque cursor from a previous response; never parse. */
+                cursor?: components["parameters"]["cursor"];
+            };
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Project's moves */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["SyncMove"][];
+                        nextCursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    planMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    connectionId: string;
+                    applicationUuid: string;
+                    environmentName: string;
+                    environmentTier: components["schemas"]["Tier"];
+                } | {
+                    allowanceId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The staged move */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncMove"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                move: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The move */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncMove"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    handoverMove: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                move: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The adopted move, with its environment and Sync Target */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncMove"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    undoMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                move: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The undone move and its report */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncMoveUndo"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    removeMoveEnvironment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                move: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The environment was removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    discardMove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                move: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The discarded move */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncMove"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjectImportAllowances: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Project's import allowances */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ImportAllowance"][];
+                        nextCursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createImportAllowance: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    connectionId: string;
+                    applicationUuid: string;
+                    environmentName: string;
+                    environmentTier: components["schemas"]["Tier"];
+                };
+            };
+        };
+        responses: {
+            /** @description The import allowance */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportAllowance"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    revokeImportAllowance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                allowance: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The revoked allowance */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportAllowance"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4162,6 +8069,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4204,6 +8112,7 @@ export interface operations {
                     "application/json": components["schemas"]["Environment"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4232,6 +8141,7 @@ export interface operations {
                     "application/json": components["schemas"]["Environment"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4258,6 +8168,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4283,7 +8194,8 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    value: string;
+                    value?: string;
+                    otpauth?: components["schemas"]["OtpauthURI"];
                     /** @description Optimistic concurrency; rejects stale writes with VERSION_CONFLICT. */
                     expectedVersionId?: string;
                 };
@@ -4299,6 +8211,7 @@ export interface operations {
                     "application/json": components["schemas"]["ValueVersion"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4327,6 +8240,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4349,7 +8263,8 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    value: string;
+                    value?: string;
+                    otpauth?: components["schemas"]["OtpauthURI"];
                     /** @description Optimistic concurrency against the current primary. */
                     expectedVersionId?: string;
                     /** @description Overlap window; clamped to [1, 2592000] and defaulted from the contract's per-item rotationGraceSeconds, else 24h. */
@@ -4367,6 +8282,7 @@ export interface operations {
                     "application/json": components["schemas"]["ValueRotation"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4397,6 +8313,7 @@ export interface operations {
                     "application/json": components["schemas"]["ValueRotation"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4429,6 +8346,7 @@ export interface operations {
                     "application/json": components["schemas"]["EffectiveConfiguration"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4467,13 +8385,17 @@ export interface operations {
                     "application/json": components["schemas"]["StrictRetrieval"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     discloseSecrets: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -4489,6 +8411,8 @@ export interface operations {
                 "application/json": {
                     items: string[];
                     purpose?: components["schemas"]["DisclosurePurpose"];
+                    /** @description Disclose the seeds of one-time codes among items too (capability values.totp), each as its otpauth:// URI. Refused with a purpose or with the all-authorized scope. */
+                    totpSeeds?: boolean;
                 } | {
                     /** @enum {string} */
                     scope: "all-authorized-secrets";
@@ -4513,6 +8437,7 @@ export interface operations {
                                 versionId: string;
                                 value: string;
                             };
+                            totp?: components["schemas"]["OneTimeCode"];
                         }[];
                         withheld: string[];
                         /** @description Present when the caller also holds config.metadata.read. */
@@ -4522,6 +8447,8 @@ export interface operations {
                     };
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4553,6 +8480,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4575,13 +8503,18 @@ export interface operations {
                 "application/json": {
                     agentIdentityId: string;
                     items: string[];
+                    /** @description Hosts: host, host:port, *.suffix, an IP address; no port is 443. Or, for a Broker that types (capability capabilities.destination-kinds, ADR-0064), pages, web:<http or https>://<host or *.suffix>[:port][/path], the path a prefix of whole segments (an http page is allowed when it is written out, and not encrypted: whoever is on the network reads what is typed there), and desktop applications on the Broker's machine, app:<name>@<the Broker's identity ID>. Not hosts and the others in one Capability (VALIDATION_FAILED, reason mixed-destinations), nor an application of another machine (app-machine). A server without the capability refuses the last two kinds. */
                     destinations: string[];
-                    /** @description Required (capability capabilities.targets). For every item, 1 to 4 substitution targets: header:<name> (never a transport-owned header such as Host, Content-Length, Transfer-Encoding, Content-Type, or connection and proxy headers), query:<name>, json:<RFC 6901 pointer>, or form:<name>. Recorded immutably on the Capability; the Broker substitutes a Placeholder only at its targets. */
+                    /** @description Required (capability capabilities.targets). For every item, 1 to 4 substitution targets: header:<name> (never a transport-owned header such as Host, Content-Length, Transfer-Encoding, Content-Type, or connection and proxy headers), query:<name>, json:<RFC 6901 pointer>, or form:<name>, in a request; or (capability capabilities.target-kinds, ADR-0064) pipe:<RFC 6901 pointer>, in a JSON document handed to a process over a pipe, or field:<name>, typed into a field (both without ; and = and characters that do not show). A field goes with pages and applications, a pipe with hosts and applications, the others with hosts: a target no destination takes is refused (VALIDATION_FAILED, reason target-without-destination). A server without the capability refuses pipe and field. Recorded immutably on the Capability; the Broker substitutes a Placeholder only at its targets. */
                     targets: {
                         [key: string]: string[];
                     };
                     ttlSeconds: number;
                     runId?: string;
+                    /** @description The Broker the Capability is issued for (capability capabilities.delegate): a broker identity of the Organization that is not retired. Naming any but the caller itself needs capability.issue. Required when the caller is not a Broker. While the Capability lives, every exercise also needs its issuer to be live and to hold capability.issue here. */
+                    brokerIdentityId?: string;
+                    /** @description Exercised once (capability capabilities.single-use). A granted exercise uses it up, even when its response is lost or the server fails after recording it; a refused one, or one whose items have no value, does not. A server without the capability ignores this member: check it, or that the answer says singleUse. */
+                    singleUse?: boolean;
                     /** @description Agent-safe strict preflight (capability retrieval.preflight): the state a preflight strict retrieval saw. Issuance compares it in its own snapshot, without decrypting anything, and refuses with STATE_CHANGED (details.categories names only what changed) when it differs. It confers no authority. */
                     precondition?: {
                         projectId: string;
@@ -4602,6 +8535,7 @@ export interface operations {
                     "application/json": components["schemas"]["IssuedCapability"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4629,6 +8563,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4651,15 +8586,26 @@ export interface operations {
             content: {
                 "application/json": {
                     capabilitySecret: string;
+                    /** @description Where the values go, as the Broker says: host and port; or (capability capabilities.destination-kinds, ADR-0064) the page, url with topUrl, or the application, app, on the Broker's own machine. The audit log has the page's path, without query, fragment, credentials and path parameters, and the application's name; never a window's title, which is no part of a report. One of the three; a server without the capability refuses the last two for want of host and port. None of the Capability's destinations: PERMISSION_DENIED, reason destination-mismatch, recorded with what was reported. */
                     destination: {
-                        host: string;
-                        port: number;
+                        host?: string;
+                        port?: number;
+                        /** @description The address of the page whose field it is, as the browser has it (a frame's own). Compared by scheme, host, port and path; its query and fragment are not compared nor recorded. One that cannot be read, or could be read two ways, is none of any. */
+                        url?: string;
+                        /** @description The address of the page around it, when that is another one: a destination has to name it too. */
+                        topUrl?: string;
+                        /** @description The application's name, compared exactly, and recorded. Never its window's title. */
+                        app?: string;
                     };
-                    /** @description Each substitution the Broker will make, as an item and one of its recorded targets. Only these items are returned; references inside them still resolve against the other Secrets on the Capability, each dependency audited before it is decrypted. A Capability without targets (issued before they were required) is refused with reason capability-without-targets; a placement the Capability does not hold with placement-not-targeted. */
+                    /** @description Each substitution the Broker will make, as an item and one of its recorded targets. Only these items are returned; references inside them still resolve against the other Secrets on the Capability, each dependency audited before it is decrypted. A Capability without targets (issued before they were required) is refused with reason capability-without-targets; a placement the Capability does not hold with placement-not-targeted, and one whose target is none of the destination's kind with placement-not-for-destination. A single-use Capability exercised before is refused with already-used, and one whose issuer may no longer issue here with issuer-not-allowed. */
                     placements?: {
                         item: string;
                         target: string;
                     }[];
+                    /** @description How long the one-time codes (capability values.totp) and the access tokens (capability oauth.connections) among the items must still be valid. When the current code ends sooner, the next one is answered, with the time it starts (notBefore, startsInSeconds): the caller waits for it, the server does not. When an access token ends sooner, it is refreshed first. More than an item's period, or than the provider's access tokens last, is refused with VALIDATION_FAILED, reason min-validity-too-long, and uses up nothing. Other items are not affected. */
+                    minValiditySeconds?: number;
+                    /** @description Only codes of a later period than any this server has given (capability values.totp): the current period's, else the next one's. Once one of the next period or a later one was given (minValiditySeconds may have skipped the current one), the exercise is refused with RATE_LIMITED (429, Retry-After), reason no-fresh-code and retryAfterSeconds, and uses up nothing. Every code given counts, asked for as fresh or not; one made from a copy of the seed elsewhere is not known here. Other items are not affected. */
+                    fresh?: boolean;
                 };
             };
         };
@@ -4673,6 +8619,600 @@ export interface operations {
                     "application/json": components["schemas"]["CapabilityExercise"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listOAuthConnections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                /** @description Environment name or ID (names may contain one slash for derived environments) */
+                environment: components["parameters"]["environment"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connections */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["OAuthConnection"][];
+                        nextCursor: components["schemas"]["NextCursor"];
+                        /** @description What a connection's redirect URI starts with; the token endpoint's host (and port, when it is not 443) follows, and for a generic provider its other endpointHosts, in order, each after a "~". Null when this installation has no public URL over HTTPS (or on a loopback host). */
+                        redirectBase?: string | null;
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createOAuthConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                /** @description Environment name or ID (names may contain one slash for derived environments) */
+                environment: components["parameters"]["environment"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OAuthConnectionInput"];
+            };
+        };
+        responses: {
+            /** @description Made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthConnection"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    discoverOAuthProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                /** @description Environment name or ID (names may contain one slash for derived environments) */
+                environment: components["parameters"]["environment"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OAuthDiscoveryInput"];
+            };
+        };
+        responses: {
+            /** @description The provider */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthDiscovery"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getOAuthConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                /** @description Environment name or ID (names may contain one slash for derived environments) */
+                environment: components["parameters"]["environment"];
+                /** @description Config Item name */
+                item: components["parameters"]["item"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthConnection"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateOAuthConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                /** @description Environment name or ID (names may contain one slash for derived environments) */
+                environment: components["parameters"]["environment"];
+                /** @description Config Item name */
+                item: components["parameters"]["item"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OAuthConnectionChange"];
+            };
+        };
+        responses: {
+            /** @description The connection as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthConnection"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    startOAuthAuthorization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                /** @description Environment name or ID (names may contain one slash for derived environments) */
+                environment: components["parameters"]["environment"];
+                /** @description Config Item name */
+                item: components["parameters"]["item"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OAuthAuthorizationInput"];
+            };
+        };
+        responses: {
+            /** @description Begun (Cache-Control no-store) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthAuthorization"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    completeOAuthAuthorization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                /** @description Environment name or ID (names may contain one slash for derived environments) */
+                environment: components["parameters"]["environment"];
+                /** @description Config Item name */
+                item: components["parameters"]["item"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OAuthAuthorizationAnswer"];
+            };
+        };
+        responses: {
+            /** @description Connected, or why not (Cache-Control no-store) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthAuthorizationOutcome"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    refreshOAuthConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                /** @description Environment name or ID (names may contain one slash for derived environments) */
+                environment: components["parameters"]["environment"];
+                /** @description Config Item name */
+                item: components["parameters"]["item"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What became of it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthRefresh"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    disconnectOAuthConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                /** @description Environment name or ID (names may contain one slash for derived environments) */
+                environment: components["parameters"]["environment"];
+                /** @description Config Item name */
+                item: components["parameters"]["item"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OAuthDisconnectInput"];
+            };
+        };
+        responses: {
+            /** @description What became of it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OAuthDisconnection"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listConnectApps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The apps */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: {
+                            /**
+                             * Format: uri
+                             * @description The exact address the app is answered at.
+                             */
+                            returnTo: string;
+                        }[];
+                        nextCursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    connectAppWithTokens: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectAppWithTokensInput"];
+            };
+        };
+        responses: {
+            /** @description The identities that were made */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectedAppWithTokens"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    connectApp: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                /** @description Environment name or ID (names may contain one slash for derived environments) */
+                environment: components["parameters"]["environment"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectAppInput"];
+            };
+        };
+        responses: {
+            /** @description The app's identity, with its sealed credential */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectedApp"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listEntryLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                /** @description Environment name or ID (names may contain one slash for derived environments) */
+                environment: components["parameters"]["environment"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The links */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["EntryLink"][];
+                        nextCursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createEntryLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                /** @description Environment name or ID (names may contain one slash for derived environments) */
+                environment: components["parameters"]["environment"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntryLinkInput"];
+            };
+        };
+        responses: {
+            /** @description The link, with its address */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedEntryLink"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getEntryLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                /** @description Environment name or ID (names may contain one slash for derived environments) */
+                environment: components["parameters"]["environment"];
+                /** @description Entry link ID */
+                entryLink: components["parameters"]["entryLink"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryLink"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelEntryLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                /** @description Project slug or ID */
+                project: components["parameters"]["project"];
+                /** @description Environment name or ID (names may contain one slash for derived environments) */
+                environment: components["parameters"]["environment"];
+                /** @description Entry link ID */
+                entryLink: components["parameters"]["entryLink"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    lookupEntryLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description What the page shows */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryLinkView"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    submitEntryLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                    /** @description For a link that accepts a value. */
+                    value?: string;
+                    /** @description For a link that accepts the seed of a one-time code, an otpauth://totp/ URI. */
+                    otpauth?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Entered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        status: "entered";
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4700,7 +9240,8 @@ export interface operations {
                         /** @enum {string} */
                         op: "set";
                         item: string;
-                        value: string;
+                        value?: string;
+                        otpauth?: components["schemas"]["OtpauthURI"];
                         expectedVersionId?: string;
                     } | {
                         /** @enum {string} */
@@ -4729,6 +9270,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4757,6 +9299,7 @@ export interface operations {
                     "application/json": components["schemas"]["ValidationReport"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4783,6 +9326,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractRevision"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4822,6 +9366,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractRevision"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4849,6 +9394,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractRevision"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4876,6 +9422,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractRevision"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4907,13 +9454,17 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     createServiceIdentity: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -4926,7 +9477,7 @@ export interface operations {
                     name: string;
                     /** @enum {string} */
                     kind: "service" | "workload" | "ci" | "broker" | "agent";
-                    /** @description Optional wall-clock lifetime for the issued service credential. Absent means no expiry (revocation only). */
+                    /** @description Optional wall-clock lifetime for the issued service credential. Absent means no expiry (revocation only), or the Organization's default lifetime while it enforces credential-lifetime. */
                     credentialTtlSeconds?: number;
                     /** @description Optional use budget for the issued service credential; each authenticated request consumes one use and the credential stops authenticating once spent. 1 yields a one-shot token. Absent means unlimited. */
                     credentialMaxUses?: number;
@@ -4943,6 +9494,8 @@ export interface operations {
                     "application/json": components["schemas"]["CreatedIdentity"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -4971,13 +9524,17 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     issueIdentityCredential: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -5004,6 +9561,8 @@ export interface operations {
                     "application/json": components["schemas"]["IssuedAgentCredential"] | components["schemas"]["IssuedMachineCredential"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5028,6 +9587,7 @@ export interface operations {
                     "application/json": components["schemas"]["CredentialReview"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5052,6 +9612,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityControlList"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5079,6 +9640,7 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityControlReport"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5103,6 +9665,32 @@ export interface operations {
                     "application/json": components["schemas"]["OrganizationPermissions"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    refusedDestinations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The refused destinations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RefusedDestinations"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5127,6 +9715,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApprovalKeys"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5134,7 +9723,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
                 "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
             };
             path: {
@@ -5159,6 +9748,188 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityControlChange"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getAuditExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The export and the installation switch */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditExportStatus"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createAuditExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuditExportCreateInput"];
+            };
+        };
+        responses: {
+            /** @description The export created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditExport"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    removeAuditExport: {
+        parameters: {
+            query: {
+                expectedVersion: number;
+            };
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The export, removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditExport"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    changeAuditExport: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuditExportChangeInput"];
+            };
+        };
+        responses: {
+            /** @description The export after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditExportChange"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    replaceAuditExportCredential: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuditExportCredentialChange"];
+            };
+        };
+        responses: {
+            /** @description The export with its new key */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditExport"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    checkAuditExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuditExportCheckInput"];
+            };
+        };
+        responses: {
+            /** @description What the probe found */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditExportCheck"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5184,6 +9955,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5218,6 +9990,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5246,13 +10019,17 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     reactivateIdentity: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -5274,6 +10051,8 @@ export interface operations {
                     };
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5299,6 +10078,7 @@ export interface operations {
                     "application/json": components["schemas"]["MachineReach"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5327,13 +10107,17 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     createOidcBinding: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -5347,10 +10131,16 @@ export interface operations {
                     issuer: string;
                     audience: string;
                     subject: string;
-                    /** @description Additional token claims that must match exactly. */
+                    /** @description Additional token claims that must match exactly. Names that start with varlatch: are reserved. */
                     claims?: {
                         [key: string]: string;
                     };
+                    /** @description The exchanged credential exercises Capabilities issued for the binding's identity, a Broker, and nothing else: every other operation, reads included, is refused with PERMISSION_DENIED. Turns singleExchange on. */
+                    exerciseOnly?: boolean;
+                    /** @description With exerciseOnly: only Capabilities whose runId equals this claim of the exchanged token. A token without it (a string of 1 to 200 characters) exchanges nothing. */
+                    runIdClaim?: string;
+                    /** @description A token exchanges once within its lifetime, by its issuer and jti, or by the token itself when it has no jti. A token that stays valid for more than a day exchanges nothing. Off by default, always on with exerciseOnly. */
+                    singleExchange?: boolean;
                 };
             };
         };
@@ -5364,13 +10154,18 @@ export interface operations {
                     "application/json": components["schemas"]["OidcBinding"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     revokeOidcBinding: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -5388,6 +10183,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5418,6 +10215,7 @@ export interface operations {
                     "application/json": components["schemas"]["IssuedOidcCredential"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5448,16 +10246,22 @@ export interface operations {
                     "application/json": {
                         items: components["schemas"]["Invitation"][];
                         nextCursor: components["schemas"]["NextCursor"];
+                        /** @description true from a server that reports each invitation's groups (capability invitations.groups): an item without groups then names none. A server without them omits this member, and its items never carry groups even when the database holds some (after a rollback), so a client that would act on an invitation's groups (a replacement link, say) checks this member of the same answer first. */
+                        groupsReported?: boolean;
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     createInvitation: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -5469,7 +10273,9 @@ export interface operations {
                 "application/json": {
                     name: string;
                     /** @enum {string} */
-                    role: "admin" | "member";
+                    role: "admin" | "member" | "viewer";
+                    /** @description Group and team IDs the invitee joins when they accept, in the same step as their membership (capability invitations.groups; a server without it ignores the member). Repeated IDs count once; empty or absent names none. Naming any needs policy.manage as well, the authority adding a member to a group needs, and every ID must be a live group or team of the organization. Under admin-step-up at enforce, an invitation that names groups is refused: add the person to each group after they join. The inviter's authority is checked again at acceptance: a group deleted since, or one the inviter may no longer add members to, is skipped, the membership still succeeds, and the skip is audited as invitation.group_skipped and listed on the invitation. */
+                    groups?: string[];
                 };
             };
         };
@@ -5486,9 +10292,13 @@ export interface operations {
                         token: string;
                         /** Format: date-time */
                         expiresAt: string;
+                        /** @description The groups and teams the invitation names, by name (capability invitations.groups); absent when it names none. */
+                        groups?: components["schemas"]["InvitationGroup"][];
                     };
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5512,6 +10322,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5538,13 +10349,17 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     scheduleOrganizationDeletion: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -5568,6 +10383,8 @@ export interface operations {
                     "application/json": components["schemas"]["OrganizationDeletion"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5593,6 +10410,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrganizationDeletion"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5618,6 +10436,103 @@ export interface operations {
                     "application/json": components["schemas"]["OrganizationDeletion"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getIncidentFreeze: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The open freeze, or null */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        freeze: components["schemas"]["IncidentFreeze"] | null;
+                        /** @description The Sync Targets that resume pushing when the freeze is lifted; empty when not frozen; null for a caller without config.sync.manage, which listing the Targets needs. */
+                        resumingTargets: components["schemas"]["ResumingTarget"][] | null;
+                        /** @description The last 20 freezes, newest first, the open one included. */
+                        history: components["schemas"]["IncidentFreeze"][];
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    freezeOrganization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Frozen */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentFreeze"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    liftIncidentFreeze: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                freeze: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lifted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        freeze: components["schemas"]["IncidentFreeze"];
+                        /** @description Null for a caller without config.sync.manage; the approval's summary then gives their number only. */
+                        resumingTargets: components["schemas"]["ResumingTarget"][] | null;
+                    };
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5649,6 +10564,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5673,6 +10589,7 @@ export interface operations {
                     "application/x-ndjson": components["schemas"]["AuditEvent"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5708,6 +10625,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5730,13 +10648,17 @@ export interface operations {
                 };
                 content?: never;
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     removeMember: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -5756,13 +10678,18 @@ export interface operations {
                     "application/json": components["schemas"]["MemberRemoval"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     changeMemberRole: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -5775,7 +10702,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    role: "admin" | "member";
+                    role: "admin" | "member" | "viewer";
                 };
             };
         };
@@ -5789,12 +10716,14 @@ export interface operations {
                     "application/json": {
                         identityId: string;
                         /** @enum {string} */
-                        role: "admin" | "member";
+                        role: "admin" | "member" | "viewer";
                         /** @enum {string} */
-                        previousRole: "admin" | "member";
+                        previousRole: "admin" | "member" | "viewer";
                     };
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5821,6 +10750,7 @@ export interface operations {
                     "application/json": components["schemas"]["MemberReview"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5847,6 +10777,7 @@ export interface operations {
                     "application/json": components["schemas"]["ExposureReport"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5888,6 +10819,7 @@ export interface operations {
                     "application/json": components["schemas"]["ExposureConfirmation"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5909,6 +10841,7 @@ export interface operations {
                     "application/json": components["schemas"]["WhoAmI"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5930,6 +10863,7 @@ export interface operations {
                     "application/json": components["schemas"]["Profile"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5958,6 +10892,7 @@ export interface operations {
                     "application/json": components["schemas"]["Profile"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -5982,6 +10917,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6003,6 +10939,29 @@ export interface operations {
                 };
                 content?: never;
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    disableMyCredentialRemoteRenewal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                credential: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Turned off */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6032,6 +10991,32 @@ export interface operations {
                     "application/json": components["schemas"]["IssuedCliCredential"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    signOutOtherSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The other browser sessions were ended */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description How many browser sessions were ended */
+                        endedSessions: number;
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6056,6 +11041,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6063,7 +11049,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The id of an approved step-up approval for exactly this request (ADR-0054 Decision 3). Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
                 "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
             };
             path: {
@@ -6080,6 +11066,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6103,6 +11091,7 @@ export interface operations {
                     "application/json": components["schemas"]["PasskeyConfirmationOptions"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6135,6 +11124,315 @@ export interface operations {
                     "application/json": components["schemas"]["OwnPasskey"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getMyNotificationUrl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's notification URL, host only */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationUrlState"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    setMyNotificationUrl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The notification URL, such as an ntfy topic's URL. At most 2048 characters. */
+                    url: string;
+                    /** @description WebAuthn authentication response (AuthenticationResponseJSON). */
+                    assertion: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description The caller's notification URL, host only */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationUrlState"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    clearMyNotificationUrl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No notification URL is set */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    startNotificationUrlChange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The notification URL to set. At most 2048 characters. */
+                    url: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The confirmation challenge */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyConfirmationOptions"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getMyPush: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's phone notifications */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushState"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    addMyPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters. */
+                    endpoint: string;
+                    /** @description The subscription's public key (keys.p256dh), base64url. */
+                    p256dh: string;
+                    /** @description The subscription's secret (keys.auth), base64url. */
+                    auth: string;
+                    /** @description WebAuthn authentication response (AuthenticationResponseJSON). */
+                    assertion: {
+                        [key: string]: unknown;
+                    };
+                    /** @description The device's model when the browser gives it ("Pixel 9a"), used as the name. Otherwise the name comes from the User-Agent. */
+                    model?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The caller's phone notifications */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushState"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    startMyPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters. */
+                    endpoint: string;
+                    /** @description The subscription's public key (keys.p256dh), base64url. */
+                    p256dh: string;
+                    /** @description The subscription's secret (keys.auth), base64url. */
+                    auth: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The confirmation challenge */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyConfirmationOptions"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    keepMyPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The subscription's address, as PushSubscription.toJSON() gives it. At most 2048 characters. */
+                    endpoint: string;
+                    /** @description The device's model when the browser gives it. It replaces a name made from the User-Agent, never one the caller chose. */
+                    model?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Whether the caller has this subscription */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        kept: boolean;
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    removeMyPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subscription: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The browser gets no notifications */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    renameMyPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subscription: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Renamed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    testMyPushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subscription: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How it went */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        result: "delivered" | "failed" | "gone";
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6159,6 +11457,7 @@ export interface operations {
                     "application/json": components["schemas"]["Approval"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6183,6 +11482,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApprovalOptions"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6216,6 +11516,7 @@ export interface operations {
                     "application/json": components["schemas"]["Approval"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6240,6 +11541,681 @@ export interface operations {
                     "application/json": components["schemas"]["Approval"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listMyMachines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The machines and the other CLI sessions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        remembering: components["schemas"]["MyMachineRemembering"];
+                        machines: components["schemas"]["MyMachine"][];
+                        sessions: components["schemas"]["MyMachineSession"][];
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    renameMyMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's chain id. */
+                machine: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Renamed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    startRememberMyMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's chain id. */
+                machine: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The challenge */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalOptions"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    rememberMyMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's chain id. */
+                machine: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description WebAuthn authentication response (AuthenticationResponseJSON). */
+                    assertion: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Remembered */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    forgetMyMachine: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The machine's chain id. */
+                machine: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Not remembered */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listMyRenewals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pending requests */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["PendingRenewal"][];
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getMyRenewal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                renewal: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request's page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenewalPage"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    startRenewalApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                renewal: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: date-time */
+                    quotedExpiresAt: string;
+                    settingsVersion: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The approval challenge */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalOptions"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    approveRenewal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                renewal: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description WebAuthn authentication response (AuthenticationResponseJSON). */
+                    assertion: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description The request's page after the attempt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenewalPage"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    startSeveralRenewalApprovals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    requests: components["schemas"]["ChosenRenewal"][];
+                };
+            };
+        };
+        responses: {
+            /** @description The approval challenge and the requests it is for */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description As in ApprovalOptions. */
+                        publicKey: {
+                            [key: string]: unknown;
+                        };
+                        renewals: string[];
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    approveSeveralRenewals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    requests: components["schemas"]["ChosenRenewal"][];
+                    /** @description WebAuthn authentication response (AuthenticationResponseJSON). */
+                    assertion: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description What happened to each request */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        results: components["schemas"]["RenewalResult"][];
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    denyRenewal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                renewal: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request's page, denied */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenewalPage"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getMyRenewalEnrollment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                enrollment: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The enrollment's page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenewalEnrollmentPage"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    startRenewalEnrollmentConfirmation: {
+        parameters: {
+            query?: {
+                /** @description Whether confirming also remembers the machine (ADR-0082 Decision 2); refused as startRememberMyMachine is. */
+                remember?: boolean;
+            };
+            header?: never;
+            path: {
+                enrollment: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The confirmation challenge */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalOptions"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    confirmRenewalEnrollment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                enrollment: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description WebAuthn authentication response (AuthenticationResponseJSON). */
+                    assertion: {
+                        [key: string]: unknown;
+                    };
+                    /** @description What to call the machine; without it, the page's suggestedName. One another machine of the caller holds is VALIDATION_FAILED with details.reason name-taken, and nothing is confirmed. */
+                    name?: string;
+                    /** @description Also remember the machine; the challenge must have been issued with the same choice. */
+                    remember?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The confirmed enrollment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenewalEnrollment"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getRenewalEnrollmentStatus: {
+        parameters: {
+            query: {
+                operation_id: components["schemas"]["RenewalOperationId"];
+            };
+            header?: {
+                /** @description A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify. */
+                "Varlatch-Renewal-Proof"?: components["parameters"]["renewalProof"];
+                /** @description The ML-DSA-65 signature of the machine proof, base64url without padding: over the same lines as the Varlatch-Renewal-Proof header's signature, with the context string varlatch-renewal-proof. Needed when the machine enrolled an ML-DSA-65 key (missing or malformed, the proof does not verify); ignored otherwise. */
+                "Varlatch-Renewal-Proof-ML-DSA-65"?: components["parameters"]["renewalProofMLDSA65"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The enrollment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenewalEnrollment"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createRenewalEnrollment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify. */
+                "Varlatch-Renewal-Proof"?: components["parameters"]["renewalProof"];
+                /** @description The ML-DSA-65 signature of the machine proof, base64url without padding: over the same lines as the Varlatch-Renewal-Proof header's signature, with the context string varlatch-renewal-proof. Needed when the machine enrolled an ML-DSA-65 key (missing or malformed, the proof does not verify); ignored otherwise. */
+                "Varlatch-Renewal-Proof-ML-DSA-65"?: components["parameters"]["renewalProofMLDSA65"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    operation_id: components["schemas"]["RenewalOperationId"];
+                    /** @description The machine's Ed25519 public key, base64url without padding. */
+                    public_key: string;
+                    /** @description The machine's ML-DSA-65 public key, base64url without padding (capability auth.remote-renewal.ml-dsa-65; an older server refuses it). Optional. With one, every machine proof of the enrollment and its chain needs the Varlatch-Renewal-Proof-ML-DSA-65 header too. */
+                    public_key_mldsa65?: string;
+                    /** @description What the machine proposes to be called, its host name (capability auth.remote-renewal.machine-name; an older server refuses it). Optional, cleaned and cut to 64 characters; its person can change it. */
+                    machine_name?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description A resend of an enrollment already made */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenewalEnrollment"];
+                };
+            };
+            /** @description The enrollment, waiting for its person */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenewalEnrollment"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelRenewalEnrollment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify. */
+                "Varlatch-Renewal-Proof"?: components["parameters"]["renewalProof"];
+                /** @description The ML-DSA-65 signature of the machine proof, base64url without padding: over the same lines as the Varlatch-Renewal-Proof header's signature, with the context string varlatch-renewal-proof. Needed when the machine enrolled an ML-DSA-65 key (missing or malformed, the proof does not verify); ignored otherwise. */
+                "Varlatch-Renewal-Proof-ML-DSA-65"?: components["parameters"]["renewalProofMLDSA65"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    operation_id: components["schemas"]["RenewalOperationId"];
+                };
+            };
+        };
+        responses: {
+            /** @description The enrollment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenewalEnrollment"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getRenewalStatus: {
+        parameters: {
+            query: {
+                operation_id: components["schemas"]["RenewalOperationId"];
+            };
+            header?: {
+                /** @description A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify. */
+                "Varlatch-Renewal-Proof"?: components["parameters"]["renewalProof"];
+                /** @description The ML-DSA-65 signature of the machine proof, base64url without padding: over the same lines as the Varlatch-Renewal-Proof header's signature, with the context string varlatch-renewal-proof. Needed when the machine enrolled an ML-DSA-65 key (missing or malformed, the proof does not verify); ignored otherwise. */
+                "Varlatch-Renewal-Proof-ML-DSA-65"?: components["parameters"]["renewalProofMLDSA65"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request's state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenewalState"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    createRenewal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify. */
+                "Varlatch-Renewal-Proof"?: components["parameters"]["renewalProof"];
+                /** @description The ML-DSA-65 signature of the machine proof, base64url without padding: over the same lines as the Varlatch-Renewal-Proof header's signature, with the context string varlatch-renewal-proof. Needed when the machine enrolled an ML-DSA-65 key (missing or malformed, the proof does not verify); ignored otherwise. */
+                "Varlatch-Renewal-Proof-ML-DSA-65"?: components["parameters"]["renewalProofMLDSA65"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    operation_id: components["schemas"]["RenewalOperationId"];
+                    /** @description Hex SHA-256 of the new token the machine made; the token itself is never sent. */
+                    candidate_hash: string;
+                };
+            };
+        };
+        responses: {
+            /** @description A resend of a request already made, in its current state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenewalState"];
+                };
+            };
+            /** @description The request, pending */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenewalState"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelRenewal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A remote renewal machine proof (ADR-0074 Decision 2): "v1; t=<Unix seconds>; op=<operation id>; sig=<Ed25519 signature, base64url without padding>". The signature is over these lines, joined with a line feed: varlatch-renewal-proof-v1, the proof operation (enrollment.create, enrollment.status, enrollment.cancel, renewal.create, renewal.status or renewal.cancel), the HTTP method, the request path without its query, the installation id (GET /v1/meta), the hex SHA-256 of the bearer token presented, the operation id, the hex SHA-256 of the request body as sent (of no bytes for none), and t. The server accepts t within 5 minutes of its clock. Missing or malformed, it is a proof that does not verify. */
+                "Varlatch-Renewal-Proof"?: components["parameters"]["renewalProof"];
+                /** @description The ML-DSA-65 signature of the machine proof, base64url without padding: over the same lines as the Varlatch-Renewal-Proof header's signature, with the context string varlatch-renewal-proof. Needed when the machine enrolled an ML-DSA-65 key (missing or malformed, the proof does not verify); ignored otherwise. */
+                "Varlatch-Renewal-Proof-ML-DSA-65"?: components["parameters"]["renewalProofMLDSA65"];
+            };
+            path: {
+                renewal: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request's state after the call */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenewalState"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    endRenewalChains: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description More bearers the machine saved (a source, a candidate). */
+                    tokens?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The outcome */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        status: "unknown" | "not-tip" | "ended";
+                        /** @description The name of the machine whose chain this call ended while it was still allowed to ask, so that a new sign-in there can offer to keep that on. Left out otherwise, and by servers older than 0.76.2. */
+                        machineName?: string;
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6272,6 +12248,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeviceSignInStarted"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6299,6 +12276,7 @@ export interface operations {
                     "application/json": components["schemas"]["IssuedCliCredential"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6327,6 +12305,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeviceSignInLookup"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6363,6 +12342,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6394,13 +12374,17 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     createGrant: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -6428,6 +12412,8 @@ export interface operations {
                     "application/json": components["schemas"]["Grant"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6455,13 +12441,17 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     createRole: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -6486,13 +12476,18 @@ export interface operations {
                     "application/json": components["schemas"]["Role"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     deleteRole: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -6509,6 +12504,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6518,6 +12515,8 @@ export interface operations {
             header?: {
                 /** @description Optional. Retrying with the same key and identical body returns the original result; the same key with a materially different body fails with IDEMPOTENCY_CONFLICT. */
                 "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
             };
             path: {
                 /** @description Organization slug or ID */
@@ -6545,6 +12544,8 @@ export interface operations {
                     "application/json": components["schemas"]["Role"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6572,13 +12573,17 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     createGroup: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -6602,13 +12607,18 @@ export interface operations {
                     "application/json": components["schemas"]["Group"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     deleteGroup: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -6625,6 +12635,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6634,6 +12646,8 @@ export interface operations {
             header?: {
                 /** @description Optional. Retrying with the same key and identical body returns the original result; the same key with a materially different body fails with IDEMPOTENCY_CONFLICT. */
                 "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
             };
             path: {
                 /** @description Organization slug or ID */
@@ -6660,6 +12674,8 @@ export interface operations {
                     "application/json": components["schemas"]["Group"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6690,13 +12706,17 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     addGroupMember: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -6719,13 +12739,18 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     removeGroupMember: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -6743,6 +12768,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6770,13 +12797,17 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     createTeam: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -6800,13 +12831,18 @@ export interface operations {
                     "application/json": components["schemas"]["Group"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     deleteTeam: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -6823,6 +12859,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6832,6 +12870,8 @@ export interface operations {
             header?: {
                 /** @description Optional. Retrying with the same key and identical body returns the original result; the same key with a materially different body fails with IDEMPOTENCY_CONFLICT. */
                 "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
             };
             path: {
                 /** @description Organization slug or ID */
@@ -6858,6 +12898,8 @@ export interface operations {
                     "application/json": components["schemas"]["Group"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6888,13 +12930,17 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     addTeamMember: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -6917,13 +12963,18 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     removeTeamMember: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -6941,6 +12992,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -6971,13 +13024,17 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     addTeamProject: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -7000,13 +13057,18 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     removeTeamProject: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -7025,13 +13087,18 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     deleteGrant: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -7048,6 +13115,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7057,6 +13126,8 @@ export interface operations {
             header?: {
                 /** @description Optional. Retrying with the same key and identical body returns the original result; the same key with a materially different body fails with IDEMPOTENCY_CONFLICT. */
                 "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
             };
             path: {
                 /** @description Organization slug or ID */
@@ -7086,6 +13157,8 @@ export interface operations {
                     "application/json": components["schemas"]["GrantReplacement"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7117,6 +13190,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7150,13 +13224,17 @@ export interface operations {
                     "application/json": components["schemas"]["Requirement"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     deleteRequirement: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -7173,6 +13251,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7182,6 +13262,8 @@ export interface operations {
             header?: {
                 /** @description Optional. Retrying with the same key and identical body returns the original result; the same key with a materially different body fails with IDEMPOTENCY_CONFLICT. */
                 "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
             };
             path: {
                 /** @description Organization slug or ID */
@@ -7209,6 +13291,8 @@ export interface operations {
                     "application/json": components["schemas"]["Requirement"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7220,11 +13304,11 @@ export interface operations {
                 cursor?: components["parameters"]["cursor"];
                 /** @description Only events with this decision (capability audit.filters). */
                 decision?: components["parameters"]["auditDecision"];
-                /** @description Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters). */
+                /** @description Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters). With capability audit.filters.types, up to 50 of these separated by commas; an event matching any of them is included. */
                 eventType?: components["parameters"]["auditEventType"];
                 /** @description Only events whose actor is this identity ID (capability audit.filters). */
                 actorIdentityId?: components["parameters"]["auditActorIdentityId"];
-                /** @description varlatch: only Varlatch's own events, those with no actor identity (sync delivery, webhooks, operator commands), except authentication.* events, whose missing actor is an unknown caller (capability audit.attribution). Given with actorIdentityId it is refused with VALIDATION_FAILED. */
+                /** @description varlatch: only Varlatch's own events, those with no actor identity (sync delivery, webhooks, operator commands), except authentication.* events, whose missing actor is an unknown caller, and what somebody did with an entry link open to anyone (capability audit.attribution). Given with actorIdentityId it is refused with VALIDATION_FAILED. */
                 actor?: components["parameters"]["auditActor"];
                 /** @description Only events whose resource names this project ID (capability audit.filters). */
                 projectId?: components["parameters"]["auditProjectId"];
@@ -7262,6 +13346,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7270,11 +13355,11 @@ export interface operations {
             query?: {
                 /** @description Only events with this decision (capability audit.filters). */
                 decision?: components["parameters"]["auditDecision"];
-                /** @description Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters). */
+                /** @description Only events of this type, such as value.written; a value ending in .* is a prefix, so value.* matches value.written and value.rotation_started but not values.x (capability audit.filters). With capability audit.filters.types, up to 50 of these separated by commas; an event matching any of them is included. */
                 eventType?: components["parameters"]["auditEventType"];
                 /** @description Only events whose actor is this identity ID (capability audit.filters). */
                 actorIdentityId?: components["parameters"]["auditActorIdentityId"];
-                /** @description varlatch: only Varlatch's own events, those with no actor identity (sync delivery, webhooks, operator commands), except authentication.* events, whose missing actor is an unknown caller (capability audit.attribution). Given with actorIdentityId it is refused with VALIDATION_FAILED. */
+                /** @description varlatch: only Varlatch's own events, those with no actor identity (sync delivery, webhooks, operator commands), except authentication.* events, whose missing actor is an unknown caller, and what somebody did with an entry link open to anyone (capability audit.attribution). Given with actorIdentityId it is refused with VALIDATION_FAILED. */
                 actor?: components["parameters"]["auditActor"];
                 /** @description Only events whose resource names this project ID (capability audit.filters). */
                 projectId?: components["parameters"]["auditProjectId"];
@@ -7305,6 +13390,7 @@ export interface operations {
                     "application/x-ndjson": components["schemas"]["AuditEvent"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7332,13 +13418,17 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     createWebhook: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -7364,13 +13454,18 @@ export interface operations {
                     "application/json": components["schemas"]["CreatedWebhook"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     revokeWebhook: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -7387,6 +13482,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7396,6 +13493,8 @@ export interface operations {
             header?: {
                 /** @description Optional. Retrying with the same key and identical body returns the original result; the same key with a materially different body fails with IDEMPOTENCY_CONFLICT. */
                 "Idempotency-Key"?: components["parameters"]["idempotencyKey"];
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
             };
             path: {
                 /** @description Organization slug or ID */
@@ -7423,6 +13522,8 @@ export interface operations {
                     "application/json": components["schemas"]["Webhook"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7450,13 +13551,17 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     createPlatformConnection: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -7490,6 +13595,8 @@ export interface operations {
                     "application/json": components["schemas"]["PlatformConnection"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7527,6 +13634,7 @@ export interface operations {
                     "application/json": components["schemas"]["AccessCheck"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7560,6 +13668,36 @@ export interface operations {
                     "application/json": components["schemas"]["DestinationListing"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listConnectionImportAllowances: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                connection: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Connection's import allowances */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ImportAllowance"][];
+                        nextCursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7587,13 +13725,17 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     revokePlatformConnection: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -7610,13 +13752,18 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     replacePlatformCredential: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -7642,6 +13789,8 @@ export interface operations {
                     "application/json": components["schemas"]["PlatformConnection"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7666,6 +13815,7 @@ export interface operations {
                     "application/json": components["schemas"]["GitHubApp"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7675,7 +13825,10 @@ export interface operations {
                 /** @description The id of the App being removed (GitHubApp.id), as the caller saw it */
                 appId: string;
             };
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -7691,6 +13844,8 @@ export interface operations {
                 };
                 content?: never;
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7721,6 +13876,7 @@ export interface operations {
                     "application/json": components["schemas"]["GitHubAppRegistrationStart"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7761,13 +13917,102 @@ export interface operations {
                     "application/json": components["schemas"]["GitHubAppRegistrationRegistered"];
                 };
             };
+            /** @description STEP_UP_REQUIRED for the attachment of the App GitHub handed over (operation github_app.register, ADR-0054 amendment D), while the Organization enforces admin-step-up. details.approval is the Approval Intent and details.registrationId the pending registration. This callback is never repeated: once the person approved, the client repeats the attachment, POST .../github-app/registrations/{registration}/attach, with the Varlatch-Approval header. Any other error envelope is the default response's. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    attachGitHubAppRegistration: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                registration: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Refused (Cache-Control no-store); the pending key was deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubAppRegistrationRefused"];
+                };
+            };
+            /** @description Attached (Cache-Control no-store) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitHubAppRegistrationRegistered"];
+                };
+            };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    discardGitHubAppRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Organization slug or ID */
+                org: components["parameters"]["org"];
+                registration: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Discarded, or nothing to discard */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Whether this request deleted the pending key */
+                        discarded: boolean;
+                        /** @enum {string} */
+                        state: "discarded" | "attached" | "ended" | "waiting";
+                        /** @description Null for an attached registration (its App is this Organization's) and for one not converted yet */
+                        deleteUrl: string | null;
+                        app: {
+                            githubAppId: number;
+                            slug: string;
+                        } | null;
+                    };
+                };
+            };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     importGitHubApp: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -7802,13 +14047,18 @@ export interface operations {
                     "application/json": components["schemas"]["GitHubAppRegistrationRegistered"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     rotateGitHubAppKey: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -7838,6 +14088,8 @@ export interface operations {
                     } | components["schemas"]["GitHubAppImportFailed"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7862,6 +14114,7 @@ export interface operations {
                     "application/json": components["schemas"]["GitHubAppInstallationListing"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7889,6 +14142,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7920,13 +14174,17 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     createSyncTarget: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -7941,7 +14199,7 @@ export interface operations {
             content: {
                 "application/json": {
                     connectionId: string;
-                    /** @description Adapter-specific canonical destination. github-actions: repo [+ environment]. coolify: exactly one of applicationUuid or serviceUuid (a service: a Compose stack whose variables reach all of its containers; it takes no options, refuses the names Coolify sets itself, and its redeploy restarts the whole stack). An application takes per-target options that never enter the destination identity — buildTime ("true"|"false": mark the keys Varlatch manages as available at build time; absent keeps Coolify's default for new keys and each existing key's own flag) and deployAction ("deploy" (default): forced rebuild, the only action that re-bakes build-time values; "restart": recreate the container with the current runtime env only), and platformExpands (a list, or a comma-separated string, of env keys whose values Coolify resolves as one of its own variables: stored neither literal nor multiline, so {{team.X}} and $VAR are Coolify's to interpret; every other name is stored literal; at most 100; ADR-0031 amendment 2026-10-22). convex: no fields — the Connection's deployment URL is the destination. */
+                    /** @description Adapter-specific canonical destination. github-actions: repo [+ environment]. coolify: exactly one of applicationUuid or serviceUuid (a service: a Compose stack whose variables reach all of its containers; it takes no options, refuses the names Coolify sets itself, and its redeploy restarts the whole stack). An application takes per-target options that never enter the destination identity: buildTime ("true"|"false": mark the keys Varlatch manages as available at build time; absent keeps Coolify's default for new keys and each existing key's own flag), deployAction ("deploy" (default): forced rebuild, the only action that re-bakes build-time values; "restart": recreate the container with the current runtime env only), platformExpands (a list, or a comma-separated string, of env keys whose values Coolify resolves as one of its own variables: stored neither literal nor multiline, so {{team.X}} and $VAR are Coolify's to interpret; every other name is stored literal; at most 100; ADR-0031 amendment 2026-10-22), and runtimeOnly and buildOnly (capability sync.coolify-exposure, which a client checks before it sends either: a server without it may refuse them, or accept and drop them; each a list, or a comma-separated string, of env keys, at most 500, stored sorted and deduplicated; a variable Varlatch creates, or creates again, is made available at runtime only, or at build time only (a Coolify that has only the older is_build_time flag also makes a build-only variable available at runtime); supported on Coolify v4.0.0 and later, and on a Coolify that has only is_build_time (some v4.0.0 betas in between take no env flag through the API: a write Coolify rejects for an env flag fails with a message to upgrade Coolify); a name in neither gets Coolify's default for a new variable, which depends on its version, and an existing variable keeps its own flags; a name in both lists is refused, and so is either list with buildTime, which sets every name's build-time flag; a service, and every other platform, refuses them; an empty list or null is none). convex: no fields (the Connection's deployment URL is the destination). */
                     destination: {
                         [key: string]: unknown;
                     };
@@ -7963,6 +14221,8 @@ export interface operations {
                     "application/json": components["schemas"]["SyncTarget"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -7994,6 +14254,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -8021,13 +14282,17 @@ export interface operations {
                 };
                 content?: never;
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
     updateSyncTarget: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The id of an approved step-up approval for exactly this request. Consumed with the operation, in its transaction: a failed operation leaves it usable until it expires, a successful one uses it up. APPROVAL_INVALID with details.reason when it does not fit (not found, pending, expired, used, closed, approved for another operation, target, body, version or requester, or, for an approval the dashboard asked for, its sign-in session has ended: signed out or expired). A CLI approval is bound to the CLI credential that asked; a dashboard approval to the browser session that asked, through any live bearer of that session. */
+                "Varlatch-Approval"?: components["parameters"]["approvalHeader"];
+            };
             path: {
                 /** @description Organization slug or ID */
                 org: components["parameters"]["org"];
@@ -8044,6 +14309,7 @@ export interface operations {
                 "application/json": {
                     expectedVersion: components["schemas"]["EntityVersion"];
                     connectionId?: string;
+                    /** @description The whole destination, as createSyncTarget takes it. A Coolify application's runtimeOnly and buildOnly the destination does not mention are kept from the stored Target (as it is when the update is written, not as the client read it); one it gives, even empty or null, replaces the stored one (capability sync.coolify-exposure). The lists apply to variables Varlatch creates from the moment the change is saved. A push already under way stops at its next check, made before each request that writes to or deletes from Coolify, and the Target is then pushed again; a read it has started still completes, and a write that passed its check before the save may still create one variable with the previous lists. A variable that already exists in Coolify keeps its own flags: check and change it in Coolify itself. Varlatch's updates of an existing variable send no build-time or runtime flag (unless buildTime is set), so a change made in Coolify stays. The older Coolify API with a single build-time setting (before v4.0.0) resets that flag when an update omits it, so a push sends each variable's build-time flag on every update, and a flag changed in Coolify can be set back by a push. Varlatch cannot make that safe: upgrade Coolify to v4.0.0 or later before changing exposure flags in Coolify. */
                     destination?: {
                         [key: string]: unknown;
                     };
@@ -8063,6 +14329,8 @@ export interface operations {
                     "application/json": components["schemas"]["SyncTarget"];
                 };
             };
+            403: components["responses"]["StepUpRequired"];
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -8094,6 +14362,7 @@ export interface operations {
                     };
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -8125,6 +14394,7 @@ export interface operations {
                     "application/json": components["schemas"]["SyncTarget"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };
@@ -8154,6 +14424,226 @@ export interface operations {
                     "application/json": components["schemas"]["SyncTarget"];
                 };
             };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getBrowserSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSession"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    startPasskeySignIn: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The browser's CSRF token, equal to its varlatch_csrf cookie (GET /auth/session gives it). Browser-session paths only. */
+                "Varlatch-CSRF": components["parameters"]["csrfHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Request options */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyRequestOptions"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    finishPasskeySignIn: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The browser's CSRF token, equal to its varlatch_csrf cookie (GET /auth/session gives it). Browser-session paths only. */
+                "Varlatch-CSRF": components["parameters"]["csrfHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The assertion (AuthenticationResponseJSON). */
+                    response: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Signed in */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSignedIn"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    startPasskeyRegistration: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The browser's CSRF token, equal to its varlatch_csrf cookie (GET /auth/session gives it). Browser-session paths only. */
+                "Varlatch-CSRF": components["parameters"]["csrfHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    token?: string;
+                    /** @description With a setup token: what the person enrolling is called. It names a new administrator. A token that names its person already (an invitation, or a link for someone who exists) keeps that name; the options' user.displayName says which one applies. */
+                    personName?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Creation options */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyCreationOptions"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    finishPasskeyRegistration: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The browser's CSRF token, equal to its varlatch_csrf cookie (GET /auth/session gives it). Browser-session paths only. */
+                "Varlatch-CSRF": components["parameters"]["csrfHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The new credential (RegistrationResponseJSON). */
+                    response: {
+                        [key: string]: unknown;
+                    };
+                    name?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Registered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyRegistered"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    signOut: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The browser's CSRF token, equal to its varlatch_csrf cookie (GET /auth/session gives it). Browser-session paths only. */
+                "Varlatch-CSRF": components["parameters"]["csrfHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out (also when there was no session) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    mintBrowserBearer: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The browser's CSRF token, equal to its varlatch_csrf cookie (GET /auth/session gives it). Browser-session paths only. */
+                "Varlatch-CSRF": components["parameters"]["csrfHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bearer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserBearer"];
+                };
+            };
+            429: components["responses"]["RequestWindow"];
+            default: components["responses"]["Error"];
+        };
+    };
+    streamBrowserEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The event stream (text/event-stream), until the server or the browser ends it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            429: components["responses"]["RequestWindow"];
             default: components["responses"]["Error"];
         };
     };

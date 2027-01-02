@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { useCallback, useEffect, useRef, useState, type RefCallback } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { VarlatchApiError } from "@varlatch/sdk";
 import type { Environment, Project } from "@varlatch/protocol";
 import { useSession } from "../../lib/session";
+import { isPermissionDeniedError } from "../access/shared";
+import { contractStatusOf } from "../values/queries";
 import { contractItems, environmentHealth, itemCount, type ContractItemMeta, type EnvHealth } from "./health";
 import { keys, sortEnvironments } from "./hooks";
+import { projectKind } from "./projectStatus";
 
 /**
  * Metadata a project row needs: environments, the active contract and which
@@ -39,19 +41,26 @@ export function useProjectSummary(org: string, project: Project, enabled: boolea
     })),
   });
 
-  const contractState: "loading" | "none" | "unreadable" | ContractItemMeta[] = !hasContract
-    ? "none"
-    : contract.isPending
-      ? "loading"
-      : contract.data
-        ? contractItems(contract.data.contract)
-        : // No revision although the project names one: the caller may not read it.
-          project.activeContractRevisionId === undefined && isNotFound(contract.error)
-          ? "none"
-          : "unreadable";
+  // Not yet enabled (a row out of view): its disabled query reads as loading.
+  const status = contractStatusOf(contract, project.activeContractRevisionId);
+  const contractState: "loading" | "none" | "unreadable" | "failed" | ContractItemMeta[] =
+    status === "ready" && contract.data
+      ? contractItems(contract.data.contract)
+      : status === "none"
+        ? "none"
+        : status === "loading"
+          ? "loading"
+          : status === "error"
+            ? "failed"
+            : "unreadable";
 
+  // A refused or failed refetch wins over the answer cached before it, as for the contract.
   const presenceSets = presence.map((q) =>
-    q.isPending ? ("loading" as const) : q.data ? new Set(q.data.items.map((i) => i.name)) : ("unreadable" as const),
+    q.isPending
+      ? ("loading" as const)
+      : q.isError
+        ? isPermissionDeniedError(q.error) ? ("unreadable" as const) : ("failed" as const)
+        : new Set(q.data.items.map((i) => i.name)),
   );
   const health: { env: Environment; health: EnvHealth }[] = roots.map((env, i) => ({
     env,
@@ -59,10 +68,18 @@ export function useProjectSummary(org: string, project: Project, enabled: boolea
   }));
   const readable = presenceSets.filter((p): p is Set<string> => p instanceof Set);
   const settled = presenceSets.every((p) => p !== "loading");
+  const itemsLoading = envs.isPending || !settled || contractState === "loading";
   const items =
-    envs.isSuccess && settled && (Array.isArray(contractState) || contractState === "none")
-      ? itemCount(Array.isArray(contractState) ? contractState : [], readable)
+    envs.isSuccess && settled
+      ? Array.isArray(contractState) || contractState === "none"
+        ? itemCount(Array.isArray(contractState) ? contractState : [], readable)
+        : readable.length > 0
+          ? itemCount([], readable)
+          : undefined
       : undefined;
+
+  // Nothing set anywhere, as far as every environment's own answer goes.
+  const empty = envs.isSuccess && settled && readable.length === roots.length && readable.every((p) => p.size === 0);
 
   return {
     environments: all,
@@ -70,14 +87,14 @@ export function useProjectSummary(org: string, project: Project, enabled: boolea
     derived: all.length - roots.length,
     envsLoading: envs.isPending,
     envsError: envs.isError,
+    itemsLoading,
     contract: contractState,
     health,
     items,
+    empty,
+    /** What the list says about the project (projectStatus.ts). */
+    kind: projectKind({ loading: itemsLoading, failed: envs.isError, empty, health }),
   };
-}
-
-function isNotFound(err: unknown): boolean {
-  return err instanceof VarlatchApiError && err.status === 404;
 }
 
 /** True once the element has come near the viewport; stays true. */

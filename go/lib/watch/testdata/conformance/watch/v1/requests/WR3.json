@@ -1,0 +1,35 @@
+{
+  "vector": "WR3",
+  "title": "key case",
+  "source": "ADR-0072 Decision 1; as ADR-0040, R3",
+  "note": "A member name differing only in case is an unknown member.",
+  "cases": [
+    {
+      "name": "PairingCode for pairingCode",
+      "route": "watch-redemption",
+      "body": "{\"PairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "name": "redemptionID for redemptionId",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionID\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\"}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    },
+    {
+      "name": "ATTEMPT beside attempt",
+      "route": "watch-redemption",
+      "body": "{\"pairingCode\":\"{{watchCode}}\",\"redemptionId\":\"conformance-watch-redemption-0001\",\"attempt\":1,\"installationId\":\"inst_conformance\",\"ATTEMPT\":1}",
+      "expect": {
+        "status": 400,
+        "code": "VALIDATION_FAILED"
+      }
+    }
+  ]
+}

@@ -1,20 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Eye, EyeOff, Lock, Pencil, TriangleAlert } from "lucide-react";
+import { Eye, KeyRound, Link2, Lock, TriangleAlert } from "lucide-react";
 import { useOrgRealtime } from "../../lib/realtime";
 import { useSession } from "../../lib/session";
+import { useViewActive } from "../../lib/orgView";
+import { useMedia } from "../../lib/useMedia";
+import { MissingValues } from "./MissingValues";
+import { addLink, type AddLink } from "./addLink";
+import { AskedValues } from "./AskedValues";
+import { goBack } from "../connect/back";
+import { useConfirm } from "../../components/Dialog";
 import { useToast } from "../../components/Toast";
 import { FilterInput, Highlight, matchesFilter } from "../../components/FilterInput";
 import { Drawer, SidePanel } from "../../components/Drawer";
 import { CopyButton } from "../../components/CodeBlock";
-import { Button, Callout, EmptyState, IconButton, Kbd, Segmented, Skeleton, cn } from "../../components/ui";
+import { Button, Callout, EmptyState, Segmented, Skeleton, cn } from "../../components/ui";
 import { errorMessage } from "../../shell/Shell";
 import { formatDateTime, timeAgo, useNow } from "../../lib/time";
-import { keys, useEnvironmentContext } from "../projects/hooks";
+import { keys, useCapability, useEnvironmentContext } from "../projects/hooks";
+import { useProjectPermissions } from "../projects/permissions";
 import {
   cellStateOf,
+  codeLabel,
   draftKind,
   editorKind,
   isSensitive,
@@ -41,7 +50,10 @@ import { ReviewDialog } from "../values/ReviewDialog";
 import { RotateDialog } from "../values/RotateDialog";
 import { ImportDialog, PASTE_SAVED_CHECKLIST, savedPastedValue } from "../values/TransferDialogs";
 import { AddItemForm } from "../values/AddItemForm";
-import { DisclosureNotice, DraftMarker, RefHint, RotatingMarker, SaveBar, SecretMask, TypeBadge } from "../values/bits";
+import { OAuthDialog } from "../oauth/OAuthDialog";
+import { CAPABILITY as OAUTH, connectionLabel } from "../oauth/model";
+import { SeedDialog } from "../values/SeedDialog";
+import { CodeValue, ConnectionValue, DisclosureNotice, DraftMarker, RefHint, RotatingMarker, SaveBar, SecretMask } from "../values/bits";
 import { ValueEditor, type CommitHow } from "../values/ValueEditor";
 import { targetCoversItem, targetLabel } from "../sync/syncStatus";
 import { ItemPanelBody, panelHeading, type PanelActions } from "./ItemPanel";
@@ -62,19 +74,10 @@ type Row = {
   sensitive: boolean;
   state: CellState;
 };
-type Segment = "all" | "missing" | "secrets";
+type Segment = "all" | "secrets";
 
-function useWide(): boolean {
-  const query = "(min-width: 1200px)";
-  const [wide, setWide] = useState(() => matchMedia(query).matches);
-  useEffect(() => {
-    const mq = matchMedia(query);
-    const on = () => setWide(mq.matches);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, []);
-  return wide;
-}
+/** How long leaving for an app may take before this page counts as still in use. */
+const LEAVING_MS = 10_000;
 
 export function EditorPage() {
   const { org, project, environment, environments } = useEnvironmentContext();
@@ -93,11 +96,16 @@ export function EditorPage() {
     ],
   );
   const { api } = useSession();
+  const viewActive = useViewActive();
   const qc = useQueryClient();
   const toast = useToast();
-  const wide = useWide();
+  const wide = useMedia("(min-width: 1200px)");
 
   const values = useEnvValues(org, slug, environment);
+  const perms = useProjectPermissions(org, slug);
+  const confirm = useConfirm();
+  const canWrite = perms.canEnv(environment.id, "config.value.write");
+  const canReveal = perms.canEnvOrConditional(environment.id, "secret.reveal");
   // A Tailnet Requirement covers this environment: its values are read
   // through the tailnet endpoint once this tab has connected, and otherwise
   // not at all (`tailnetOnly`: held back here).
@@ -105,7 +113,7 @@ export function EditorPage() {
   const tailnetOnly = access.blocked;
   const restricted = useMemo(() => new Set(tailnetOnly ? [envName] : []), [tailnetOnly, envName]);
   const protectedEnvs = useMemo(() => new Set(access.isProtected ? [envName] : []), [access.isProtected, envName]);
-  const contract = useContractItems(org, slug);
+  const contract = useContractItems(org, slug, project.activeContractRevisionId);
   const targets = useEnvSyncTargets(org, slug, envName);
   const connections = usePlatformConnections(org);
   const changes = useItemChanges(org, environment.id);
@@ -121,8 +129,18 @@ export function EditorPage() {
   const [active, setActive] = useState<string | null>(() => params.get("item"));
   const [editing, setEditing] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  // What was typed in the fields of missing values, above the list.
+  const [typedAbove, setTypedAbove] = useState<ReadonlySet<string>>(new Set());
+  // A new setting typed under the list and not added yet.
+  const [adding, setAdding] = useState(false);
   const [segment, setSegment] = useState<Segment>("all");
   const [rotateItem, setRotateItem] = useState<string | null>(null);
+  // The item whose seed is replaced, "" to add one.
+  const [seedItem, setSeedItem] = useState<string | null>(null);
+  const codesSupported = useCapability("values.totp");
+  const oauthSupported = useCapability(OAUTH);
+  const entryLinks = useCapability("values.entry-links");
+  const [addingOAuth, setAddingOAuth] = useState(false);
   const [deadlines, setDeadlines] = useState<Map<string, string>>(() => new Map());
   const [importRows, setImportRows] = useState<{ name: string; value: string }[] | null>(null);
   // Values pasted into this environment's drafts, by name, for the checklist after saving.
@@ -139,6 +157,13 @@ export function EditorPage() {
       setActive(itemParam);
     }
   }, [itemParam]);
+  // What a link asks for (addLink.ts). Kept here: choosing an item rewrites the address.
+  const { hash } = useLocation();
+  const [asked, setAsked] = useState<AddLink | null>(() => addLink(hash));
+  useEffect(() => {
+    const link = addLink(hash);
+    if (link) setAsked(link);
+  }, [hash]);
   const revealParam = params.get("reveal") === "1";
   const revealedOnce = useRef(false);
 
@@ -146,7 +171,8 @@ export function EditorPage() {
   const serverOf = useCallback(() => serverByName, [serverByName]);
 
   const rows: Row[] = useMemo(() => {
-    const names = new Set<string>([...contract.items.map((i) => i.name), ...(values.data?.items ?? []).map((i) => i.name)]);
+    // A name only a link asks for is there while its field is.
+    const names = new Set<string>([...contract.items.map((i) => i.name), ...(values.data?.items ?? []).map((i) => i.name), ...(asked && values.isSuccess && canWrite ? asked.names : [])]);
     const known = [...names].sort();
     const added = [...(drafts.drafts.get(envName)?.keys() ?? [])].filter((n) => !names.has(n));
     return [...known, ...added].map((name) => {
@@ -154,24 +180,44 @@ export function EditorPage() {
       const c = contract.byName.get(name);
       return { name, server, contract: c, sensitive: isSensitive(server, c), state: cellStateOf(server, c, environment) };
     });
-  }, [contract.items, contract.byName, values.data, serverByName, drafts.drafts, envName, environment]);
+  }, [contract.items, contract.byName, values.data, serverByName, drafts.drafts, envName, environment, asked, values.isSuccess, canWrite]);
 
-  const missingCount = rows.filter((r) => r.state === "missing_required").length;
+  // Said first and filled in there. One typed there stays there until it is
+  // saved, whatever a refetch says meanwhile; one changed elsewhere (its
+  // panel, an import) is in the list. A refused or failed refetch wins over
+  // older values.
+  const draftOf = (name: string) => {
+    const d = drafts.get(envName, name);
+    return d?.op === "set" ? d.value : undefined;
+  };
+  const gapsChecked = contract.known && values.isSuccess;
+  const isAsked = (r: Row) => canWrite && values.isSuccess && r.server === undefined && (asked?.names.includes(r.name) ?? false);
+  const gaps = rows.filter((r) => {
+    if (editing === r.name) return false;
+    if (typedAbove.has(r.name)) return true;
+    if (draftOf(r.name) !== undefined) return false;
+    return (gapsChecked && r.state === "missing_required") || isAsked(r);
+  });
   const secretCount = rows.filter((r) => r.sensitive).length;
+  const gapsAbove = canWrite && filter === "" && segment === "all";
   const visible = rows.filter(
     (r) =>
       matchesFilter(filter, r.name) &&
-      (segment === "all" || (segment === "missing" ? r.state === "missing_required" : r.sensitive)),
+      (segment === "all" || r.sensitive) &&
+      !(gapsAbove && gaps.includes(r)),
   );
-  const authorizedSecrets = rows.filter((r) => r.sensitive && r.server).map((r) => r.name);
+  const authorizedSecrets = rows.filter((r) => r.sensitive && r.server && !r.server.totp && !r.server.oauth).map((r) => r.name);
 
-  const envTargets = useMemo(() => targets.data?.items ?? [], [targets.data]);
+  // Unknown (loading, refused, or failed with nothing loaded) is not "none".
+  const envTargets = targets.known ? targets.items : null;
   const targetsFor = useCallback(
     (items: string[]) =>
       envTargets
-        .filter((t) => t.state === "active" && items.some((i) => targetCoversItem(t, i)))
-        .map((t) => targetLabel(t, connections.data?.items)),
-    [envTargets, connections.data],
+        ? envTargets
+            .filter((t) => t.state === "active" && items.some((i) => targetCoversItem(t, i)))
+            .map((t) => targetLabel(t, connections.items))
+        : null,
+    [envTargets, connections.items],
   );
 
   const review = useReviewSave({
@@ -184,17 +230,47 @@ export function EditorPage() {
     targetsOf: (_env, items) => targetsFor(items),
     onSaved: (_envs, saved) => {
       disclosure.maskEnv(envName);
+      setTypedAbove(new Set());
       // A value saved exactly as pasted: its source is a copy (ADR-0053).
       const hit = savedPastedValue(pastedRef.current, saved.get(envName));
       if (saved.has(envName)) pastedRef.current = new Map();
       if (hit) toast.info("Pasted values saved", { description: PASTE_SAVED_CHECKLIST });
     },
   });
-  useUnsavedGuard(drafts.count > 0, `You have ${plural(drafts.count, "unsaved change")} in ${envName}.`);
+  // Going back to an app leaves the dashboard: asked here first, so that the
+  // browser doesn't ask again.
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const unsaved = drafts.count > 0 || adding;
+  const whatIsUnsaved = drafts.count > 0 ? `You have ${plural(drafts.count, "unsaved change")} in ${envName}.` : `You typed a new setting for ${envName} and did not add it.`;
+  useUnsavedGuard(unsaved && leaving === null, whatIsUnsaved);
+  useEffect(() => {
+    if (!leaving) return;
+    const stay = goBack(leaving);
+    // Still here after this: the browser was stopped, or the app doesn't answer.
+    const timer = setTimeout(() => {
+      stay();
+      setLeaving(null);
+    }, LEAVING_MS);
+    return () => clearTimeout(timer);
+  }, [leaving]);
+  const backToApp = async (address: string) => {
+    const go =
+      !unsaved ||
+      (await confirm({
+        title: "Go back without saving?",
+        description: `${whatIsUnsaved} Going back now discards what you did not save.`,
+        tone: "danger",
+        confirmLabel: "Discard and go back",
+        cancelLabel: "Keep editing",
+      }));
+    if (go) setLeaving(address);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "s") return;
+      // Not while the Organization view is hidden (lib/orgView.ts).
+      if (!viewActive()) return;
       e.preventDefault();
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       review.openReview();
@@ -204,21 +280,21 @@ export function EditorPage() {
   }, [review]);
 
   const reveal = useCallback(
-    async (request: string[] | "all") => {
+    async (request: string[] | "all", seeds = false) => {
       if (tailnetOnly) {
-        toast.info(`Not revealed in ${envName}`, { description: TAILNET_ONLY_GUIDANCE });
+        toast.info(`Not shown in ${envName}`, { description: TAILNET_ONLY_GUIDANCE });
         return;
       }
       setBusy((b) => ({ ...b, reveal: true }));
       try {
-        const result = await disclosure.reveal(envName, request);
+        const result = await disclosure.reveal(envName, request, seeds);
         if (result.withheld.length > 0) {
-          toast.error(`Not revealed: ${result.withheld.join(", ")}`, {
-            description: "Your access does not include revealing these secrets.",
+          toast.error(`Not shown: ${result.withheld.join(", ")}`, {
+            description: "Your access does not include seeing these secrets.",
           });
         }
       } catch (err) {
-        toast.error("Could not reveal", { description: errorMessage(err) });
+        toast.error("Could not show the secrets", { description: errorMessage(err) });
       } finally {
         setBusy((b) => ({ ...b, reveal: false }));
       }
@@ -226,12 +302,14 @@ export function EditorPage() {
     [disclosure, envName, toast, tailnetOnly],
   );
 
-  // ?reveal=1: one audited reveal-all, then the flag leaves the URL. In a
-  // tailnet-only environment reveal() explains instead of disclosing.
+  // ?reveal=1: one audited reveal-all, then the flag leaves the URL. Wait for
+  // permissions so callers without secret.reveal never trigger an audited
+  // disclosure attempt; in a tailnet-only environment reveal() explains
+  // instead of disclosing.
   useEffect(() => {
-    if (!revealParam || revealedOnce.current || !values.data) return;
+    if (!revealParam || revealedOnce.current || !values.data || perms.isLoading) return;
     revealedOnce.current = true;
-    void reveal("all");
+    if (canReveal) void reveal("all");
     setParams(
       (p) => {
         const next = new URLSearchParams(p);
@@ -240,7 +318,7 @@ export function EditorPage() {
       },
       { replace: true },
     );
-  }, [revealParam, values.data, reveal, setParams]);
+  }, [revealParam, values.data, perms.isLoading, canReveal, reveal, setParams]);
 
   // Focus follows keyboard moves; the selection scrolls into view.
   useEffect(() => {
@@ -283,6 +361,7 @@ export function EditorPage() {
       drafts.setDraft(envName, row.name, { op: "set", value });
     }
     setEditing(null);
+    setTypedAbove((s) => new Set([...s].filter((n) => n !== row.name)));
     const i = visible.findIndex((r) => r.name === row.name);
     if (how === "tab") focusRow(visible[Math.min(visible.length - 1, i + 1)]?.name ?? row.name);
     else if (how === "shift-tab") focusRow(visible[Math.max(0, i - 1)]?.name ?? row.name);
@@ -296,9 +375,15 @@ export function EditorPage() {
   const refresh = () => qc.invalidateQueries({ queryKey: keys.effectiveValues(org, slug, envName) });
 
   const panelActions = (row: Row): PanelActions => ({
-    reveal: () => void reveal([row.name]),
+    reveal: () => void reveal([row.name], Boolean(row.server?.totp)),
     hide: () => disclosure.toggleLocal(envName, row.name),
     edit: () => {
+      if (row.server?.totp) {
+        setSeedItem(row.name);
+        return;
+      }
+      // What an OAuth connection is, is changed in its panel.
+      if (row.server?.oauth) return;
       // On narrow screens the panel is a modal drawer: close it to edit in the list.
       if (!wide) select(null);
       setActive(row.name);
@@ -307,6 +392,7 @@ export function EditorPage() {
     revert: () => drafts.setDraft(envName, row.name, null),
     remove: () => drafts.setDraft(envName, row.name, { op: "delete" }),
     rotate: () => setRotateItem(row.name),
+    changed: () => void refresh(),
     finishRotation: () => {
       setBusy((b) => ({ ...b, finish: true }));
       void api
@@ -341,9 +427,11 @@ export function EditorPage() {
     } else if (e.key === "Enter") {
       e.preventDefault();
       select(name);
-    } else if (e.key === "e" || e.key === "E") {
+    } else if ((e.key === "e" || e.key === "E") && canWrite) {
       e.preventDefault();
-      if (draftKind(drafts.get(envName, name), serverByName?.get(name)) !== "deleted") setEditing(name);
+      if (serverByName?.get(name)?.oauth) select(name);
+      else if (serverByName?.get(name)?.totp) setSeedItem(name);
+      else if (draftKind(drafts.get(envName, name), serverByName?.get(name)) !== "deleted") setEditing(name);
     } else if (e.key === "Escape" && selected) {
       e.preventDefault();
       select(null);
@@ -355,10 +443,19 @@ export function EditorPage() {
     const n = drafts.count;
     drafts.setDrafts(new Map());
     setEditing(null);
+    setTypedAbove(new Set());
     toast.undo(`Discarded ${plural(n, "change")}`, () => drafts.setDrafts(saved));
   };
 
+  const takePaste = (text: string) => {
+    const parsed = parseDotenv(text);
+    if (!parsed || parsed.length < 2) return false;
+    setImportRows(parsed);
+    return true;
+  };
   const existsIn = (_env: string, name: string) => Boolean(serverByName?.get(name) || drafts.drafts.get(envName)?.has(name));
+  // Not after a failed refetch, unless a value is being typed in the list.
+  const listed = values.isSuccess || (values.data !== undefined && editing !== null);
   const selectedRow = selected ? rows.find((r) => r.name === selected) : undefined;
   const revealedHere = disclosure.revealedEnvs.includes(envName);
 
@@ -373,6 +470,7 @@ export function EditorPage() {
           name={selectedRow.name}
           server={selectedRow.server}
           contract={selectedRow.contract}
+          contractStatus={contract.status}
           sensitive={selectedRow.sensitive}
           state={selectedRow.state}
           draft={drafts.get(envName, selectedRow.name)}
@@ -380,9 +478,11 @@ export function EditorPage() {
           withheld={values.data?.withheld.has(selectedRow.name) ?? false}
           tailnetOnly={tailnetOnly}
           rotationDeadline={deadlines.get(selectedRow.name)}
-          targets={envTargets.filter((t) => targetCoversItem(t, selectedRow.name))}
-          connections={connections.data?.items}
+          targets={envTargets ? envTargets.filter((t) => targetCoversItem(t, selectedRow.name)) : null}
+          connections={connections.items}
           busy={busy}
+          canWrite={canWrite}
+          canReveal={canReveal}
           actions={panelActions(selectedRow)}
         />
       );
@@ -418,13 +518,45 @@ export function EditorPage() {
 
   return (
     <div className="space-y-4">
+      <AskedValues
+        org={org}
+        project={slug}
+        env={envName}
+        asked={asked}
+        has={values.isSuccess ? (name) => serverByName?.has(name) ?? false : undefined}
+        unread={values.isError}
+        missing={gapsChecked ? rows.filter((r) => r.state === "missing_required").length : undefined}
+        canWrite={perms.isLoading ? undefined : perms.known || perms.denied || perms.unsupported ? canWrite : "unknown"}
+        onBack={(address) => void backToApp(address)}
+        onDismiss={() => setAsked(null)}
+      />
+      {(gapsAbove || !canWrite) && (
+        <MissingValues
+          gaps={gaps.map((r) => ({
+            name: r.name,
+            contract: r.contract,
+            sensitive: r.sensitive,
+            draft: draftOf(r.name),
+            taken: r.server !== undefined,
+            extra: r.state !== "missing_required" && isAsked(r),
+          }))}
+          checked={gapsChecked}
+          canWrite={canWrite}
+          onChange={(name, value) => {
+            setTypedAbove((s) => (s.has(name) ? s : new Set(s).add(name)));
+            drafts.setDraft(envName, name, value === null ? null : { op: "set", value });
+          }}
+          onImport={setImportRows}
+          asking={entryLinks && canWrite ? { org, project: slug, env: envName } : undefined}
+        />
+      )}
       <div className="flex flex-wrap items-center gap-2.5">
         <FilterInput
           className="w-full max-w-sm sm:w-72"
           value={filter}
           onChange={setFilter}
-          placeholder={`Filter ${plural(rows.length, "item")}…`}
-          aria-label="Filter items"
+          placeholder="Find a setting…"
+          aria-label="Find a setting"
           data-testid="values-filter"
           {...(filter ? { shown: visible.length, total: rows.length } : {})}
           onKeyDown={(e) => {
@@ -440,13 +572,13 @@ export function EditorPage() {
           onChange={setSegment}
           aria-label="Show"
           options={[
-            { value: "all", label: "All" },
-            { value: "missing", label: "Missing", count: missingCount },
-            { value: "secrets", label: "Secrets", count: secretCount },
+            { value: "all", label: "All", "data-testid": "segment-all" },
+            { value: "secrets", label: "Secrets", count: secretCount, "data-testid": "segment-secrets" },
           ]}
         />
         <div className="flex-1" />
-        {authorizedSecrets.length > 0 &&
+        {canReveal &&
+          authorizedSecrets.length > 0 &&
           !revealedHere &&
           !tailnetOnly && (
             <Button
@@ -454,9 +586,9 @@ export function EditorPage() {
               data-testid="reveal-all"
               loading={busy.reveal}
               onClick={() => void reveal("all")}
-              title="Requests every secret you may reveal here. Recorded in the audit log."
+              title="Requests every secret you may see here. Recorded in the audit log."
             >
-              Reveal all secrets <span className="text-xs text-muted">audited</span>
+              Show all secrets
             </Button>
           )}
       </div>
@@ -481,7 +613,7 @@ export function EditorPage() {
         </Callout>
       )}
 
-      <div className={cn("grid items-start gap-5", wide && selectedRow && "grid-cols-[minmax(0,1fr)_440px]")}>
+      <div className={cn("grid items-start gap-5", wide && selectedRow ? "grid-cols-[minmax(0,1fr)_440px]" : "grid-cols-1")}>
         <div className="min-w-0 overflow-hidden rounded-xl border border-bd bg-raised">
           <div
             ref={listRef}
@@ -500,18 +632,26 @@ export function EditorPage() {
             {values.isError && (
               <EmptyState title="Values unavailable" description={errorMessage(values.error)} />
             )}
-            {!values.isLoading && rows.length === 0 && (
+            {listed && rows.length === 0 && (
               <EmptyState
                 title="No values yet"
-                description="Add an item below, paste a .env file into it, or push a contract with varlatch contract push."
+                description={
+                  contract.status === "denied"
+                    ? "Settings appear here once they have values. You can't see the contract, the list of settings this app needs."
+                    : contract.status === "error"
+                      ? "Settings appear here once they have values. The contract, the list of settings this app needs, could not be loaded."
+                      : canWrite
+                        ? "Add a setting below, or paste a whole .env file into it."
+                        : "No values have been set in this environment yet."
+                }
               />
             )}
-            {rows.length > 0 && visible.length === 0 && (
+            {listed && rows.length > 0 && visible.length === 0 && (
               <p className="px-5 py-8 text-center text-[13px] text-muted">
-                {filter ? `No item matches “${filter}”.` : segment === "missing" ? "Nothing is missing." : "No secrets."}
+                {filter ? `No setting matches “${filter}”.` : segment === "secrets" ? "No secrets." : "Nothing is set here yet."}
               </p>
             )}
-            {!values.isLoading && visible.map((row) => (
+            {listed && visible.map((row) => (
               <ValueRow
                 key={row.name}
                 row={row}
@@ -527,10 +667,14 @@ export function EditorPage() {
                 conflict={review.conflicts.has(`${envName}\u0000${row.name}`)}
                 changedAt={row.server?.source === "self" ? changes.data?.[row.name] : undefined}
                 now={now}
+                canWrite={canWrite}
+                canReveal={canReveal}
                 onSelect={() => select(row.name)}
                 onEdit={() => {
                   setActive(row.name);
-                  setEditing(row.name);
+                  if (row.server?.oauth) select(row.name);
+                  else if (row.server?.totp) setSeedItem(row.name);
+                  else setEditing(row.name);
                 }}
                 onCommit={(value, how) => commit(row, value, how)}
                 onCancel={() => {
@@ -545,20 +689,28 @@ export function EditorPage() {
               />
             ))}
           </div>
-          <div className="border-t border-bd bg-inset/30 px-5 py-3">
-            <AddItemForm
-              environments={[environment]}
-              initialEnv={envName}
-              exists={existsIn}
-              onAdd={(_env, name, value) => drafts.setDraft(envName, name, { op: "set", value })}
-              onPaste={(text) => {
-                const parsed = parseDotenv(text);
-                if (!parsed || parsed.length < 2) return false;
-                setImportRows(parsed);
-                return true;
-              }}
-            />
-          </div>
+          {canWrite && (
+            <div className="border-t border-bd bg-inset/30 px-5 py-3 max-sm:px-4">
+              <AddItemForm
+                environments={[environment]}
+                initialEnv={envName}
+                exists={existsIn}
+                onAdd={(_env, name, value) => drafts.setDraft(envName, name, { op: "set", value })}
+                onPaste={takePaste}
+                onPending={setAdding}
+              />
+              {codesSupported && (
+                <Button size="sm" variant="ghost" className="mt-2" icon={<KeyRound size={13} />} data-testid="add-code" onClick={() => setSeedItem("")}>
+                  Add a one-time code…
+                </Button>
+              )}
+              {oauthSupported && (
+                <Button size="sm" variant="ghost" className="mt-2" icon={<Link2 size={13} />} data-testid="add-oauth" onClick={() => setAddingOAuth(true)}>
+                  Add an OAuth connection…
+                </Button>
+              )}
+            </div>
+          )}
         </div>
         {panel}
       </div>
@@ -587,9 +739,47 @@ export function EditorPage() {
           setImportRows(null);
         }}
       />
+      {addingOAuth && (
+        <OAuthDialog
+          open
+          org={org}
+          project={slug}
+          env={envName}
+          exists={(name) => existsIn(envName, name)}
+          onClose={() => setAddingOAuth(false)}
+          onSaved={async (name) => {
+            toast.success(`Added ${name}`, { description: "Connect it next." });
+            setAddingOAuth(false);
+            await refresh();
+            select(name);
+          }}
+        />
+      )}
+      {seedItem !== null && (
+        <SeedDialog
+          open
+          item={seedItem || undefined}
+          project={slug}
+          env={envName}
+          exists={(name) => existsIn(envName, name)}
+          onClose={() => setSeedItem(null)}
+          onSave={async (name, otpauth) => {
+            const server = serverByName?.get(name);
+            await api.setValue(org, slug, envName, name, {
+              otpauth,
+              ...(server?.source === "self" && server.versionId ? { expectedVersionId: server.versionId } : {}),
+            });
+            toast.success(seedItem ? `Replaced the seed of ${name}` : `Added ${name}`);
+            setSeedItem(null);
+            disclosure.maskEnv(envName);
+            await refresh();
+          }}
+        />
+      )}
       {rotateItem && (
         <RotateDialog
           open
+          seed={Boolean(serverByName?.get(rotateItem)?.totp)}
           item={rotateItem}
           project={slug}
           env={envName}
@@ -598,7 +788,8 @@ export function EditorPage() {
           targets={targetsFor([rotateItem])}
           onClose={() => setRotateItem(null)}
           onRotate={async (value, graceSeconds) => {
-            const result = await api.beginRotation(org, slug, envName, rotateItem, { value, graceSeconds });
+            const seed = Boolean(serverByName?.get(rotateItem)?.totp);
+            const result = await api.beginRotation(org, slug, envName, rotateItem, { ...(seed ? { otpauth: value.trim() } : { value }), graceSeconds });
             if (result.rotationDeadline) {
               setDeadlines((m) => new Map(m).set(rotateItem, result.rotationDeadline as string));
             }
@@ -626,6 +817,8 @@ function ValueRow({
   conflict,
   changedAt,
   now,
+  canWrite,
+  canReveal,
   onSelect,
   onEdit,
   onCommit,
@@ -646,6 +839,8 @@ function ValueRow({
   /** Last write, deletion or rotation here, when the audit log can say. */
   changedAt: string | undefined;
   now: number;
+  canWrite: boolean;
+  canReveal: boolean;
   onSelect: () => void;
   onEdit: () => void;
   onCommit: (value: string, how: CommitHow) => void;
@@ -676,7 +871,7 @@ function ValueRow({
     value = sensitive ? (
       <SecretMask className="text-fg/80" />
     ) : (
-      <span className="min-w-0 truncate font-mono text-[13px]" title={draft.value}>
+      <span className="min-w-0 truncate font-mono text-[13px] max-sm:whitespace-normal max-sm:break-all" title={draft.value}>
         {draft.value || <em className="text-muted">(empty)</em>}
       </span>
     );
@@ -688,36 +883,48 @@ function ValueRow({
     );
   } else if (state === "missing_required") {
     value = (
-      <span className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-deny/60 bg-deny/[0.05] px-2 py-0.5 text-[12.5px] font-medium text-deny">
-        <TriangleAlert size={12} /> missing · required
-      </span>
+      <span className="text-[13px] font-medium text-deny">Missing</span>
     );
   } else if (state === "covered_by_default") {
-    value = <span className="font-mono text-[13px] italic text-muted">default {contract?.defaultValue}</span>;
+    value = (
+      <span className="min-w-0 truncate font-mono text-[13px] text-muted" title="Not set here, so the contract's default applies">
+        <span className="text-fg/90">{contract?.defaultValue === "" ? "(empty)" : contract?.defaultValue}</span>{" "}
+        <span className="font-sans text-[12.5px]">default</span>
+      </span>
+    );
   } else if (!server) {
-    value = <span className="text-muted">—</span>;
+    value = <span className="text-[13px] text-muted">{contract?.required.selector ? "Not needed" : "Not set"}</span>;
+  } else if (server.oauth) {
+    value = <ConnectionValue label={connectionLabel(server.oauth) ?? ""} />;
+  } else if (server.totp) {
+    value = disclosed ? (
+      <span className="min-w-0 truncate font-mono text-[13px] max-sm:whitespace-normal max-sm:break-all">{disclosed.value}</span>
+    ) : (
+      <CodeValue label={codeLabel(server) ?? ""} />
+    );
   } else if (sensitive) {
     value = disclosed ? (
-      <span className="min-w-0 truncate font-mono text-[13px]">{disclosed.value}</span>
+      <span className="min-w-0 truncate font-mono text-[13px] max-sm:whitespace-normal max-sm:break-all">{disclosed.value}</span>
     ) : (
       <SecretMask />
     );
   } else if (withheld) {
     value = tailnetOnly ? (
       <span className="text-[12.5px] text-muted" title={TAILNET_ONLY_GUIDANCE}>
-        set · tailnet only
+        Set, shown on the tailnet only
       </span>
     ) : (
-      <span className="text-[12.5px] text-muted">set · value hidden</span>
+      <span className="text-[12.5px] text-muted">Set, hidden from you</span>
     );
   } else {
     value = (
-      <span className="min-w-0 truncate font-mono text-[13px]" title={server.value ?? ""}>
+      <span className="min-w-0 truncate font-mono text-[13px] max-sm:whitespace-normal max-sm:break-all" title={server.value ?? ""}>
         {server.value === "" ? <em className="text-muted">(empty)</em> : server.value}
       </span>
     );
   }
 
+  const word = server?.oauth ? "Open" : !draft && (state === "missing_required" || state === "unset_optional") ? "Add" : "Change";
   const copy = !draft && server ? (sensitive ? disclosed?.value : withheld ? undefined : (server.value ?? undefined)) : undefined;
 
   return (
@@ -733,10 +940,11 @@ function ValueRow({
       }}
       onDoubleClick={(e) => {
         if ((e.target as HTMLElement).closest("button, a, input, textarea")) return;
-        if (kind !== "deleted") onEdit();
+        if (canWrite && kind !== "deleted") onEdit();
       }}
       className={cn(
-        "group relative flex min-h-14 cursor-pointer items-center gap-4 border-b border-bd px-5 py-2 outline-none transition-colors last:border-b-0",
+        "group relative flex min-h-14 cursor-pointer items-center gap-4 border-b border-bd px-5 py-2.5 outline-none transition-colors last:border-b-0",
+        "max-sm:flex-wrap max-sm:gap-x-2 max-sm:gap-y-1 max-sm:px-4",
         "focus-visible:bg-hover/70",
         selected ? "bg-hover" : "hover:bg-hover/50",
         kind === "edited" && "bg-warn/[0.05]",
@@ -746,19 +954,18 @@ function ValueRow({
       )}
     >
       {selected && <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[3px] bg-accent" />}
-      <span className="flex w-[34%] min-w-0 shrink-0 items-center gap-2">
-        <span className="truncate font-mono text-[13px] font-semibold">
+      <span className="flex w-[30%] min-w-0 shrink-0 items-center gap-2 max-sm:w-full" title={contract?.description}>
+        <span className="truncate font-mono text-[13px] font-semibold max-sm:whitespace-normal max-sm:break-all">
           <Highlight text={name} needle={filter} />
         </span>
-        <TypeBadge type={contract?.type} />
+        {sensitive && <Lock size={13} className="shrink-0 text-muted" aria-label="Secret" />}
       </span>
-      <span className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden">
-        {sensitive && !editing && <Lock size={13} className="shrink-0 text-muted" aria-label="Secret" />}
+      <span className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden max-sm:flex-wrap max-sm:gap-y-0.5">
         {value}
         {!editing && server?.rawValue !== undefined && !draft && <RefHint item={name} expanded={server.value} />}
         {server?.rotating && <RotatingMarker item={name} />}
         {server?.source === "parent" && !draft && (
-          <span className="shrink-0 text-[11px] text-muted" title="Inherited from the parent environment">
+          <span className="shrink-0 text-[11.5px] text-muted" title="This environment uses the value of the one it is based on">
             inherited
           </span>
         )}
@@ -766,36 +973,31 @@ function ValueRow({
       </span>
       {changedAt && !editing && (
         <span
-          className="hidden shrink-0 text-xs text-muted group-hover:invisible group-focus-within:invisible group-aria-selected:invisible md:inline"
+          className="hidden shrink-0 text-xs text-muted xl:inline"
           title={formatDateTime(changedAt)}
         >
           changed {timeAgo(changedAt, now)}
         </span>
       )}
       {!editing && (
-        <span className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded-md border border-bd bg-raised p-0.5 opacity-0 shadow-sm transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 group-aria-selected:opacity-100">
-          {sensitive && server && !draft && !tailnetOnly && (
-            <IconButton
+        <span className="flex shrink-0 items-center gap-1.5">
+          {copy !== undefined && copy !== null && <CopyButton value={copy} label={`Copy ${name}`} />}
+          {canReveal && sensitive && server && !draft && !tailnetOnly && !server.oauth && (!server.totp || disclosed) && (
+            <Button
               size="sm"
-              label={disclosed ? "Hide" : isDisclosed ? "Show again" : "Reveal (audited)"}
               data-testid={`eye-${name}`}
+              aria-label={`${disclosed ? "Hide" : "Show"} ${name}`}
+              title={disclosed || isDisclosed ? undefined : "Recorded in the audit log"}
               onClick={onEye}
             >
-              {disclosed ? <EyeOff size={14} /> : <Eye size={14} />}
-            </IconButton>
+              {disclosed ? "Hide" : "Show"}
+            </Button>
           )}
-          {copy !== undefined && copy !== null && <CopyButton value={copy} label={`Copy ${name}`} />}
-          {kind !== "deleted" && (
-            <IconButton
-              size="sm"
-              label={sensitive && server ? "Overwrite (no reveal needed)" : "Edit"}
-              data-testid={`edit-${name}`}
-              onClick={onEdit}
-            >
-              <Pencil size={13} />
-            </IconButton>
+          {canWrite && kind !== "deleted" && (
+            <Button size="sm" data-testid={`edit-${name}`} aria-label={`${word} ${name}`} onClick={onEdit}>
+              {word}
+            </Button>
           )}
-          <Kbd className="mx-1 hidden group-aria-selected:inline-flex">E</Kbd>
         </span>
       )}
     </div>

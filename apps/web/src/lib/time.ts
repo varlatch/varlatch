@@ -56,6 +56,20 @@ export function formatDateTime(iso: string): string {
   });
 }
 
+/** "18:05 today", "09:00 tomorrow", or "Jan 3, 09:00": a moment, with its year when far from now. */
+export function formatMoment(iso: string, now: number = Date.now()): string {
+  const d = new Date(iso);
+  const today = new Date(now);
+  const on = (days: number) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + days).toDateString() === d.toDateString();
+  if (on(0)) return `${formatTime(iso)} today`;
+  if (on(1)) return `${formatTime(iso)} tomorrow`;
+  if (on(-1)) return `${formatTime(iso)} yesterday`;
+  // "Dec 31" on January 1 reads as yesterday: a far date names its year.
+  const far = Math.abs(d.getTime() - now) > 180 * 86_400_000;
+  const date = far ? d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : formatDate(iso);
+  return `${date}, ${formatTime(iso)}`;
+}
+
 export function formatTime(iso: string): string {
   return new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }

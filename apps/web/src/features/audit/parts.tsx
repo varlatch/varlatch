@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import type { AuditCredential, OrgIdentity } from "@varlatch/sdk";
 import { shortId } from "../../lib/identity";
+import { dayLabel } from "../../lib/time";
 import { Avatar, Badge, cn } from "../../components/ui";
 import type { AuditEventLike, EventIcon, Segment } from "./describe";
 
@@ -106,6 +107,7 @@ export function actorOf(
   const id = event.actorIdentityId;
   if (!id) {
     if (event.eventType.startsWith("authentication.")) return { name: "Unknown", known: false, kind: "unknown" };
+    if (byEntryLink(event)) return { name: "Whoever had the link", known: true, kind: "unknown" };
     return { name: "Varlatch", known: true, kind: "system" };
   }
   const described = event.credentialId ? credentials[event.credentialId] : undefined;
@@ -119,7 +121,13 @@ export function actorOf(
 
 /** True for Varlatch's own events, as `actor=varlatch` selects them on the server. */
 export function isVarlatchEvent(event: AuditEventLike): boolean {
-  return !event.actorIdentityId && !event.eventType.startsWith("authentication.");
+  return !event.actorIdentityId && !event.eventType.startsWith("authentication.") && !byEntryLink(event);
+}
+
+/** Done with an entry link (ADR-0063) that is open to anyone: by somebody, and nobody knows who. */
+function byEntryLink(event: AuditEventLike): boolean {
+  const of = (o: unknown) => typeof (o as Record<string, unknown> | null | undefined)?.entryLinkId === "string";
+  return of(event.resource) || of(event.metadata);
 }
 
 /** The kinds the actor filter groups identities by, in order. */
@@ -182,7 +190,8 @@ export function ActorMark({ actor, size = "sm" }: { actor: Actor; size?: "xs" | 
 
 export function SentenceText({ segments, className }: { segments: Segment[]; className?: string }) {
   return (
-    <span className={className}>
+    // A long word (an event type, an address) breaks rather than leave the line.
+    <span className={cn("[overflow-wrap:anywhere]", className)}>
       {segments.map((s, i) =>
         typeof s === "string" ? (
           <React.Fragment key={i}>{s}</React.Fragment>
@@ -191,7 +200,7 @@ export function SentenceText({ segments, className }: { segments: Segment[]; cla
             {s.text}
           </span>
         ) : (
-          <span key={i} className={cn("font-mono text-[12.5px] text-fg", s.kind === "place" && "whitespace-nowrap")}>
+          <span key={i} className={cn("font-mono text-[12.5px] text-fg", s.kind === "place" && "@3xl:whitespace-nowrap")}>
             {s.text}
           </span>
         ),
@@ -201,10 +210,10 @@ export function SentenceText({ segments, className }: { segments: Segment[]; cla
 }
 
 export function DecisionBadge({ decision }: { decision: string }) {
-  const tone = decision === "deny" ? "danger" : decision === "allow" ? "accent" : "info";
+  const tone = decision === "deny" ? "danger" : decision === "allow" ? "accent" : "neutral";
   return (
-    <Badge tone={tone} className="font-mono" data-decision={decision}>
-      {decision}
+    <Badge tone={tone} data-decision={decision}>
+      {decision === "deny" ? "Refused" : decision === "allow" ? "Allowed" : "Recorded"}
     </Badge>
   );
 }
@@ -219,6 +228,31 @@ export function sameDelivery(a: AuditEventLike, b: AuditEventLike): boolean {
   const ga = (a.metadata as Record<string, unknown> | undefined)?.generation;
   const gb = (b.metadata as Record<string, unknown> | undefined)?.generation;
   return Boolean(ra.targetId) && ra.targetId === rb.targetId && ga !== undefined && ga === gb;
+}
+
+const withoutVersions = (items: unknown) => (typeof items === "string" ? items.replace(/@[^,]*/g, "") : items);
+
+/** What an event is about, apart from when: the same place, the same names, the same reason. */
+function about(e: AuditEventLike): string {
+  const m = (e.metadata ?? {}) as Record<string, unknown>;
+  const denial = ((e.authorization ?? {}) as Record<string, unknown>).denial;
+  return JSON.stringify([e.action, e.resource, { ...m, items: withoutVersions(m.items) }, denial]);
+}
+
+/**
+ * The same act again: the same kind of event with the same outcome, by the
+ * same actor the same way, about exactly the same, on the same day. Anything
+ * that differs beside the time and an item's version keeps its own line.
+ */
+export function sameAct(a: { event: AuditEventLike; actor: Actor }, b: { event: AuditEventLike; actor: Actor }): boolean {
+  return (
+    a.event.eventType === b.event.eventType &&
+    a.event.decision === b.event.decision &&
+    a.event.actorIdentityId === b.event.actorIdentityId &&
+    a.actor.via === b.actor.via &&
+    about(a.event) === about(b.event) &&
+    dayLabel(a.event.occurredAt) === dayLabel(b.event.occurredAt)
+  );
 }
 
 /** 24-hour clock, like the rest of the log. */

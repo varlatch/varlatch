@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
-import { CircleCheck } from "lucide-react";
 import type { CredentialReview, ExpiringCredential, ReviewedCredential } from "@varlatch/sdk";
 import { formatDate, formatDateTime, timeAgo, useNow } from "../../lib/time";
-import { Badge, EmptyState, SectionCard, Status, cn } from "../../components/ui";
+import { Badge, Status } from "../../components/ui";
 import { credentialExpiry, expiryText, expiryTone, type CredentialExpiry } from "../sync/credentialExpiry";
 
 export const credentialReviewKey = (org: string) => ["credential-review", org] as const;
 
 const REASON_LABEL: Record<ReviewedCredential["reasons"][number], string> = {
   "never-used": "Never used",
-  idle: "Idle",
-  "no-expiry": "No expiry",
+  idle: "Not used lately",
+  "no-expiry": "Never ends",
 };
 
 /** How many rows show before "Show all". */
@@ -28,6 +27,22 @@ export function serverExpiry(c: ExpiringCredential, now: number): CredentialExpi
   const computed = credentialExpiry(c.expiresAt, now, Number.POSITIVE_INFINITY);
   if (!computed) return null;
   return c.state === "expired" ? { state: "expired", days: 0, expiresAt: c.expiresAt } : { ...computed, state: "soon", days: Math.max(1, computed.days) };
+}
+
+/** What the review found, most pressing first; null when there is nothing to do. */
+export function credentialsTitle(review: CredentialReview): string | null {
+  // Servers before 0.21.0 send no expiry warnings.
+  const expiry = (review.expiry as CredentialReview["expiry"] | undefined)?.summary;
+  const parts = [
+    [expiry?.expired ?? 0, "ended"],
+    [expiry?.soon ?? 0, expiry?.soon === 1 ? "ends soon" : "end soon"],
+    [review.summary.noExpiry, review.summary.noExpiry === 1 ? "never ends" : "never end"],
+    [review.summary.neverUsed, review.summary.neverUsed === 1 ? "was never used" : "were never used"],
+    [review.summary.idle, `not used for ${review.idleDays} days`],
+  ].filter(([n]) => (n as number) > 0) as [number, string][];
+  if (parts.length === 0) return null;
+  const [[n, what], ...rest] = parts as [[number, string], ...[number, string][]];
+  return [`${n} machine token${n === 1 ? "" : "s"} ${what}`, ...rest.map(([m, w]) => `${m} ${w}`)].join(", ");
 }
 
 /**
@@ -48,56 +63,9 @@ export function CredentialsCard({ org, review }: { org: string; review: Credenti
   ];
   const shown = all ? rows : rows.slice(0, ROWS_SHOWN);
   const machines = `/o/${org}/access?tab=machines`;
-  const tiles: { label: string; value: number; tone?: "warn" | "error"; testid: string }[] = [
-    { label: "Never used", value: review.summary.neverUsed, testid: "never-used" },
-    { label: `Unused for ${review.idleDays} days`, value: review.summary.idle, testid: "idle" },
-    { label: "No expiry", value: review.summary.noExpiry, testid: "no-expiry" },
-    ...(expiry
-      ? [
-          { label: `Expire within ${expiry.warningDays} days`, value: expiry.summary.soon, tone: "warn" as const, testid: "expiring" },
-          { label: "Expired", value: expiry.summary.expired, tone: "error" as const, testid: "expired" },
-        ]
-      : []),
-  ];
   return (
-    <SectionCard
-      id="security-credentials"
-      title="Machine credentials"
-      description="Credentials of machine identities worth a look. Reporting only: nothing is revoked or retired automatically."
-      className="scroll-mt-6"
-      data-testid="security-credentials"
-      actions={
-        <Link to={machines} className="inline-flex h-7 items-center rounded-md border border-bd px-2.5 text-xs font-medium text-fg hover:bg-hover" data-testid="security-credentials-machines">
-          Access, Machines
-        </Link>
-      }
-    >
-      <div className="grid grid-cols-2 gap-px border-b border-bd bg-bd sm:grid-cols-5" data-testid="security-credentials-summary">
-        {tiles.map((t) => (
-          <div key={t.testid} className="bg-raised px-4 py-3" data-testid={`credentials-tile-${t.testid}`} data-value={t.value}>
-            <p
-              className={cn(
-                "text-[20px] font-semibold tabular-nums leading-tight",
-                t.value > 0 && t.tone === "warn" && "text-warn",
-                t.value > 0 && t.tone === "error" && "text-deny",
-                t.value === 0 && "text-muted",
-              )}
-            >
-              {t.value}
-            </p>
-            <p className="text-xs text-muted">{t.label}</p>
-          </div>
-        ))}
-      </div>
-      {rows.length === 0 ? (
-        <EmptyState
-          icon={<CircleCheck size={20} />}
-          title="Nothing to review"
-          description={`Each of the ${review.summary.reviewed} machine credentials was used in the last ${review.idleDays} days and has an expiry${expiry ? `, and none expires within ${expiry.warningDays} days` : ""}.`}
-          className="py-8"
-          data-testid="security-credentials-empty"
-        />
-      ) : (
+    <div data-testid="security-credentials">
+      {rows.length > 0 && (
         <ul>
           {shown.map((row) => {
             const c = row.credential;
@@ -110,23 +78,23 @@ export function CredentialsCard({ org, review }: { org: string; review: Credenti
               >
                 <div className="min-w-0">
                   <p>
-                    <span className="font-medium">{c.name ?? "Unnamed credential"}</span>
+                    <span className="font-medium">{c.name ?? "Unnamed token"}</span>
                     <span className="text-muted">
                       {" "}
-                      for {c.identity.name} ({c.identity.kind}
-                      {c.identity.state !== "live" ? `, ${c.identity.state}` : ""})
+                      of {c.identity.name}
+                      {c.identity.state !== "live" ? ` (${c.identity.state})` : ""}
                     </span>
                   </p>
                   <p className="text-xs text-muted">
-                    Last used {c.lastUsedAt ? timeAgo(c.lastUsedAt, now) : "never"}
-                    {row.kind === "review" && (c.expiresAt ? `, expires ${formatDate(c.expiresAt)}` : ", no expiry")}
+                    {c.lastUsedAt ? `Last used ${timeAgo(c.lastUsedAt, now)}` : "Never used"}
+                    {row.kind === "review" && (c.expiresAt ? `, ends ${formatDate(c.expiresAt)}` : ", never ends")}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {exp ? (
                     <span title={formatDateTime(exp.expiresAt)}>
                       <Status tone={expiryTone(exp)} className="text-xs">
-                        {expiryText(exp, formatDate(exp.expiresAt), "Credential")}
+                        {expiryText(exp, formatDate(exp.expiresAt), "Token")}
                       </Status>
                     </span>
                   ) : (
@@ -154,12 +122,12 @@ export function CredentialsCard({ org, review }: { org: string; review: Credenti
         </button>
       )}
       <p className="border-t border-bd px-5 py-2.5 text-xs text-muted">
-        To revoke a credential or issue a replacement, open the machine in{" "}
+        To end one or make a new one, open the machine under{" "}
         <Link to={machines} className="text-accent hover:underline">
           Access, Machines
         </Link>
         .
       </p>
-    </SectionCard>
+    </div>
   );
 }

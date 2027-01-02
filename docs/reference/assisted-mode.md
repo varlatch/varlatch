@@ -1,31 +1,33 @@
 # Assisted mode: a coding agent driving the CLI
 
 When a coding agent such as Claude Code, Codex, or Cursor runs `varlatch`
-commands for you, it uses your own credential, and everything a command
-prints goes into what the agent reads. Assisted mode keeps Secret values out
-of that output by accident-proofing the commands an agent uses:
+commands for you, it uses your own sign-in, and everything a command prints goes
+into the agent's context. **Assisted mode** (`varlatch --assisted ...`)
+accident-proofs CLI commands so Secret values stay out of that context.
 
-- `varlatch run` masks Secrets in the command's output by default, and
-  refuses to start when it cannot mask one.
-- `values set` and `values rotate` never take a Secret's value from the
-  command line, and never prompt.
-- `values delete` deletes only an item named again with `--confirm`.
-- `member remove` and `member leave` act only on a person or organization
-  named again with `--confirm`.
-- `project delete` and `org delete` act only on a Project or Organization
-  named again with `--confirm`, and so does approving an Organization's
-  deletion.
-- `login` with no sign-in method starts a device sign-in that the human
-  approves in a browser, instead of waiting for a browser on this machine.
+> **Mental model:** Assisted mode is client-side accident prevention for a
+> coding agent acting as *you* (it never changes your server permissions). For
+> stronger isolation where an agent never even runs with your credential or
+> plaintext secrets, use [Agent-safe runs](agent-safe-runs.md).
 
-Assisted mode changes only what the CLI does on your machine. It never
-changes what you are allowed to do. The server sees it only in the CLI's
-User-Agent, `varlatch-cli/<version> (<platform>; <arch>; assisted)`, and
-the audit log records it as the client of each event the command causes,
-such as `varlatch CLI 0.16.0 on Linux, assisted`, next to your name and
-the credential used. That is what the CLI says about itself, not proof: it
-tells you a coding agent was driving the CLI, but a coding agent that drops
-`--assisted` and sets none of the markers below is recorded as you.
+## At a glance: what changes
+
+| Command | Behaviour in assisted mode |
+| --- | --- |
+| `varlatch run` | Automatically masks delivered and inherited Secrets in stdout/stderr (even on a TTY); refuses to start if a Secret is under 8 bytes (unmaskable); refuses `--no-redact` and `--allow-unmasked`. |
+| `values set` / `rotate` | Refuses Secret values on the command line and never prompts; replacing an existing value requires `--replace <ITEM>`. |
+| `values delete` | Requires `--confirm <ITEM>`. |
+| `integrations revoke` | Requires `--confirm <id>`. |
+| `integrations exclude` / `include` | Requires `--confirm <NAME>` for each item. |
+| `member remove` / `leave` | Requires `--confirm <member\|org>`. |
+| `project delete` / `org delete` | Requires `--confirm <slug>`. |
+| `login` | Starts non-blocking device sign-in (`--start` / `--wait`) instead of hanging on a browser. |
+| Passkey-approved changes | Prints the approval URL and exits `75` immediately instead of waiting. |
+
+The server sees assisted mode only in the CLI's User-Agent
+(`varlatch-cli/<version> (<platform>; <arch>; assisted)`), which the audit log
+records next to your name and credential. It is self-reported by the CLI, not
+cryptographic proof.
 
 ## Turning it on
 
@@ -84,6 +86,8 @@ varlatch --assisted <command> [args...]
     - Only if they approve replacing PIN with a new random value (it overwrites the current one):
         varlatch --assisted values set PIN -e production --replace PIN --generate hex:32
       A credential a provider issued is never generated: the human enters it, in their own terminal: varlatch values set PIN -e production
+    - Only if they approve padding PIN (random letters in front of the same value, so it can be masked) and all the code that reads it from its environment takes what follows the first ":" of the value (code that receives it from that code needs no change): the human runs, in their own terminal, and enters the current value:
+        varlatch values set PIN -e production --pad
     - Only if they approve marking PIN as not secret (a Contract change, for the whole project): varlatch --assisted agents guide contract
     - Showing it unmasked is the human's alone, in their own terminal (assisted mode refuses it; every other Secret stays masked):
         varlatch run -e production --allow-unmasked PIN -- <command>
@@ -222,6 +226,30 @@ varlatch --assisted values delete <ITEM> [-e <environment>] --confirm <ITEM>
 - The MCP server's `varlatch_delete_value` tool has the same rule: see
   [MCP](mcp.md).
 
+## `varlatch integrations`
+
+`varlatch --assisted integrations list` needs no confirmation: it reads
+names, never a value. The commands that change an
+[integration](integrations.md#from-the-terminal-varlatch-integrations) exit
+78 and change nothing until each thing they change is named:
+
+```
+varlatch --assisted integrations revoke <id> --confirm <id>
+varlatch --assisted integrations exclude <id> OLD_TOKEN --confirm OLD_TOKEN
+varlatch --assisted integrations include <id> 'LEGACY_*' --confirm LEGACY_A --confirm LEGACY_B
+```
+
+- The refusal says what the integration pushes and where, so that you
+  approve that and not an id.
+- `include` sends Secrets to a platform again, so it needs your approval for
+  each item. For a prefix, `--confirm` names every stored item it sends, not
+  the prefix; the refusal lists them.
+- `--confirm` that names anything else exits 64.
+- No command creates an integration or changes where one points: that is
+  done in the dashboard, on purpose.
+
+`--confirm` records the intent. It does not prove that a person approved it.
+
 ## `member remove` and `member leave`
 
 ```
@@ -273,6 +301,15 @@ varlatch --assisted org delete <slug> --cancel <request-id>
   `--after` takes 1 to 30 days.
 - `org deletion` shows the open request and needs no `--confirm`. The MCP
   server has no tool for either deletion.
+
+## `audit-export remove`
+
+`varlatch audit-export remove` needs `--confirm <organization>` in every
+mode; in assisted mode, without it, the command refuses with status 78 and
+gives the human's command. Removing an export also always needs the
+person's passkey approval. Setting one up needs neither: see
+[Audit export](audit-export.md#changes-and-approvals) for what that allows
+a coding agent working with a person's credential.
 
 ## Changes that need your approval
 
@@ -344,7 +381,9 @@ varlatch values set API_KEY --generate hex:32          # a new random value, nev
 varlatch values set TLS_KEY --from-file key.pem        # a file's content
 op read op://vault/item/key | varlatch values set API_KEY --stdin
 varlatch values set API_KEY                            # in a terminal: a hidden prompt
+varlatch values set DOOR_CODE --pad                    # a short Secret, padded so it can be masked
 varlatch values rotate API_KEY --stdin --grace 3600 < new-key.txt
+varlatch values set PORTAL_OTP --totp                  # the seed of a one-time code: prompt, --stdin or --from-file
 op read op://vault/varlatch/token | varlatch login --server https://varlatch.example.com --token-stdin
 ```
 
@@ -353,6 +392,9 @@ op read op://vault/varlatch/token | varlatch login --server https://varlatch.exa
   `base64url:<bytes>` (16 to 4096 random bytes), or `alnum:<characters>` (22
   to 4096 letters and digits). The output says which generator was used,
   never the value.
+- **`--pad`** stores a value shorter than 8 bytes with padding; see
+  [Short Secrets](#short-secrets). It takes the value from the prompt,
+  `--stdin` or `--from-file`, never from the command line.
 - **`--stdin` and `--from-file`** remove one trailing line break, which
   `echo` and most editors add. The value must be UTF-8 text without NUL
   bytes, and not empty. `--stdin` refuses a terminal; leave the value out
@@ -374,6 +416,59 @@ op read op://vault/varlatch/token | varlatch login --server https://varlatch.exa
   never become the stored value. A value that begins with `-` goes after
   `--`: `varlatch values set OFFSET -- -1`. `--grace` (rotate only) takes a
   whole number of seconds.
+
+## Short Secrets
+
+A Secret shorter than 8 bytes cannot be masked in output. If you choose the
+value yourself, make it longer. When you cannot (a PIN, a door code, a
+passphrase a provider issued), `--pad` stores it behind random letters:
+
+```
+varlatch values set DOOR_CODE --pad      # prompts for the short value
+```
+
+The command then gets the whole padded value, which is masked like any other
+Secret:
+
+```
+DOOR_CODE=pad_<24 random letters>:<your value>
+```
+
+Your code takes everything after the first `:`. This also accepts a value
+stored without padding, as long as that value has no `:` in it, so you can
+change the code first and store the padded value afterwards:
+
+```js
+const raw = process.env.DOOR_CODE;
+const code = raw.slice(raw.indexOf(":") + 1);
+```
+
+```python
+code = os.environ["DOOR_CODE"].split(":", 1)[-1]
+```
+
+```sh
+code=${DOOR_CODE#*:}
+```
+
+What to know before you use it:
+
+- **Only the whole padded value is masked.** That covers a printed
+  environment or a logged configuration. The short value alone is not masked
+  if your code prints it, and a run that masks output says so on stderr.
+  `varlatch scan` finds the whole padded value too, not the short one.
+- **It does not make the value harder to guess.** Limit the number of
+  attempts wherever the code is checked.
+- **Everything that reads the item gets the padding,** including platforms
+  an integration pushes it to, and the destination of an agent-safe run,
+  where the Broker sends the stored value as it is. Do not pad a value
+  that goes to such a platform or destination, or that software you cannot
+  change reads from its environment itself. Code that your own code passes
+  the value to, such as a vendor's library, gets the original value and needs
+  no change.
+- The item's type in the Contract must be `string`, since a padded number is
+  no longer a number. `--pad` refuses any other type, and an item the
+  Contract marks as not secret (status 78, nothing stored).
 
 ## Limits
 

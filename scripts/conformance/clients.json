@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "description": "The released TypeScript CLIs a conformance run can select with --cli <version> (scripts/conformance/README.md), pinned by version, release commit and the hash of varlatch-cli-<version>.cjs. Never 'latest': a later release is added here by hand. Each download is verified as docs/operations/verify-release.md says, with the cosign binary pinned below; the ts-release target verifies a release's images against the signatures in imageSignatures the same way.",
+  "repository": "varlatch/varlatch",
+  "issuer": "https://token.actions.githubusercontent.com",
+  "imageSignatures": "ghcr.io/varlatch/varlatch-signatures",
+  "cosign": {
+    "version": "2.6.5",
+    "binaries": {
+      "linux-x64": {
+        "asset": "cosign-linux-amd64",
+        "sha256": "c3b4f5410e608af03a5eb0aaac84a4313d8da131248e08ff1759ac70c79d1644"
+      },
+      "linux-arm64": {
+        "asset": "cosign-linux-arm64",
+        "sha256": "426193b4c5da4d4d643e822f48fe0cc8a476ca1782a272704831f5a0cef716d7"
+      }
+    }
+  },
+  "cli": {
+    "0.21.0": {
+      "commit": "97d1f9db6a8dfaafe32dd71dc26a8ec99549d734",
+      "sha256": "d23e40ed5af7f43581109091c84179314ff59a4795d26b79c9d01183ea8cbc34"
+    },
+    "0.22.0": {
+      "commit": "bf177b40c238de9a5618dccd38429a2e1772fe95",
+      "sha256": "84d3ea55fafecb1b2bc87efc51be4b089d72e8741920d4a57cd3c15093d56e2a"
+    },
+    "0.22.4": {
+      "commit": "4ce101308356be857d53da0f1c6aa45b1c6b2490",
+      "sha256": "5c7720c87299e63286a31a685d3766293b41c8f3da0814c8bd6750aa3c1562e7"
+    },
+    "0.23.0": {
+      "commit": "b90b89cf4e1d4af3bb972e2e5202663d217f5c16",
+      "sha256": "1b3d0c6106122313d12a22848691bc36fc6b81fb68699d58956c21f2012e441d"
+    }
+  }
+}

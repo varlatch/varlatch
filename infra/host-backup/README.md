@@ -1,5 +1,11 @@
 # Scheduled backups with systemd (reference tooling)
 
+> For 0.23.0 and earlier, on Docker Compose. From 0.50, the server backs
+> itself up on a schedule of its own:
+> [Backup and recovery](../../docs/operations/backup.md). The commands this
+> job uses are in
+> [0.23.0's runbook](https://github.com/varlatch/varlatch/tree/v0.23.0/docs/operations/backup.md).
+
 A root systemd timer that runs `varlatch admin backup` nightly on
 the host that runs the Compose installation: capture, delivery to an
 S3-compatible destination, local verification, pruning, and a published
@@ -24,7 +30,7 @@ scheduler; the underlying commands are documented in
   archive is a failure, never a quiet success.
 - **The release check comes last and never fails a run.** After a successful
   backup, the run looks for a newer release (`varlatch upgrade --check`) and
-  records what it found for the dashboard's Installation → Release tab. It
+  records what it found for the dashboard's **Server → Updates**. It
   is bounded (120 seconds) and advisory: a failed check is a line in the
   journal, never a failed unit, and a failed backup stops the run before it.
   Set `RELEASE_CHECK=off` in `config.env` on a host that cannot reach GitHub.
