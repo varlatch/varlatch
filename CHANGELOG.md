@@ -36,6 +36,10 @@ fixes.
   which make changes, such as `env-create`, `tailnet require` and `sync push`. They now exit 64
   before they contact the server, and name the option you probably meant. **If a script
   passes an option twice, or one that was ignored, take it out.**
+- **A command never takes an option for the name you left out.** `varlatch invite --role admin`
+  made an invitation for somebody called "--role". Now it says what is missing, and sends nothing.
+  `varlatch audit list --deleted-org <id>` showed the current organization's log; it is refused, as
+  only `audit export` reads a deleted organization's.
 - **`varlatch validate` no longer says "valid" when there is no Contract to check against.** It
   exits 2 and says so; with `--json`, `result` is `no-contract`. The MCP tool says the same. **If a
   pipeline runs `validate` on a project without a Contract, activate one or drop the step.**
