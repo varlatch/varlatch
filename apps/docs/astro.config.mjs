@@ -21,8 +21,10 @@ export default defineConfig({
         dark: "./src/assets/varlatch-mark-on-dark.png",
         alt: "",
       },
-      favicon: "/brand/favicon-32.png",
+      favicon: "/favicon.ico",
       head: [
+        { tag: "link", attrs: { rel: "icon", type: "image/png", sizes: "16x16", href: "/brand/favicon-16.png" } },
+        { tag: "link", attrs: { rel: "icon", type: "image/png", sizes: "32x32", href: "/brand/favicon-32.png" } },
         { tag: "link", attrs: { rel: "apple-touch-icon", href: "/brand/apple-touch-icon.png" } },
         { tag: "script", content: movedAnchorsScript() },
       ],

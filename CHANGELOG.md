@@ -12,6 +12,8 @@ fixes.
 - **Setup only asks about backups you can use:** on this server, or in your own bucket. It no
   longer lists Varlatch Cloud, which isn't offered. To keep encrypted backups off your server,
   [send them to your own bucket](docs/operations/backup-b2.md).
+- **The browser tab icon is larger.** The Varlatch mark filled two thirds of it and looked smaller
+  than other sites' icons.
 
 ### Fixed
 
