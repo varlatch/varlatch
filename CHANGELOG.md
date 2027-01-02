@@ -14,7 +14,7 @@ fixes.
   [send them to your own bucket](docs/operations/backup-b2.md).
 - **Every command refuses an option it doesn't know.** `varlatch validate --enviroment production`
   used to check the default environment and say it was valid. So did `--env production`, which
-  now works as `--environment`. Eighteen commands read options this loosely, some of
+  now works as `--environment`. About twenty commands read options this loosely, some of
   which make changes, such as `env-create`, `tailnet require` and `sync push`. They now exit 64
   before they contact the server, and name the option you probably meant. **If a script
   passes an option twice, or one that was ignored, take it out.**
