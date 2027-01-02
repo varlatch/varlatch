@@ -12,6 +12,18 @@ fixes.
 - **Setup only asks about backups you can use:** on this server, or in your own bucket. It no
   longer lists Varlatch Cloud, which isn't offered. To keep encrypted backups off your server,
   [send them to your own bucket](docs/operations/backup-b2.md).
+- **Every command refuses an option it doesn't know.** `varlatch validate --enviroment production`
+  used to check the default environment and say it was valid. So did `--env production`, which
+  now works as `--environment`. Eighteen commands read options this loosely, some of
+  which make changes, such as `env-create`, `tailnet require` and `sync push`. They now exit 64
+  before they contact the server, and name the option you probably meant. **If a script
+  passes an option twice, or one that was ignored, take it out.**
+- **`varlatch validate` no longer says "valid" when there is no Contract to check against.** It
+  exits 2 and says so; with `--json`, `result` is `no-contract`. The MCP tool says the same. **If a
+  pipeline runs `validate` on a project without a Contract, activate one or drop the step.**
+- **`varlatch --help` fits on a screen.** It lists every command in a line or less. The whole text is
+  in `varlatch help --all`. A mistyped command gets a suggestion, not 41 KB of help.
+- **An environment that doesn't exist gets you the names of the ones that do.**
 - **The browser tab icon is larger.** The Varlatch mark filled two thirds of it and looked smaller
   than other sites' icons.
 

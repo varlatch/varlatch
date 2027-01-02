@@ -47,9 +47,9 @@ func TestUsageTextIsNeverMasked(t *testing.T) {
 		{[]string{"env", "nosuch"}, "", envUsage},
 		{[]string{"env", "use"}, "", envUseUsage},
 		// A message, then the usage text.
-		{[]string{cred}, "varlatch:[redacted]@h.example: unknown command\n\n", Usage},
-		{[]string{"nosuch"}, "varlatch: unknown command nosuch\n\n", Usage},
-		{[]string{"help", cred}, "varlatch:[redacted]@h.example: not a command\n\n", Usage},
+		{[]string{cred}, "varlatch:[redacted]@h.example: unknown command\n", WhereCommandsAre},
+		{[]string{"nosuch"}, "varlatch: unknown command nosuch\n", WhereCommandsAre},
+		{[]string{"help", cred}, "varlatch:[redacted]@h.example: not a command\n", WhereCommandsAre},
 		{[]string{"server", "--nosuch=" + cred}, "varlatch server: unknown option --nosuch=[redacted]\n", serverUsage},
 		{[]string{"server", "use", cred, "extra"}, "varlatch server use: unexpected argument extra\n", serverUsage},
 		{[]string{"whoami", "--nosuch"}, "varlatch whoami: unknown option --nosuch\n", whoamiUsage},
@@ -75,7 +75,7 @@ func TestUsageTextIsNeverMasked(t *testing.T) {
 // TestHelpIsTheUsageText: every command's --help and `varlatch help
 // <command>` print its entry of Usage byte for byte on stdout (`admin`'s
 // is the Go installation's, the accepted difference admin-usage), and no
-// arguments or --help print Usage itself.
+// arguments or --help print the Overview, `help --all` Usage itself.
 func TestHelpIsTheUsageText(t *testing.T) {
 	run := func(args ...string) (int, string, string) {
 		var stdout, stderr strings.Builder
@@ -83,6 +83,11 @@ func TestHelpIsTheUsageText(t *testing.T) {
 		return code, stdout.String(), stderr.String()
 	}
 	for _, args := range [][]string{{}, {"--help"}, {"-h"}, {"help"}} {
+		if code, out, errs := run(args...); code != ExitOK || out != Overview+"\n" || errs != "" {
+			t.Errorf("%q: exit %d, stdout is not Overview byte for byte (stderr %q)", args, code, errs)
+		}
+	}
+	for _, args := range [][]string{{"help", "--all"}, {"--help", "--all"}, {"help", "all"}} {
 		if code, out, errs := run(args...); code != ExitOK || out != Usage+"\n" || errs != "" {
 			t.Errorf("%q: exit %d, stdout is not Usage byte for byte (stderr %q)", args, code, errs)
 		}

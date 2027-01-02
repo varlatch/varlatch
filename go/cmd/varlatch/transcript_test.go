@@ -129,6 +129,26 @@ func TestReplayNeverDialsAPlatform(t *testing.T) {
 	}
 }
 
+// optionHint is what the Go CLI adds to an unknown option's message.
+var optionHint = regexp.MustCompile(` \((did you mean --?[a-z-]+\?|write --[a-z-]+ <value>, without "=")\)$`)
+
+// strictCases are the recorded command lines the TypeScript CLI read
+// leniently and the Go CLI refuses, with what it says first.
+var strictCases = map[string]string{
+	"5.1b-context/context.lenient-options": "varlatch context: unknown option --nosuch",
+	"5.1b-context/context.flag-last":       "varlatch context: --environment needs a value",
+	"5.1b-context/context.both-flags":      "varlatch context: --environment (or -e) given twice",
+	"5.1b-context/context.empty-flag":      "varlatch context: --environment (or -e) given twice",
+	"5.1b-context/status.lenient-options":  "varlatch status: unknown option --nosuch",
+	"5.1e-session/env.use.name-option":     "varlatch env use: unknown option --json",
+	"5.3a-values/list.lenient":             "varlatch values list: unknown option --nosuch",
+	"5.3b-contracts/push.usage.last":       "varlatch contract push: --file needs a value",
+	"5.3c-types/usage.out-flag":            "varlatch types: --out needs a value",
+	"5.3c-types/usage.out-last":            "varlatch types: --out needs a value",
+	"5.3c-types/write.any-environment":     "varlatch types: --environment (or -e) given twice",
+	"5.7a-admin/invite.role-last":          "varlatch invite: --role needs a value",
+}
+
 // versionLine is the TypeScript CLI's --version: `varlatch <version>
 // (migration <n>)`.
 var versionLine = regexp.MustCompile(`^varlatch \S+ \(migration \d+\)\n$`)
@@ -264,12 +284,32 @@ var differences = map[string]transcript.Difference{
 			o.Stdout = cli.DoctorHelp + "\n"
 		}
 	},
-	// `varlatch --help` (and no command, and an unknown one) prints a Go
-	// installation's host commands; the TypeScript usage has a Compose
-	// installation's.
+	// `varlatch --help` (and no command) prints an overview, and an unknown
+	// command says where it is; the TypeScript CLI prints its whole usage.
 	"host-usage": func(o *transcript.Outcome, _ transcript.Outcome) {
-		o.Stdout = strings.Replace(o.Stdout, cli.TypeScriptUsage, cli.Usage, 1)
-		o.Stderr = strings.Replace(o.Stderr, cli.TypeScriptUsage, cli.Usage, 1)
+		o.Stdout = strings.Replace(o.Stdout, cli.TypeScriptUsage, cli.Overview, 1)
+		o.Stderr = strings.Replace(o.Stderr, "\n\n"+cli.TypeScriptUsage, "\n"+cli.WhereCommandsAre, 1)
+	},
+	// A command line the TypeScript CLI read leniently is refused
+	// (strictCases): 64, the problem, the command's usage, and nothing sent
+	// or written. TestTranscripts adds it to the cases it is for.
+	"strict-options": func(o *transcript.Outcome, got transcript.Outcome) {
+		o.Status, o.Stdout, o.Requests = 64, "", nil
+		for name := range o.Files {
+			if strings.HasPrefix(name, "repo/.varlatch/") || name == "repo/config.ts" {
+				delete(o.Files, name)
+			}
+		}
+		// The first line is strictCases', checked by TestTranscripts.
+		o.Stderr = got.Stderr
+	},
+	// An unknown option's message also names the option meant, when one is
+	// close. Only that addition is accepted.
+	"option-hint": func(o *transcript.Outcome, got transcript.Outcome) {
+		first, rest, _ := strings.Cut(got.Stderr, "\n")
+		if plain := optionHint.ReplaceAllString(first, ""); plain != first && plain+"\n"+rest == o.Stderr {
+			o.Stderr = got.Stderr
+		}
 	},
 	// `varlatch help invite`, `invite --help`, `invite -h` and `invite`'s
 	// usage error include the viewer role and --group
@@ -824,6 +864,17 @@ func TestTranscripts(t *testing.T) {
 				if f.Area == "5.2-sign-in" {
 					c.Differences = append(slices.Clone(c.Differences), "sign-in-name")
 				}
+				c.Differences = append(slices.Clone(c.Differences), "option-hint")
+				strict, isStrict := strictCases[f.Area+"/"+c.ID]
+				if isStrict {
+					c.Differences = append(c.Differences, "strict-options")
+				}
+				if c.ID == "set.unknown-option" || c.ID == "delete.unknown-option" {
+					// The recorded typo, --env, is an option now: another one.
+					c.Args = slices.Clone(c.Args)
+					c.Args[slices.Index(c.Args, "--env")] = "--evn"
+					c.Expect.Stderr = strings.Replace(c.Expect.Stderr, "option --env", "option --evn", 1)
+				}
 				if slices.Contains(c.Differences, "skill-version") {
 					files := map[string]string{}
 					for path, content := range c.Files {
@@ -831,7 +882,10 @@ func TestTranscripts(t *testing.T) {
 					}
 					c.Files = files
 				}
-				_, problems, err := transcript.Replay(c, start, differences)
+				got, problems, err := transcript.Replay(c, start, differences)
+				if isStrict && !strings.HasPrefix(got.Stderr, strict+"\n") {
+					t.Errorf("stderr %q, want it to begin with %q", got.Stderr, strict)
+				}
 				if errors.Is(err, transcript.ErrUnsupported) {
 					t.Skip(err)
 				}

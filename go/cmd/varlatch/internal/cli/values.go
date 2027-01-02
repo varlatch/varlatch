@@ -181,7 +181,7 @@ func (r *Run) valuesSetOrRotate(sub string) error {
 		}
 	}
 	// Strict (ADR-0043 Decision 10), before anything is read, prompted or
-	// written: an option typo such as `--env production` must never become
+	// written: an option typo such as `--evn production` must never become
 	// the stored value. A value that begins with "-" goes after `--`.
 	parsed, err := valueFreeOptions("values "+sub, r.Args, OptionSpec{
 		Values:       values,

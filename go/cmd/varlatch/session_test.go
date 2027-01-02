@@ -241,15 +241,15 @@ func TestUsageErrorsNeverEchoACredential(t *testing.T) {
 		args []string
 		want string // the first line of stderr
 	}{
-		{[]string{"login", "--server", "https://a.example", "--token=vlt_cli_secretCANARY"}, "varlatch login: unknown option --token=[redacted]"},
-		{[]string{"login", "--server", "https://a.example", "--token=plainCANARY"}, "varlatch login: unknown option --token=[redacted]"},
-		{[]string{"login", "--server", "https://a.example", "--oidc", "--org", "acme", "--oidc-token=eyJCANARY"}, "varlatch login: unknown option --oidc-token=[redacted]"},
+		{[]string{"login", "--server", "https://a.example", "--token=vlt_cli_secretCANARY"}, "varlatch login: unknown option --token=[redacted] (write --token <value>, without \"=\")"},
+		{[]string{"login", "--server", "https://a.example", "--token=plainCANARY"}, "varlatch login: unknown option --token=[redacted] (write --token <value>, without \"=\")"},
+		{[]string{"login", "--server", "https://a.example", "--oidc", "--org", "acme", "--oidc-token=eyJCANARY"}, "varlatch login: unknown option --oidc-token=[redacted] (write --oidc-token <value>, without \"=\")"},
 		{[]string{"login", "--server", "https://a.example", "--token-stdin", "vlt_cli_secretCANARY"}, "varlatch login: unexpected argument [redacted]"},
 		{[]string{"whoami", "vlt_cli_secretCANARY"}, "varlatch whoami: unexpected argument [redacted]"},
 		{[]string{"vlt_cli_secretCANARY"}, "varlatch: unknown command [redacted]"},
 		{[]string{"run-vlt_cli_secretCANARY"}, "varlatch: unknown command run-[redacted]"},
 		{[]string{"agents", "install", "--agent", "vlt_cli_secretCANARY"}, ""},
-		{[]string{"agents", "install", "--agent=vlt_cli_secretCANARY"}, "varlatch agents install: unknown option --agent=[redacted]"},
+		{[]string{"agents", "install", "--agent=vlt_cli_secretCANARY"}, "varlatch agents install: unknown option --agent=[redacted] (write --agent <value>, without \"=\")"},
 	} {
 		s := newSessionRun(t)
 		status, stdout, stderr := s.run("", c.args...)

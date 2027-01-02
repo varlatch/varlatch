@@ -60,7 +60,9 @@ func (r *Run) resolveArgs(cwd string, args []string) (*clientctx.Context, error)
 	}
 	options.Environment = environment
 	options.Server, _ = flagArg(args, "--server")
-	return clientctx.ResolveContext(options, r.Env)
+	ctx, err := clientctx.ResolveContext(options, r.Env)
+	r.used = ctx
+	return ctx, err
 }
 
 // printJSON writes JSON.stringify(doc, null, 2) and a newline, every
@@ -365,7 +367,11 @@ func strictOptions(command string, args []string, spec OptionSpec, usage string)
 	if err != nil {
 		var o *OptionsError
 		if errors.As(err, &o) {
-			return nil, UsageErrorWithUsage("varlatch "+command+": "+o.Message, "\n"+usage)
+			hint := ""
+			if o.Rejected == "unknown" {
+				hint = optionHint(args[o.Index], spec)
+			}
+			return nil, UsageErrorWithUsage("varlatch "+command+": "+o.Message+hint, "\n"+usage)
 		}
 		return nil, err
 	}

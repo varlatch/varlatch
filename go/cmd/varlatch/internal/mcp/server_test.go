@@ -441,3 +441,20 @@ func TestAnswersFromTheServerFollowTheChunk(t *testing.T) {
 		t.Fatalf("requests %v", got)
 	}
 }
+
+// Without an active contract nothing was checked: an agent never reads
+// "valid": true.
+func TestValidateWithoutAContract(t *testing.T) {
+	path := "/v1/organizations/acme/projects/api/environments/dev/validate"
+	report := map[string]any{"valid": true, "complete": true, "contractRevisionId": nil, "missing": []any{}}
+	client, _ := fakeServer(t, map[string]any{path: report})
+	text, failed := call(t, Options{Client: client, Defaults: testDefaults}, "varlatch_validate_environment", map[string]any{})
+	if failed || !strings.Contains(text, `"valid": false`) || !strings.Contains(text, "no-contract") {
+		t.Fatalf("%v %s", failed, text)
+	}
+	report["contractRevisionId"] = "rev_1"
+	client, _ = fakeServer(t, map[string]any{path: report})
+	if text, failed = call(t, Options{Client: client, Defaults: testDefaults}, "varlatch_validate_environment", map[string]any{}); failed || !strings.Contains(text, `"valid": true`) {
+		t.Fatalf("%v %s", failed, text)
+	}
+}

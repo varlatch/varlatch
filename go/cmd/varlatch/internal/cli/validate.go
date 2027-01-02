@@ -366,6 +366,15 @@ func ValidationDocument(environment any, report any, exitCode int) (jsjson.Objec
 	}, nil
 }
 
+// withoutContract is whether the server says the project has no active
+// Contract (a null contractRevisionId): it then evaluated no item, and its
+// "valid" says nothing about the environment. A server that leaves the
+// member out is taken at its word, as before.
+func withoutContract(report any) bool {
+	id, ok := jsval.Get(report, "contractRevisionId")
+	return ok && id == nil
+}
+
 func validateCommand(r *Run) error {
 	cwd, err := Cwd()
 	if err != nil {
@@ -383,15 +392,25 @@ func validateCommand(r *Run) error {
 	if err != nil {
 		return err
 	}
+	noContract := withoutContract(report)
 	outcome, err := ValidationOutcomeOf(environmentOf(ctx), report)
 	if err != nil {
 		return err
+	}
+	if noContract {
+		outcome = ValidationOutcome{ExitCode: validateIncomplete, Err: []string{
+			environmentOf(ctx) + ": NOT CHECKED: this project has no active Contract, so nothing says which items it needs.",
+			"  Add one with varlatch import <file> --contract or varlatch contract push, then varlatch contract activate <revision>.",
+		}}
 	}
 	if hasArg(r.Args, "--json") {
 		// The same exit status as the human form: 0 valid, 1 invalid, 2 incomplete.
 		doc, err := ValidationDocument(ctx.Environment, report, outcome.ExitCode)
 		if err != nil {
 			return err
+		}
+		if noContract {
+			doc = doc.Set("result", "no-contract").Set("complete", false)
 		}
 		if err := r.printJSON(append(jsjson.Object{{Key: "version", Value: statusSchemaVersion}}, doc...)); err != nil {
 			return err

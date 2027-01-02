@@ -22,7 +22,7 @@ human formats do not change either: scripts that parse them keep working.
 | `varlatch server --json` | `server` and `serverSource` for a command here (outside a repository also `default` or `only-credential`; both null when none resolves), `defaultServer`, `signedIn` |
 | `varlatch env list --json` | `environments`: name, tier, kind, selected |
 | `varlatch values list --json` | `environment`, `items`: name, sensitive, source, rotating (never a value) |
-| `varlatch validate --json` | `environment`, `result` (`valid`, `invalid`, `incomplete`), `complete`, `missing`, `invalid`, `unresolved`, `notEvaluated`, `exitCode` |
+| `varlatch validate --json` | `environment`, `result` (`valid`, `invalid`, `incomplete`, `no-contract`), `complete`, `missing`, `invalid`, `unresolved`, `notEvaluated`, `exitCode` |
 | `varlatch import <file> --json` | `file`, `dryRun`, `target`, `offline`, `items` (name, type, sensitive, inContract, line), `references`, `contract` (newItems, revision), `stored`, `deleted` (never a value) |
 | `varlatch contract push --json` | `revision`: id, contentHash, active, semanticsVersion |
 | `varlatch contract show` | the active revision (always JSON) |
@@ -66,6 +66,9 @@ These keep the meanings they always had:
 
 - `varlatch validate`: 1 when the environment is invalid, 2 when not every
   item could be evaluated with this identity's access. With `--json` too.
+  Also 2 when the project has no active Contract (`result` is
+  `no-contract`): nothing says what the environment needs, so nothing was
+  checked. Up to 0.76.4 this was 0 and `valid`.
 - `varlatch scan`: 1 for findings or when the scan could not run, for any
   reason; 2 when some files were not scanned.
 - `varlatch types --check`: 1 when the file is stale or missing.
@@ -179,9 +182,25 @@ well, so an app can set it whatever the CLI's version.
 ## Help
 
 - `varlatch --help`, `varlatch -h`, `varlatch help`, and `varlatch` alone
-  print the usage on stdout with status 0.
+  print an overview of every command on stdout with status 0.
+- `varlatch help --all` prints the usage of every command.
 - `varlatch <command> --help` and `varlatch help <command>` print that
   command's entries, also with status 0, and contact no server.
 - A `--help` after `--` in `varlatch run -- <command>` belongs to the
   command.
-- An unknown command exits 64, with the usage on stderr.
+- An unknown command exits 64. Stderr names the command you probably meant,
+  when there is one, and where to find the rest.
+
+## Options
+
+Every command refuses an option it does not know, an option without its
+value, an option given twice, and an argument it has no use for. It exits
+64 before it contacts a server (`varlatch scan` exits 1, as for all its
+failures), and names the option you probably meant. Write a value after a
+space: `--environment production`, not `--environment=production`.
+
+`--env` is another way to write `--environment` (or `-e`). After `--`, it
+belongs to the command that `varlatch run` starts.
+
+When an environment does not exist, the error lists the ones the project
+has.

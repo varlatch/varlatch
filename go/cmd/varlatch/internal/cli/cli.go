@@ -90,6 +90,8 @@ type Run struct {
 	// (ADR-0074: the `varlatch run` parent renews them while its command
 	// runs).
 	stored []*storedBearer
+	// used is the repository context the command resolved, nil for none.
+	used *clientctx.Context
 }
 
 // Environ is every variable of the run's environment, when its Env can
@@ -182,7 +184,7 @@ func Main(args []string, env Env, streams IO) int {
 	run.Approval = approval
 	run.argv = resumed
 	if len(resumed) > 0 {
-		run.Command, run.Args = resumed[0], resumed[1:]
+		run.Command, run.Args = resumed[0], withEnvironmentAlias(resumed[0], resumed[1:])
 	}
 	run.everyFailureIsOne = run.Command == "scan"
 	return run.finish(run.dispatch(len(resumed) > 0))
@@ -203,12 +205,18 @@ func (r *Run) dispatch(hasCommand bool) error {
 				// Its own --help tells its converter's from the rest.
 				help, ok = migrateUsage, true
 			}
+			if topic == "--all" || topic == "all" {
+				help, ok = Usage, true
+			}
 			if !ok {
-				return UsageErrorWithUsage("varlatch: no help for "+shownArgument(topic)+": not a command", "\n\n"+Usage)
+				return unknownWord(topic, "varlatch: no help for ", "not a command")
 			}
 			return r.println(help)
 		}
-		return r.println(Usage)
+		if len(r.Args) > 0 && r.Args[0] == "--all" {
+			return r.println(Usage)
+		}
+		return r.println(Overview)
 	}
 	if hasCommand {
 		own := r.Args
@@ -228,19 +236,18 @@ func (r *Run) dispatch(hasCommand bool) error {
 		}
 	}
 	if !hasCommand {
-		// No command prints the usage (0).
-		return r.println(Usage)
+		// No command prints the overview (0).
+		return r.println(Overview)
 	}
 	c := lookup(r.Command)
 	if run, ok := goOnlyCommands[r.Command]; c == nil && ok {
 		return run(r)
 	}
 	if c == nil {
-		shown := shownArgument(r.Command)
-		if clientctx.HasAtSign(shown) {
-			return UsageErrorWithUsage("varlatch: "+shown+": unknown command", "\n\n"+Usage) // the explanation follows the URL
-		}
-		return UsageErrorWithUsage("varlatch: unknown command "+shown, "\n\n"+Usage)
+		return unknownWord(r.Command, "varlatch: unknown command ", "unknown command")
+	}
+	if err := r.checkOptions(); err != nil {
+		return err
 	}
 	if c.run == nil {
 		if c.partial != nil {
@@ -259,6 +266,7 @@ func (r *Run) finish(err error) int {
 		return ExitOK
 	}
 	defer r.sayWhatHelps(err) // after the error itself
+	defer r.sayEnvironments(err)
 	err = r.mapClientError(err)
 	// No home directory to find the configuration in: the command line (or
 	// the environment) must give one, as in main.ts's catch.
