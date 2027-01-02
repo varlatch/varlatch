@@ -235,7 +235,7 @@ well, so an app can set it whatever the CLI's version.
 ## Options
 
 Every command refuses an option it does not know, an option without its
-value, an option given twice, and an argument it has no use for. It exits
+value, an option given two values, and an argument it has no use for. It exits
 64 before it contacts a server (`varlatch scan` exits 1, as for all its
 failures), and names the option you probably meant. Write a value after a
 space: `--environment production`, not `--environment=production`.
@@ -243,5 +243,5 @@ space: `--environment production`, not `--environment=production`.
 `--env` is another way to write `--environment` (or `-e`). After `--`, it
 belongs to the command that `varlatch run` starts.
 
-When an environment does not exist, the error lists the ones the project
-has.
+When the server finds no environment of that name, the error lists the ones
+the project has.

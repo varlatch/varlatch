@@ -39,7 +39,7 @@ var checkedOptions = map[string]OptionSpec{
 	"invite":   contextSpec(1, []string{"--role"}, nil),
 
 	"env list":   contextSpec(0, nil, jsonOption),
-	"env use":    contextSpec(1, nil, nil),
+	"env use":    {Positionals: 1}, // the name is the environment; -e would be a second one
 	"env-create": contextSpec(1, []string{"--tier", "--parent", "--kind"}, nil),
 	"env-delete": contextSpec(1, []string{"--confirm"}, nil),
 
@@ -63,6 +63,7 @@ var checkedOptions = map[string]OptionSpec{
 	"credential list":     contextSpec(1, nil, jsonOption),
 	"credential revoke":   contextSpec(2, nil, nil),
 	"audit list":          contextSpec(0, nil, jsonOption),
+	"audit export":        contextSpec(0, nil, jsonOption), // always NDJSON
 
 	"tailnet require":      contextSpec(0, []string{"--tier", "--tailnet", "--tags", "--nodes", "--users"}, nil),
 	"tailnet requirements": contextSpec(0, nil, jsonOption),
@@ -76,24 +77,47 @@ var checkedOptions = map[string]OptionSpec{
 }
 
 // checkOptions refuses (64) an option or argument the command line does not
-// take. A command that is not in checkedOptions checks its own.
+// take, and puts what it takes in one order: the arguments, then the
+// options. Those commands find their arguments by place, so an option before
+// one was read as the argument: `invite --role admin bob` invited "--role".
+// A command that is not in checkedOptions checks its own.
 func (r *Run) checkOptions() error {
 	if r.Command == "invite" && mentionsGroups(r.Args) {
 		return nil // inviteCommand parses it strictly itself
 	}
-	name, args := r.Command, r.Args
+	if r.Command == "audit" && hasArg(r.Args, "--deleted-org") {
+		return nil // auditExportEvents parses it strictly itself
+	}
+	name := r.Command
 	spec, ok := checkedOptions[name]
-	if !ok && len(args) > 0 {
-		name += " " + args[0]
-		args = args[1:]
+	if !ok && len(r.Args) > 0 {
+		name += " " + r.Args[0]
 		spec, ok = checkedOptions[name]
+		spec.Positionals++ // the subcommand
 	}
 	if !ok {
 		return nil
 	}
 	help, _ := commandHelp(r.Command)
-	_, err := strictOptions(name, args, spec, help)
-	return err
+	parse := strictOptions
+	if r.Command == "values" {
+		parse = valueFreeOptions // a stray argument may be a value
+	}
+	parsed, err := parse(name, r.Args, spec, help)
+	if err != nil {
+		return err
+	}
+	ordered := slices.Clone(parsed.Positionals)
+	for _, option := range parsed.ValueOrder {
+		ordered = append(ordered, option, parsed.Values[option])
+	}
+	for _, option := range parsed.ListOrder {
+		for _, value := range parsed.Lists[option] {
+			ordered = append(ordered, option, value)
+		}
+	}
+	r.Args = append(ordered, parsed.Booleans...)
+	return nil
 }
 
 // environmentCommands take --environment (or -e), and --env, the spelling

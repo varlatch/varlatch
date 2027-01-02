@@ -54,7 +54,11 @@ func TestEveryCommandRefusesAnUnknownOption(t *testing.T) {
 	for _, line := range lines {
 		t.Run(strings.Join(line, " "), func(t *testing.T) {
 			code, out, errs := checkedRun(t, srv.URL, append(line, "--nosuch")...)
-			if code != ExitUsage || out != "" || !strings.Contains(errs, "--nosuch") {
+			named := "--nosuch"
+			if line[0] == "values" && line[1] != "delete" {
+				named = "unknown option at argument" // it may be a value
+			}
+			if code != ExitUsage || out != "" || !strings.Contains(errs, named) {
 				t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errs)
 			}
 		})
@@ -71,6 +75,32 @@ func TestEveryCommandRefusesAnUnknownOption(t *testing.T) {
 	}
 	if n := requests.Load(); n != 0 {
 		t.Fatalf("%d requests were sent", n)
+	}
+}
+
+// A command gets its arguments first, wherever the options stood.
+func TestCheckedArgumentsComeFirst(t *testing.T) {
+	for _, tc := range []struct{ line, want string }{
+		{"invite --role admin bob", "bob --role admin"},
+		{"invite --env production bob", "bob --environment production"},
+		{"project create web --managed Shop --org acme", "create web Shop --org acme --managed"},
+		{"credential list --json ident_1", "list ident_1 --json"},
+		{"env-delete --env production production", "production --environment production"},
+		{"sync push --exclude A --base x --exclude B", "push --base x --exclude A --exclude B"},
+	} {
+		words := strings.Fields(tc.line)
+		r := &Run{Command: words[0], Args: withEnvironmentAlias(words[0], words[1:])}
+		if err := r.checkOptions(); err != nil || strings.Join(r.Args, " ") != tc.want {
+			t.Errorf("%s: %q, %v", tc.line, r.Args, err)
+		}
+	}
+	// A stray argument of values may be a Secret, and the name is the
+	// environment for env use.
+	for _, line := range []string{"values list hunter2-secret", "values rotate-complete A hunter2-secret", "env use --env production", "env use -e production", "audit export --deleted-orgs x", "audit export --deleted-org=x"} {
+		code, out, errs := checkedRun(t, "http://127.0.0.1:1", strings.Fields(line)...)
+		if code != ExitUsage || out != "" || strings.Contains(errs, "hunter2") {
+			t.Errorf("%s: exit %d, %q, %q", line, code, out, errs)
+		}
 	}
 }
 
@@ -159,7 +189,7 @@ func contractServer(t *testing.T, report string) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(req.URL.Path, "/environments") {
-			_, _ = w.Write([]byte(`{"items":[{"name":"development"},{"name":"production"}]}`))
+			_, _ = w.Write([]byte(`{"items":[{"name":"development"},{"name":"production","id":"env_01abc"}]}`))
 			return
 		}
 		if report == "" {
@@ -203,7 +233,9 @@ func TestEnvironmentNotFoundNamesTheOthers(t *testing.T) {
 		t.Fatalf("%q", out)
 	}
 	// The environment exists, so something else was not found.
-	if _, _, errs = checkedRun(t, srv.URL, "validate", "--env", "production"); strings.Contains(errs, "It has:") {
-		t.Fatalf("%q", errs)
+	for _, name := range []string{"production", "env_01abc"} {
+		if _, _, errs = checkedRun(t, srv.URL, "validate", "--env", name); strings.Contains(errs, "It has:") {
+			t.Fatalf("%s: %q", name, errs)
+		}
 	}
 }
