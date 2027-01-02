@@ -297,7 +297,11 @@ func (r *Run) finish(err error) int {
 		code = ExitFailure
 	}
 	if !e.silent {
-		r.printError(cause, e.message, code)
+		message := e.message
+		if message == "" {
+			message = strings.TrimSpace(e.usage) // the usage alone says what is missing
+		}
+		r.printError(cause, message, code)
 	}
 	return code
 }
