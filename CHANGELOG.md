@@ -7,6 +7,11 @@ fixes.
 
 ## Unreleased
 
+### Added
+
+- **The documentation has an [`llms.txt`](https://docs.varlatch.com/llms.txt):** a list of every page
+  with its Markdown address, for coding agents.
+
 ### Changed
 
 - **Setup only asks about backups you can use:** on this server, or in your own bucket. It no
