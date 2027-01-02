@@ -16,6 +16,8 @@ fixes.
   output as success, have it check the exit status.**
 - **`--timeout <s>`** for `varlatch session renew --remote --wait` and
   `varlatch session remote-renewal enable`.
+- **The documentation has an [`llms.txt`](https://docs.varlatch.com/llms.txt):** a list of every page
+  with its Markdown address, for coding agents.
 
 ### Changed
 
