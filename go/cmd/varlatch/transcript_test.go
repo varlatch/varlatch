@@ -879,7 +879,7 @@ func TestTranscripts(t *testing.T) {
 				if f.Area == "5.8b-sync" && slices.Contains(c.Args, "check") {
 					c.Differences = append(slices.Clone(c.Differences), transcript.SyncCheckExclusions)
 				}
-				c.Differences = append(slices.Clone(c.Differences), "json-errors")
+				c.Differences = slices.Clone(c.Differences)
 				if f.Area == "5.2-sign-in" {
 					c.Differences = append(c.Differences, "sign-in-name", "sign-in-next")
 				}
@@ -888,6 +888,7 @@ func TestTranscripts(t *testing.T) {
 				if isStrict {
 					c.Differences = append(c.Differences, "strict-options")
 				}
+				c.Differences = append(c.Differences, "json-errors") // after strict-options, which empties stdout
 				if c.ID == "set.unknown-option" || c.ID == "delete.unknown-option" {
 					// The recorded typo, --env, is an option now: another one.
 					c.Args = slices.Clone(c.Args)
