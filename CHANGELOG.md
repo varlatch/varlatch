@@ -19,6 +19,9 @@ fixes.
 
 ### Changed
 
+- **The skill for coding agents is half as long.** It costs an agent 6 KB to read, not 14 KB: what only
+  some tasks need is in its reference files. Run `varlatch agents install` to update yours.
+  [Agents did the same six tasks](docs/reference/coding-agents.md#evaluated-coding-agents) with both.
 - **Coding agents no longer wait ten minutes for your phone.** When your session runs out, they get
   one clear instruction: ask for a renewal, give you the link, and stop. Before, they were told to
   sign in and not to sign in at once, and the command that asks showed its link only after the wait.
